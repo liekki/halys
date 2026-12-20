@@ -10,6 +10,7 @@
 //    V(s0, s1, r0, r1, j) as soon as the living fleets shrink within the table's caps.
 
 import { categoryProbabilities, compositions } from './dice';
+import { buildRiftEndgameTable, hasRift, riftDice, type RiftEndgameTable } from './rift';
 import { buildEndgameTable, type EndgameTable, type SolveOptions } from './solver';
 import { hasDice, reachableDamages, sideHitDamages, type SideIdx } from './state';
 import {
@@ -24,7 +25,10 @@ import {
 
 const DEFAULT_MC_SAMPLES = 20_000;
 const ENDGAME_STATE_BUDGET = 250_000;
+const ENDGAME_RIFT_BUDGET = 25_000;
 const MAX_FIRST_STRATA = 128;
+
+const hasCannon = (p: CombatProfile): boolean => hasDice(p.cannons) || riftDice(p) > 0;
 
 interface SimGroup {
   side: SideIdx;
@@ -48,20 +52,29 @@ function multisetCount(count: number, numDamages: number): number {
 }
 
 /** Choose per-group ship caps so the capped engagement table fits comfortably in `budget` states. */
-function chooseEndgameCaps(battle: Battle, budget: number): [number[], number[]] | null {
+function chooseEndgameCaps(battle: Battle, budget: number, isRift: boolean): [number[], number[]] | null {
   const dmgTo0 = sideHitDamages(battle.defender, 'all');
   const dmgTo1 = sideHitDamages(battle.attacker, 'all');
   const can0 = sideHitDamages(battle.defender, 'cannons');
   const can1 = sideHitDamages(battle.attacker, 'cannons');
-  if (can0.length === 0 || can1.length === 0) return null;
+  if (!isRift && (can0.length === 0 || can1.length === 0)) return null;
+  if (isRift && can0.length === 0 && can1.length === 0) return null;
 
   const caps: [number[], number[]] = [
     battle.attacker.groups.map((g) => g.count),
     battle.defender.groups.map((g) => g.count),
   ];
+  const groupDmg = (enemyDmg: number[], p: CombatProfile) =>
+    riftDice(p) > 0 && !enemyDmg.includes(1) ? [1, ...enemyDmg].sort((a, b) => a - b) : enemyDmg;
   const dLens: [number[], number[]] = [
-    battle.attacker.groups.map((g) => (dmgTo0.length === 0 ? 1 : reachableDamages(g.profile.hull, dmgTo0).length)),
-    battle.defender.groups.map((g) => (dmgTo1.length === 0 ? 1 : reachableDamages(g.profile.hull, dmgTo1).length)),
+    battle.attacker.groups.map((g) => {
+      const dm = groupDmg(dmgTo0, g.profile);
+      return dm.length === 0 ? 1 : reachableDamages(g.profile.hull, dm).length;
+    }),
+    battle.defender.groups.map((g) => {
+      const dm = groupDmg(dmgTo1, g.profile);
+      return dm.length === 0 ? 1 : reachableDamages(g.profile.hull, dm).length;
+    }),
   ];
   const nR = ((battle.attacker.rerolls ?? 0) + 1) * ((battle.defender.rerolls ?? 0) + 1);
 
@@ -72,14 +85,15 @@ function chooseEndgameCaps(battle: Battle, budget: number): [number[], number[]]
     for (let i = 0; i < caps[0].length; i++) {
       if (caps[0][i] <= 0) continue;
       s0 *= multisetCount(caps[0][i], dLens[0][i]);
-      if (hasDice(battle.attacker.groups[i].profile.cannons)) ne++;
+      if (hasCannon(battle.attacker.groups[i].profile)) ne++;
     }
     for (let i = 0; i < caps[1].length; i++) {
       if (caps[1][i] <= 0) continue;
       s1 *= multisetCount(caps[1][i], dLens[1][i]);
-      if (hasDice(battle.defender.groups[i].profile.cannons)) ne++;
+      if (hasCannon(battle.defender.groups[i].profile)) ne++;
     }
-    return ne === 0 ? Infinity : s0 * s1 * nR * ne;
+    if (ne === 0) return Infinity;
+    return isRift ? s0 * s1 : s0 * s1 * nR * ne;
   };
 
   // Greedily shrink whichever group contributes the largest multiset factor, keeping >= 1 per active group.
@@ -108,7 +122,7 @@ function chooseEndgameCaps(battle: Battle, budget: number): [number[], number[]]
 function expectedGroupThreat(profile: CombatProfile, enemyAvgShield: number, splitter: boolean): number {
   const hf = Math.min(5, Math.max(1, 1 + profile.computer - enemyAvgShield));
   const p = hf / 6;
-  let dps = 0;
+  let dps = riftDice(profile) * 1.0; // Rift die: (1 + 2 + 3)/6 = 1.0 avg enemy damage, ignores shields
   for (const c of DIE_COLOURS) {
     const n = profile.cannons[c];
     if (n > 0) dps += n * DIE_DAMAGE[c] * p * (c === 'red' && splitter ? 1.15 : 1);
@@ -380,14 +394,19 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     .sort((a, b) => b.g.profile.initiative - a.g.profile.initiative || b.g.side - a.g.side || a.i - b.i)
     .map((x) => x.i);
 
+  const battleHasRift = hasRift(battle);
   const missileOrder = order.filter((i) => hasDice(allGroups[i].profile.missiles));
-  const engageOrder = order.filter((i) => hasDice(allGroups[i].profile.cannons));
+  const engageOrder = order.filter((i) => hasCannon(allGroups[i].profile));
   const firingOrder = engageOrder.map(
     (i) => (allGroups[i].side === 0 ? 'Attacker: ' : 'Defender: ') + allGroups[i].profile.label,
   );
 
   // Map allGroups index -> index within its side's dmg array (origIndex).
   const sideGroups: [SimGroup[], SimGroup[]] = [attGroups, defGroups];
+  const sideRiftGroups: [SimGroup[], SimGroup[]] = [
+    attGroups.filter((g) => riftDice(g.profile) > 0),
+    defGroups.filter((g) => riftDice(g.profile) > 0),
+  ];
   const sideSplitter: [boolean, boolean] = [!!battle.attacker.antimatterSplitter, !!battle.defender.antimatterSplitter];
   const sideNeutral: [boolean, boolean] = [battle.attacker.isNeutral, battle.defender.isNeutral];
   const initR0 = battle.attacker.rerolls ?? 0;
@@ -395,11 +414,14 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
 
   // Step 1: Pre-solve capped exact endgame table for Rao-Blackwellization.
   let endgame: EndgameTable | null = null;
-  const caps = chooseEndgameCaps(battle, ENDGAME_STATE_BUDGET);
+  let riftEndgame: RiftEndgameTable | null = null;
+  const budget = battleHasRift ? ENDGAME_RIFT_BUDGET : ENDGAME_STATE_BUDGET;
+  const caps = chooseEndgameCaps(battle, budget, battleHasRift);
   if (caps) {
-    endgame = buildEndgameTable(battle, caps, ENDGAME_STATE_BUDGET);
+    if (battleHasRift) riftEndgame = buildRiftEndgameTable(battle, caps, budget);
+    else endgame = buildEndgameTable(battle, caps, budget);
   }
-  const exactStates = endgame ? endgame.states : 0;
+  const exactStates = riftEndgame ? riftEndgame.states : endgame ? endgame.states : 0;
   if (opts.onProgress && exactStates > 0) opts.onProgress(exactStates);
 
   // Build mapping from SimGroup arrays to full original-length dmg arrays for endgame lookup.
@@ -409,14 +431,15 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   const targetSamples = Math.max(400, opts.mcSamples ?? DEFAULT_MC_SAMPLES);
   const totalPairs = Math.max(200, Math.floor(targetSamples / 2));
 
-  // Step 2: Stratify the very first activation (if any weapons exist and no rerolls on first shooter).
+  // Step 2: Stratify the very first activation (if non-Rift, no rerolls, and manageable outcome count).
   const firstIsMissile = missileOrder.length > 0;
   const firstIdx = firstIsMissile ? missileOrder[0] : engageOrder.length > 0 ? engageOrder[0] : -1;
   const firstKind: 'cannons' | 'missiles' = firstIsMissile ? 'missiles' : 'cannons';
   const firstShooterRerolls =
     firstIdx >= 0 ? (allGroups[firstIdx].side === 0 ? initR0 : initR1) : 0;
+  const firstHasRift = firstIdx >= 0 && !firstIsMissile && riftDice(allGroups[firstIdx].profile) > 0;
   const stratInfo =
-    firstIdx >= 0 && firstShooterRerolls === 0
+    firstIdx >= 0 && firstShooterRerolls === 0 && !firstHasRift
       ? buildFirstActivationStrata(
           allGroups[firstIdx],
           firstKind,
@@ -530,6 +553,29 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
           }
         }
       }
+      // Roll Rift dice (if firing cannons): face 1 = self 1; 2-3 = miss; 4 = dmg 1; 5 = dmg 2; 6 = dmg 3 + self 1.
+      let selfDmg = 0;
+      const nRift = kind === 'cannons' ? alive * riftDice(g.profile) : 0;
+      for (let i = 0; i < nRift; i++) {
+        const face = rollFace(rng, anti);
+        if (face === 1) selfDmg++;
+        else if (face === 4) hits.push({ damage: 1, maxShield: maxEnShield });
+        else if (face === 5) hits.push({ damage: 2, maxShield: maxEnShield });
+        else if (face === 6) {
+          hits.push({ damage: 3, maxShield: maxEnShield });
+          selfDmg++;
+        }
+      }
+
+      if (selfDmg > 0) {
+        const ownRift = sideRiftGroups[shooter];
+        if (ownRift.length > 0) {
+          const ownRiftDmg = ownRift.map((rg) => myDmg[rg.origIndex]);
+          const selfHits: SimHit[] = new Array(selfDmg);
+          for (let i = 0; i < selfDmg; i++) selfHits[i] = { damage: 1, maxShield: 1e9 };
+          assignNeutralHits(ownRift, ownRiftDmg, selfHits);
+        }
+      }
     }
 
     if (hits.length === 0) return;
@@ -567,13 +613,13 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     else totalDefSurvW += weight;
   };
 
-  /** Run a single trial; returns Rao-Blackwellized attackerWin estimate in [0, 1]. */
+  /** Run a single trial; returns Rao-Blackwellized [attackerWin, defenderWin] pair. */
   const runTrial = (
     pairSeed: number,
     anti: boolean,
     stratumWeight: number,
     firstCounts?: { counts: number[][]; thresholds: number[]; colours: typeof DIE_COLOURS },
-  ): number => {
+  ): [number, number] => {
     const dmg0: number[][] = new Array(nOrig0);
     for (let i = 0; i < nOrig0; i++) dmg0[i] = new Array(battle.attacker.groups[i].count).fill(0);
     const dmg1: number[][] = new Array(nOrig1);
@@ -587,13 +633,16 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
 
     // Missile phase (roundTag = 0)
     for (let k = 0; k < missileOrder.length; k++) {
-      if (!sideAlive(dmg0)) {
+      const a0 = sideAlive(dmg0);
+      const a1 = sideAlive(dmg1);
+      if (!a0 && !a1) return [0, 0];
+      if (!a0) {
         recordOutcome(1, dmg1, stratumWeight);
-        return 0;
+        return [0, 1];
       }
-      if (!sideAlive(dmg1)) {
+      if (!a1) {
         recordOutcome(0, dmg0, stratumWeight);
-        return 1;
+        return [1, 0];
       }
       const gIdx = missileOrder[k];
       const g = allGroups[gIdx];
@@ -609,50 +658,71 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       );
     }
 
-    if (!sideAlive(dmg0)) {
+    const postA0 = sideAlive(dmg0);
+    const postA1 = sideAlive(dmg1);
+    if (!postA0 && !postA1) return [0, 0];
+    if (!postA0) {
       recordOutcome(1, dmg1, stratumWeight);
-      return 0;
+      return [0, 1];
     }
-    if (!sideAlive(dmg1)) {
+    if (!postA1) {
       recordOutcome(0, dmg0, stratumWeight);
-      return 1;
+      return [1, 0];
     }
     if (engageOrder.length === 0 || !hasLivingCannons(dmg0, dmg1)) {
       recordOutcome(1, dmg1, stratumWeight);
-      return 0;
+      return [0, 1];
     }
 
-    let rbVal: number | null = null;
+    let rbPair: [number, number] | null = null;
     let firstEngageShot = !firstIsMissile && firstCounts !== undefined;
 
     for (let round = 0; round < 10_000; round++) {
       const roundTag = round + 1;
       for (let j = 0; j < engageOrder.length; j++) {
-        if (!sideAlive(dmg0)) {
+        const a0 = sideAlive(dmg0);
+        const a1 = sideAlive(dmg1);
+        if (!a0 && !a1) return rbPair ?? [0, 0];
+        if (!a0) {
           recordOutcome(1, dmg1, stratumWeight);
-          return rbVal ?? 0;
+          return rbPair ?? [0, 1];
         }
-        if (!sideAlive(dmg1)) {
+        if (!a1) {
           recordOutcome(0, dmg0, stratumWeight);
-          return rbVal ?? 1;
+          return rbPair ?? [1, 0];
         }
         if (!hasLivingCannons(dmg0, dmg1)) {
           recordOutcome(1, dmg1, stratumWeight);
-          return rbVal ?? 0;
+          return rbPair ?? [0, 1];
         }
 
-        // Rao-Blackwellization: capture exact optimal win probability the instant fleets shrink into the endgame table.
-        if (rbVal === null && endgame !== null) {
-          const exact = endgame.lookup(dmg0, dmg1, rerolls[0], rerolls[1], j);
-          if (exact !== null) {
-            rbVal = exact;
-            if (exact === 0) {
-              recordOutcome(1, dmg1, stratumWeight);
-              return 0;
+        // Rao-Blackwellization: capture exact optimal win probabilities the instant fleets shrink into the endgame table.
+        if (rbPair === null) {
+          if (endgame !== null) {
+            const exact = endgame.lookup(dmg0, dmg1, rerolls[0], rerolls[1], j);
+            if (exact !== null) {
+              rbPair = [exact, 1 - exact];
+              if (exact === 0) {
+                recordOutcome(1, dmg1, stratumWeight);
+                return [0, 1];
+              }
+              if (exact === 1) {
+                recordOutcome(0, dmg0, stratumWeight);
+                return [1, 0];
+              }
             }
-            if (exact === 1) {
-              recordOutcome(0, dmg0, stratumWeight);
-              return 1;
+          } else if (riftEndgame !== null) {
+            const exact = riftEndgame.lookup(dmg0, dmg1, j);
+            if (exact !== null) {
+              rbPair = exact;
+              if (exact[0] === 0 && exact[1] === 1) {
+                recordOutcome(1, dmg1, stratumWeight);
+                return [0, 1];
+              }
+              if (exact[0] === 1 && exact[1] === 0) {
+                recordOutcome(0, dmg0, stratumWeight);
+                return [1, 0];
+              }
             }
           }
         }
@@ -673,14 +743,18 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       }
     }
 
-    const attWon = sideAlive(dmg0) && !sideAlive(dmg1);
+    const a0 = sideAlive(dmg0);
+    const a1 = sideAlive(dmg1);
+    if (!a0 && !a1) return rbPair ?? [0, 0];
+    const attWon = a0 && !a1;
     recordOutcome(attWon ? 0 : 1, attWon ? dmg0 : dmg1, stratumWeight);
-    return rbVal ?? (attWon ? 1 : 0);
+    return rbPair ?? (attWon ? [1, 0] : [0, 1]);
   };
 
   // Step 3: Execute stratified + antithetic trials.
   let seed = (opts.mcSeed ?? 20261220) | 0;
   let attackerWin = 0;
+  let defenderWin = 0;
   let totalVar = 0;
   let actualSamples = 0;
 
@@ -694,6 +768,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       const sampleW = st.weight / (2 * m);
       let sumZ = 0;
       let sumZ2 = 0;
+      let sumD = 0;
 
       for (let i = 0; i < m; i++) {
         let counts = st.counts;
@@ -713,39 +788,45 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
         const pairSeed = (seed = (seed + 0x9e3779b9) | 0);
         const yA = runTrial(pairSeed, false, sampleW, fixed);
         const yB = runTrial(pairSeed, true, sampleW, fixed);
-        const z = 0.5 * (yA + yB);
+        const z = 0.5 * (yA[0] + yB[0]);
         sumZ += z;
         sumZ2 += z * z;
+        sumD += 0.5 * (yA[1] + yB[1]);
       }
       actualSamples += 2 * m;
       const mean = sumZ / m;
       const varZ = Math.max(0, (sumZ2 - sumZ * mean) / (m - 1));
       attackerWin += st.weight * mean;
+      defenderWin += st.weight * (sumD / m);
       totalVar += st.weight * st.weight * (varZ / m);
     }
   } else {
-    // Unstratified antithetic fallback (when first activation has >2048 outcomes or Lyra rerolls).
+    // Unstratified antithetic fallback (when first activation has Rift, >2048 outcomes, or Lyra rerolls).
     const m = totalPairs;
     const sampleW = 1 / (2 * m);
     let sumZ = 0;
     let sumZ2 = 0;
+    let sumD = 0;
     for (let i = 0; i < m; i++) {
       const pairSeed = (seed = (seed + 0x9e3779b9) | 0);
       const yA = runTrial(pairSeed, false, sampleW);
       const yB = runTrial(pairSeed, true, sampleW);
-      const z = 0.5 * (yA + yB);
+      const z = 0.5 * (yA[0] + yB[0]);
       sumZ += z;
       sumZ2 += z * z;
+      sumD += 0.5 * (yA[1] + yB[1]);
     }
     actualSamples = 2 * m;
     const mean = sumZ / m;
     const varZ = Math.max(0, (sumZ2 - sumZ * mean) / (m - 1));
     attackerWin = mean;
+    defenderWin = sumD / m;
     totalVar = varZ / m;
   }
 
   attackerWin = Math.min(1, Math.max(0, attackerWin));
-  const defenderWin = 1 - attackerWin;
+  defenderWin = battleHasRift ? Math.min(1 - attackerWin, Math.max(0, defenderWin)) : 1 - attackerWin;
+  const drawProb = Math.max(0, 1 - attackerWin - defenderWin);
   const margin95 = 1.96 * Math.sqrt(totalVar);
 
   // Conditionally scale survivor distributions to match the Rao-Blackwellized win probabilities.
@@ -761,6 +842,9 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     for (const { survivors, w } of defSurvivors.values()) {
       outcomes.push({ winner: 'defender', survivors, probability: w * scale });
     }
+  }
+  if (drawProb > 1e-12) {
+    outcomes.push({ winner: 'draw', survivors: [], probability: drawProb });
   }
   outcomes.sort((a, b) => b.probability - a.probability);
 

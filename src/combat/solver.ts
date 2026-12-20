@@ -39,6 +39,7 @@ import {
 } from './state';
 import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type Side, type SurvivorOutcome } from './types';
 import { solveHybrid } from './hybrid';
+import { hasRift, solveRiftBattle } from './rift';
 
 export const DEFAULT_STATE_LIMIT = 24_000_000;
 /** Use dense Float64Arrays when the engagement value table fits in this many slots. */
@@ -180,6 +181,17 @@ export function buildEndgameTable(
 }
 
 export function solveBattle(battle: Battle, opts: SolveOptions = {}): BattleResult {
+  // Rift self-damage changes both sides at once; those battles have their own exact solver.
+  if (hasRift(battle)) {
+    try {
+      return solveRiftBattle(battle, { stateLimit: opts.stateLimit, onProgress: opts.onProgress });
+    } catch (err) {
+      if (err instanceof TooLargeError && opts.allowApproximate) {
+        return solveHybrid(battle, opts);
+      }
+      throw err;
+    }
+  }
   try {
     return solveBattleExact(battle, opts);
   } catch (err) {

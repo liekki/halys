@@ -19,6 +19,8 @@ export interface CombatProfile {
   /** Dice per ship. */
   cannons: DiceCounts;
   missiles: DiceCounts;
+  /** Rift dice per ship (Rift Cannon expansion): fired with the cannons, ignoring computers and shields. */
+  rift?: number;
 }
 
 export interface Group {
@@ -42,7 +44,8 @@ export interface Battle {
 }
 
 export interface SurvivorOutcome {
-  winner: 'attacker' | 'defender';
+  /** 'draw': both fleets destroyed (possible with Rift weapons). */
+  winner: 'attacker' | 'defender' | 'draw';
   /** Surviving ship count per group, in the same order as the side's groups. */
   survivors: number[];
   probability: number;

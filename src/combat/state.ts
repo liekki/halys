@@ -304,7 +304,7 @@ export const UNCHANGED_REROLL_TREE: RerollTree = {
 export const hasDice = (d: DiceCounts): boolean =>
   d.yellow > 0 || d.orange > 0 || d.blue > 0 || d.red > 0;
 
-/** Collect distinct single-hit damage values (1..4) that a side can inflict. */
+/** Collect distinct single-hit damage values (1..4) that a side can inflict on the enemy. */
 export function sideHitDamages(side: Side, kind: 'all' | 'cannons'): number[] {
   const seen = new Set<number>();
   const splitter = !!side.antimatterSplitter;
@@ -317,6 +317,11 @@ export function sideHitDamages(side: Side, kind: 'all' | 'cannons'): number[] {
       }
     };
     addDice(g.profile.cannons);
+    if ((g.profile.rift ?? 0) > 0) {
+      seen.add(1);
+      seen.add(2);
+      seen.add(3);
+    }
     if (kind === 'all') addDice(g.profile.missiles);
   }
   return [...seen].sort((a, b) => a - b);
@@ -481,7 +486,7 @@ export class SideCodec {
       this.radix[i] = r;
       this.groupLens[i] = g.multisets.length;
       this.shields[i] = g.profile.shield;
-      this.hasCannonGroup[i] = hasDice(g.profile.cannons) ? 1 : 0;
+      this.hasCannonGroup[i] = hasDice(g.profile.cannons) || (g.profile.rift ?? 0) > 0 ? 1 : 0;
       r *= g.multisets.length;
     }
     this.size = r;
@@ -668,7 +673,7 @@ interface TrieNode {
   children: Map<number, TrieNode> | null;
 }
 
-interface HitType {
+export interface HitType {
   damage: number;
   maxShield: number;
   key: number;
@@ -880,7 +885,7 @@ export class HitEngine {
     return next;
   }
 
-  private resolveHitCounts(enemyIdx: number, hitTypes: HitType[], hitCounts: Int32Array): Int32Array {
+  resolveHitCounts(enemyIdx: number, hitTypes: HitType[], hitCounts: Int32Array): Int32Array {
     let node = this.getRoot(enemyIdx);
     for (let t = 0; t < hitTypes.length; t++) {
       let c = hitCounts[t];
