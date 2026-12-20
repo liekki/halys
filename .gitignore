@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.DS_Store
+# rulebooks are copyrighted and large; keep them local only
+resources/**/*.pdf
