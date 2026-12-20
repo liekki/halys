@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import { enumerateAssignments, neutralBest } from '../src/combat/assign';
+import { solveBattle } from '../src/combat/solver';
+import type { Battle, CombatProfile, Side } from '../src/combat/types';
+import { mulberry32, simulate } from './montecarlo';
+import { ion, ship } from './testkit';
+
+const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
+  groups: groups.map(([profile, count]) => ({ profile, count })),
+  isNeutral: false,
+  ...extra,
+});
+
+describe('closed-form duels', () => {
+  it('equal 1-shot ships: defender shoots first and wins 6/11', () => {
+    const r = solveBattle({ attacker: side([[ion(), 1]]), defender: side([[ion(), 1]]) });
+    expect(r.defenderWin).toBeCloseTo(6 / 11, 14);
+  });
+
+  it('higher initiative shoots first', () => {
+    const r = solveBattle({ attacker: side([[ion({ initiative: 3 }), 1]]), defender: side([[ion({ initiative: 2 }), 1]]) });
+    expect(r.attackerWin).toBeCloseTo(6 / 11, 14);
+  });
+
+  it('asymmetric computers: closed form p1 / (1 - (1-p1)(1-p2))', () => {
+    // attacker +2 computer (p=1/2) but shoots second; defender p=1/6 shoots first
+    const r = solveBattle({ attacker: side([[ion({ computer: 2 }), 1]]), defender: side([[ion(), 1]]) });
+    const p1 = 1 / 6;
+    const p2 = 1 / 2;
+    const defWins = p1 / (1 - (1 - p1) * (1 - p2));
+    expect(r.defenderWin).toBeCloseTo(defWins, 14);
+  });
+
+  it('two hulls: needs two hits (exact recursion by hand)', () => {
+    // attacker has hull 1 (takes 2 hits), defender hull 0; both p = 1/6, defender first.
+    // Let q = 1/6. States (attacker damage d). From d=0: defender hits w.p. q -> d=1.
+    // Solve V(d) = P(attacker wins) at round start.
+    const q = 1 / 6;
+    // V1 = (1-q) q / (1 - (1-q)^2)
+    const V1 = ((1 - q) * q) / (1 - (1 - q) ** 2);
+    // V0 = q*V1' + (1-q)*(q + (1-q) V0)  where V1' = value at d=1 mid-round (attacker fires next)
+    // mid-round at d=1, attacker to fire: W = q + (1-q) * V1
+    const W = q + (1 - q) * V1;
+    const V0 = (q * W + (1 - q) * q) / (1 - (1 - q) ** 2);
+    const r = solveBattle({ attacker: side([[ion({ hull: 1 }), 1]]), defender: side([[ion(), 1]]) });
+    expect(r.attackerWin).toBeCloseTo(V0, 14);
+  });
+});
+
+describe('rules', () => {
+  it('stalemate (no cannons anywhere) is a defender win', () => {
+    const r = solveBattle({ attacker: side([[ship({}), 2]]), defender: side([[ship({}), 1]]) });
+    expect(r.attackerWin).toBe(0);
+  });
+
+  it('missiles fire exactly once', () => {
+    const r = solveBattle({
+      attacker: side([[ship({ missiles: { yellow: 1 } }), 1]]),
+      defender: side([[ship({}), 1]]),
+    });
+    expect(r.attackerWin).toBeCloseTo(1 / 6, 14);
+  });
+
+  it('two missile dice: 1 - (5/6)^2', () => {
+    const r = solveBattle({
+      attacker: side([[ship({ missiles: { yellow: 2 } }), 1]]),
+      defender: side([[ship({ hull: 0 }), 1]]),
+    });
+    expect(r.attackerWin).toBeCloseTo(1 - (5 / 6) ** 2, 14);
+  });
+
+  it('neutral targeting matches the rulebook example (p. 19)', () => {
+    // Interceptor (hull 0) and Dreadnought (hull 2); two 1-damage hits.
+    const targets = [
+      { hull: 0, shield: 0, size: 2 },
+      { hull: 2, shield: 0, size: 5 },
+    ];
+    const start = [[0], [0]];
+    const hits = [
+      { damage: 1, maxShield: 0 },
+      { damage: 1, maxShield: 0 },
+    ];
+    const best = neutralBest(targets, start, enumerateAssignments(targets, start, hits));
+    expect(best).toEqual([[[], [1]]]);
+  });
+
+  it('antimatter splitter lets one red hit kill four ships', () => {
+    const killer = ship({ cannons: { red: 1 }, computer: 5, initiative: 9 });
+    const deadly = ship({ cannons: { yellow: 6 }, computer: 5 });
+    const battle = (split: boolean): Battle => ({
+      attacker: side([[killer, 1]], { antimatterSplitter: split }),
+      defender: side([[deadly, 4]]),
+    });
+    expect(solveBattle(battle(true)).attackerWin).toBeGreaterThan(0.83);
+    expect(solveBattle(battle(false)).attackerWin).toBeLessThan(0.01);
+  });
+
+  it('Lyra rerolls strictly help', () => {
+    const b = (rerolls: number): Battle => ({
+      attacker: side([[ion({ hull: 1 }), 2]], { rerolls }),
+      defender: side([[ion({ hull: 2, computer: 1 }), 2]]),
+    });
+    const base = solveBattle(b(0)).attackerWin;
+    const one = solveBattle(b(1)).attackerWin;
+    const two = solveBattle(b(2)).attackerWin;
+    expect(one).toBeGreaterThan(base);
+    expect(two).toBeGreaterThan(one);
+  });
+
+  it('survivor distribution sums to 1 and matches win probability', () => {
+    const r = solveBattle({ attacker: side([[ion({ hull: 1 }), 3]]), defender: side([[ion({ hull: 2 }), 2]]) });
+    const total = r.outcomes.reduce((a, o) => a + o.probability, 0);
+    expect(total).toBeCloseTo(1, 12);
+    const att = r.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);
+    expect(att).toBeCloseTo(r.attackerWin, 12);
+  });
+});
+
+describe('optimal assignment', () => {
+  // Attacker fires first with two near-certain hits. The defender's survivors are deadly.
+  const sniper = ship({ cannons: { yellow: 2 }, computer: 5, initiative: 9, hull: 0 });
+  const deadly = ship({ cannons: { yellow: 8 }, computer: 5, hull: 0 });
+
+  it('spreads hits across two one-hit ships', () => {
+    const r = solveBattle({ attacker: side([[sniper, 1]]), defender: side([[deadly, 2]]) });
+    expect(r.attackerWin).toBeGreaterThan((5 / 6) ** 2);
+    expect(r.attackerWin).toBeLessThan((5 / 6) ** 2 + 0.01);
+  });
+
+  it('focuses both hits on the dangerous two-hit ship and ignores the harmless one', () => {
+    const tough = ship({ cannons: { yellow: 8 }, computer: 5, hull: 1, size: 5 });
+    const harmless = ship({ hull: 0, size: 2 });
+    const r = solveBattle({ attacker: side([[sniper, 1]]), defender: side([[tough, 1], [harmless, 1]]) });
+    // Both hits on the tough ship: (5/6)^2, then the harmless ship is cleaned up for free.
+    expect(r.attackerWin).toBeGreaterThan((5 / 6) ** 2);
+  });
+});
+
+describe('Monte Carlo cross-check (forced-assignment matchups)', () => {
+  const rng = mulberry32(2026);
+  const ri = (lo: number, hi: number) => lo + Math.floor(rng() * (hi - lo + 1));
+  const randomShip = (oneHit: boolean): CombatProfile =>
+    ship({
+      hull: oneHit ? 0 : ri(0, 3),
+      shield: ri(0, 2),
+      computer: ri(0, 2),
+      initiative: ri(0, 3),
+      cannons: { yellow: ri(0, 2), orange: ri(0, 1), red: rng() < 0.15 ? 1 : 0 },
+      missiles: rng() < 0.3 ? { orange: ri(1, 2) } : {},
+    });
+
+  for (let i = 0; i < 12; i++) {
+    const multiA = rng() < 0.5;
+    const multiD = rng() < 0.5;
+    const a = randomShip(multiA);
+    const d = randomShip(multiD);
+    if (Object.values(a.cannons).every((v) => v === 0)) a.cannons.yellow = 1;
+    const battle: Battle = {
+      attacker: side([[a, multiA ? ri(2, 3) : 1]]),
+      defender: side([[d, multiD ? ri(2, 3) : 1]]),
+    };
+    it(`random matchup #${i + 1}`, () => {
+      const exact = solveBattle(battle).attackerWin;
+      const N = 40000;
+      const est = simulate(battle, N, mulberry32(i + 1));
+      const sigma = Math.sqrt(Math.max(exact * (1 - exact), 1e-6) / N);
+      expect(Math.abs(est - exact)).toBeLessThan(4 * sigma + 1e-9);
+    });
+  }
+});
