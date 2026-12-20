@@ -150,6 +150,52 @@ describe('rules', () => {
     // Equal ships, defender shoots first -> defender favored
     expect(r.defenderWin).toBeGreaterThan(0.5);
   });
+
+  it('handles defender-side 1-hit DP axis selection (defender Antimatter Splitter)', () => {
+    const amDre = ship({ cannons: { red: 2 }, computer: 2, hull: 2, initiative: 1, size: 5 });
+    const r = solveBattle({
+      attacker: side([[ion({ hull: 0, initiative: 3 }), 3], [ion({ hull: 1, initiative: 2 }), 2]]),
+      defender: side([[amDre, 2]], { antimatterSplitter: true }),
+    });
+    const total = r.outcomes.reduce((a, o) => a + o.probability, 0);
+    const att = r.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);
+    expect(total).toBeCloseTo(1, 12);
+    expect(att).toBeCloseTo(r.attackerWin, 12);
+    expect(r.defenderWin).toBeGreaterThan(0.9);
+  });
+
+  it('falls back to Rao-Blackwellized hybrid MC when allowApproximate is set', () => {
+    const int = ship({ label: 'Int', cannons: { yellow: 1 }, initiative: 3, hull: 0, size: 2 });
+    const cru = ship({ label: 'Cru', cannons: { yellow: 1 }, computer: 1, initiative: 2, hull: 1, size: 4 });
+    const dre = ship({ label: 'Dre', cannons: { yellow: 2 }, computer: 1, initiative: 1, hull: 2, size: 5 });
+
+    // Trigger fallback via low stateLimit on a battle whose exact answer we know
+    const b: Battle = {
+      attacker: side([[int, 4], [cru, 2], [dre, 1]]),
+      defender: side([[int, 3], [cru, 2], [dre, 1]]),
+    };
+    const exact = solveBattle(b);
+    const approx = solveBattle(b, { stateLimit: 100, allowApproximate: true, mcSamples: 2000, mcSeed: 123 });
+    expect(approx.approximate).toBeDefined();
+    expect(approx.approximate!.samples).toBeGreaterThanOrEqual(2000);
+    expect(approx.approximate!.exactEndgameStates).toBeGreaterThan(0);
+    expect(Math.abs(approx.attackerWin - exact.attackerWin)).toBeLessThan(0.01);
+    const total = approx.outcomes.reduce((a, o) => a + o.probability, 0);
+    const att = approx.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);
+    expect(total).toBeCloseTo(1, 12);
+    expect(att).toBeCloseTo(approx.attackerWin, 12);
+
+    // Oversized battle exceeding DEFAULT_STATE_LIMIT resolves quickly via hybrid fallback
+    const huge: Battle = {
+      attacker: side([[int, 10], [cru, 6], [dre, 4]]),
+      defender: side([[int, 10], [cru, 6], [dre, 4]]),
+    };
+    const hugeRes = solveBattle(huge, { allowApproximate: true, mcSamples: 2000, mcSeed: 456 });
+    expect(hugeRes.approximate).toBeDefined();
+    expect(hugeRes.attackerWin).toBeGreaterThan(0.3);
+    expect(hugeRes.attackerWin).toBeLessThan(0.5);
+    expect(hugeRes.outcomes.reduce((a, o) => a + o.probability, 0)).toBeCloseTo(1, 12);
+  });
 });
 
 describe('optimal assignment', () => {

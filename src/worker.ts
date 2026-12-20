@@ -13,6 +13,7 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
   const t0 = performance.now();
   try {
     const result = solveBattle(battle, {
+      allowApproximate: true,
       onProgress: (states) => postMessage({ id, type: 'progress', states } satisfies WorkerResponse),
     });
     postMessage({ id, type: 'done', result, ms: performance.now() - t0 } satisfies WorkerResponse);

@@ -48,6 +48,15 @@ export interface SurvivorOutcome {
   probability: number;
 }
 
+export interface ApproximateMeta {
+  /** Number of Monte Carlo trials evaluated. */
+  samples: number;
+  /** Half-width of the 95% confidence interval on attackerWin (probability units, 0..1). */
+  margin95: number;
+  /** Number of exact states pre-solved in the Rao-Blackwellized endgame table. */
+  exactEndgameStates: number;
+}
+
 export interface BattleResult {
   attackerWin: number;
   defenderWin: number;
@@ -55,6 +64,8 @@ export interface BattleResult {
   states: number;
   /** Order of activation used (labels), engagement rounds. */
   firingOrder: string[];
+  /** Present when the battle exceeded the exact state limit and used the hybrid MC fallback. */
+  approximate?: ApproximateMeta;
 }
 
 export class TooLargeError extends Error {

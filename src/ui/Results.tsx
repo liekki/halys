@@ -30,6 +30,8 @@ export function Results({ status, attackerLabels, defenderLabels }: Props) {
 
 function Done({ result, ms, attackerLabels, defenderLabels }: { result: BattleResult; ms: number; attackerLabels: string[]; defenderLabels: string[] }) {
   const top = result.outcomes.slice(0, 12);
+  const approx = result.approximate;
+  const elapsed = ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
   return (
     <>
       <div className="odds">
@@ -74,7 +76,9 @@ function Done({ result, ms, attackerLabels, defenderLabels }: { result: BattleRe
         ))}
       </ol>
       <p className="muted small">
-        Exact solution under optimal play · {result.states.toLocaleString()} states · {ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s'}
+        {approx
+          ? `Hybrid estimate (±${(approx.margin95 * 100).toFixed(2)}% 95% CI · ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? ` · ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}) · ${elapsed}`
+          : `Exact solution under optimal play · ${result.states.toLocaleString()} states · ${elapsed}`}
       </p>
     </>
   );
