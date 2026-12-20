@@ -25,3 +25,6 @@ dist-ssr
 
 # rulebooks are copyrighted and large; keep them local only
 resources/**/*.pdf
+
+# third-party reference projects; read-only, not part of this repo
+resources/reference/
