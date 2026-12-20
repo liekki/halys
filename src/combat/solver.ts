@@ -19,7 +19,10 @@
 //   battles automatically fall back to top-down memoization over the same compact trees.
 
 import {
+  binomialHitProbs,
   buildFlatGroup,
+  buildOneHitGraph,
+  FastTreeArena,
   hasDice,
   HitEngine,
   reachableDamages,
@@ -29,11 +32,12 @@ import {
   UNCHANGED_REROLL_TREE,
   type FastTree,
   type FlatGroup,
+  type OneHitGraph,
   type RerollChance,
   type RerollTree,
   type SideIdx,
 } from './state';
-import { TooLargeError, type Battle, type BattleResult, type Side, type SurvivorOutcome } from './types';
+import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type Side, type SurvivorOutcome } from './types';
 
 export const DEFAULT_STATE_LIMIT = 12_000_000;
 /** Use dense Float64Arrays when the engagement value table fits in this many slots. */
@@ -117,19 +121,50 @@ export function solveBattle(battle: Battle, opts: SolveOptions = {}): BattleResu
 
 /** Shared activation tree cache (reused across tie-order solves of the same battle). */
 class TreeStore {
+  readonly arena = new FastTreeArena();
   private groups: FlatGroup[];
+  private codecs: [SideCodec, SideCodec];
   private engines: [HitEngine, HitEngine];
   private sides: [Side, Side];
-  /** fastRows[g][alive] -> array indexed by enemyIdx (shared across identical roll signatures!). */
+  /** Arena tree IDs: Int32Array(ec.size) filled with -1 (unbuilt), shared by roll signature. */
+  private arenaCannonRows: ((Int32Array | null)[] | null)[];
+  private arenaMissileRows: ((Int32Array | null)[] | null)[];
+  private arenaBySig = new Map<string, Int32Array>();
+  /** Fallback object cache for huge non-flat sides (and sparse mode). */
   private fastCannonRows: (((FastTree | undefined)[] | Map<number, FastTree>)[] | null)[];
   private fastMissileRows: (((FastTree | undefined)[] | Map<number, FastTree>)[] | null)[];
   private bySig = new Map<string, (FastTree | undefined)[] | Map<number, FastTree>>();
   private rerollCache = new Map<string, RerollTree>();
+  private oneHitGraphs: (OneHitGraph | undefined)[][] = [[], []];
 
   constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side]) {
     this.groups = groups;
+    this.codecs = codecs;
     this.engines = engines;
     this.sides = sides;
+    const makeArenaRows = (kind: 'cannons' | 'missiles') =>
+      groups.map((g) => {
+        const d = g.profile[kind];
+        if (!hasDice(d)) return null;
+        const ec = codecs[1 - g.side];
+        if (!ec.hasFlatTables) return null;
+        const rows: (Int32Array | null)[] = new Array(g.count + 1);
+        rows[0] = null;
+        for (let alive = 1; alive <= g.count; alive++) {
+          const sig = `${g.side}|${g.profile.computer}|${alive * d.yellow},${alive * d.orange},${alive * d.blue},${alive * d.red}`;
+          let row = this.arenaBySig.get(sig);
+          if (!row) {
+            row = new Int32Array(ec.size).fill(-1);
+            row[0] = 0;
+            this.arenaBySig.set(sig, row);
+          }
+          rows[alive] = row;
+        }
+        return rows;
+      });
+    this.arenaCannonRows = makeArenaRows('cannons');
+    this.arenaMissileRows = makeArenaRows('missiles');
+
     const makeRows = (kind: 'cannons' | 'missiles') =>
       groups.map((g) => {
         const d = g.profile[kind];
@@ -151,12 +186,50 @@ class TreeStore {
     this.fastMissileRows = makeRows('missiles');
   }
 
-  getFastRow(g: number, kind: 'cannons' | 'missiles', alive: number): (FastTree | undefined)[] | null {
-    if (alive === 0) return null;
-    const rows = (kind === 'cannons' ? this.fastCannonRows : this.fastMissileRows)[g];
-    if (!rows) return null;
-    const row = rows[alive];
-    return Array.isArray(row) ? row : null;
+  getOneHitGraph(enemySide: SideIdx, dmg: number): OneHitGraph {
+    let g = this.oneHitGraphs[enemySide][dmg];
+    if (!g) {
+      g = buildOneHitGraph(this.codecs[enemySide], dmg);
+      this.oneHitGraphs[enemySide][dmg] = g;
+    }
+    return g;
+  }
+
+  /** Pre-build all arena tree IDs for group `g`'s cannons across alive = 1..count, enemy = 1..S-1. */
+  ensureArenaCannonGroup(g: number): (Int32Array | null)[] {
+    const rows = this.arenaCannonRows[g]!;
+    const group = this.groups[g];
+    const ec = this.codecs[1 - group.side];
+    const engine = this.engines[group.side];
+    const splitter = !!this.sides[group.side].antimatterSplitter;
+    for (let alive = 1; alive <= group.count; alive++) {
+      const row = rows[alive]!;
+      for (let e = 1; e < ec.size; e++) {
+        if (row[e] === -1) {
+          row[e] = engine.buildFastTreeInArena(this.arena, group, 'cannons', alive, e, splitter);
+        }
+      }
+    }
+    return rows;
+  }
+
+  getArenaId(g: number, kind: 'cannons' | 'missiles', alive: number, enemyIdx: number): number {
+    if (alive === 0 || enemyIdx === 0) return 0;
+    const row = (kind === 'cannons' ? this.arenaCannonRows : this.arenaMissileRows)[g]![alive]!;
+    let id = row[enemyIdx];
+    if (id === -1) {
+      const group = this.groups[g];
+      id = this.engines[group.side].buildFastTreeInArena(
+        this.arena,
+        group,
+        kind,
+        alive,
+        enemyIdx,
+        !!this.sides[group.side].antimatterSplitter,
+      );
+      row[enemyIdx] = id;
+    }
+    return id;
   }
 
   getFast(g: number, kind: 'cannons' | 'missiles', alive: number, enemyIdx: number): FastTree {
@@ -621,80 +694,277 @@ class Solver {
     const shared = this.shared;
     const onProgress = this.opts.onProgress;
 
-    const aa = new Float64Array(ne);
-    const bb = new Float64Array(ne);
-    const rowAlive0 = new Uint8Array(ne);
-    const attFastRows: ((FastTree | undefined)[] | null)[] = new Array(ne);
-    const defTrees: FastTree[][] = new Array(ne);
-    for (let j = 0; j < ne; j++) {
-      if (engageSide[j] === 1) {
-        const cnt = this.groups[engageOrder[j]].count;
-        defTrees[j] = new Array(cnt + 1);
-        defTrees[j][0] = UNCHANGED_FAST_TREE;
+    interface OneHitStep {
+      dicePerShip: number;
+      mult: number;
+      maxLayers: number;
+      nbrOff: Int32Array;
+      nbrIdx: Int32Array;
+      probsByAlive: Float64Array[];
+      F: Float64Array;
+    }
+
+    // Check which attacker steps qualify for 1-hit incremental DP (single hit type, uniform hitFaces on all enemy groups).
+    const oneHitAtt: (OneHitStep | null)[] = new Array(ne).fill(null);
+    let anyOneHit = false;
+    const attSplitter = !!this.sides[0].antimatterSplitter;
+    const attNeutral = this.sides[0].isNeutral;
+    const TILE_0_OH = Math.min(32, Math.max(1, S0 - 1));
+
+    if (!attNeutral && c1.nGroups > 0) {
+      for (let j = 0; j < ne; j++) {
+        if (engageSide[j] !== 0) continue;
+        const grp = this.groups[engageOrder[j]];
+        const cannons = grp.profile.cannons;
+        const cols = DIE_COLOURS.filter((c) => cannons[c] > 0);
+        if (cols.length !== 1) continue;
+        const col = cols[0];
+        const comp = grp.profile.computer;
+        const hf0 = Math.min(5, Math.max(1, 1 + comp - c1.shields[0]));
+        let uniform = true;
+        for (let k = 1; k < c1.nGroups; k++) {
+          if (Math.min(5, Math.max(1, 1 + comp - c1.shields[k])) !== hf0) {
+            uniform = false;
+            break;
+          }
+        }
+        if (!uniform) continue;
+        const split = col === 'red' && attSplitter;
+        const dmg = split ? 1 : DIE_DAMAGE[col];
+        const mult = split ? DIE_DAMAGE.red : 1;
+        const dicePerShip = cannons[col];
+        const maxHits = grp.count * dicePerShip * mult;
+        const maxLayers = Math.max(0, maxHits - 1);
+        if (TILE_0_OH * maxLayers * S1 > 2_000_000) continue;
+
+        const graph = shared.getOneHitGraph(1, dmg);
+        const probsByAlive: Float64Array[] = new Array(grp.count + 1);
+        for (let a = 1; a <= grp.count; a++) probsByAlive[a] = binomialHitProbs(a * dicePerShip, hf0);
+        // Interleaved layout: F[(r * S1 + s1) * maxLayers + l] puts all hit layers of s1 in one cache line.
+        const F = new Float64Array(TILE_0_OH * S1 * maxLayers);
+        // Terminal s1 === 0 has value 1.0 for every hit layer.
+        for (let r = 0; r < TILE_0_OH; r++) {
+          const base0 = r * S1 * maxLayers;
+          for (let l = 0; l < maxLayers; l++) F[base0 + l] = 1;
+        }
+        oneHitAtt[j] = { dicePerShip, mult, maxLayers, nbrOff: graph.nbrOff, nbrIdx: graph.nbrIdx, probsByAlive, F };
+        anyOneHit = true;
       }
     }
 
-    // Base layer: r0 === 0 && r1 === 0 (2D cache-tiled, FastTree, 1 pass, zero allocations).
-    const TILE = 64;
-    for (let b0 = 1; b0 < S0; b0 += TILE) {
-      const e0 = Math.min(b0 + TILE, S0);
-      for (let b1 = 1; b1 < S1; b1 += TILE) {
-        const e1 = Math.min(b1 + TILE, S1);
-        for (let s0 = b0; s0 < e0; s0++) {
-          const hc0 = hasC0[s0];
-          const aBase0 = s0 * ng0;
-          for (let j = 0; j < ne; j++) {
-            const g = engageOrder[j];
-            if (engageSide[j] === 0) {
-              const al = alive0[aBase0 + engageLocal[j]];
-              rowAlive0[j] = al;
-              attFastRows[j] = al > 0 ? shared.getFastRow(g, 'cannons', al) : null;
-            } else {
-              const dt = defTrees[j];
-              const cnt = dt.length - 1;
-              for (let a = 1; a <= cnt; a++) dt[a] = shared.getFast(g, 'cannons', a, s0);
-            }
+    // Pre-build arena trees for all activations not using 1-hit DP so arena arrays stay fixed during DP.
+    const arenaRows: ((Int32Array | null)[] | null)[] = new Array(ne).fill(null);
+    let maxDefCount = 0;
+    for (let j = 0; j < ne; j++) {
+      if (oneHitAtt[j]) continue;
+      const g = engageOrder[j];
+      arenaRows[j] = shared.ensureArenaCannonGroup(g);
+      if (engageSide[j] === 1 && this.groups[g].count > maxDefCount) maxDefCount = this.groups[g].count;
+    }
+
+    const arena = shared.arena;
+    const arPStay = arena.pStay;
+    const arFStart = arena.fStart;
+    const arFEnd = arena.fEnd;
+    const arFP = arena.forcedProb;
+    const arFE = arena.forcedEnemy;
+    const arCStart = arena.cStart;
+    const arCEnd = arena.cEnd;
+    const arCP = arena.choiceProb;
+    const arCO = arena.choiceOff;
+    const arCE = arena.choiceEnemy;
+
+    const TILE_0 = anyOneHit ? TILE_0_OH : 64;
+    const TILE_1 = 64;
+    const aa = new Float64Array(ne);
+    const bb = new Float64Array(ne);
+    let maxOHHits = 0;
+    for (let j = 0; j < ne; j++) {
+      const oh = oneHitAtt[j];
+      if (oh && oh.maxLayers + 1 > maxOHHits) maxOHHits = oh.maxLayers + 1;
+    }
+    const bestBuf = new Float64Array(maxOHHits);
+    const defStride = maxDefCount + 1;
+    // Pre-extracted defender tree IDs for the current b0 strip: [(s0 - b0) * ne * defStride + j * defStride + alive]
+    const defStripIds = new Int32Array(TILE_0 * ne * defStride);
+    // Pre-extracted attacker alive counts & arena rows for the current b0 strip
+    const attStripAlive = new Uint8Array(TILE_0 * ne);
+    const attStripRows: (Int32Array | null)[] = new Array(TILE_0 * ne);
+
+    // Base layer: r0 === 0 && r1 === 0 (2D cache-tiled, 1-hit DP + flat arena, 1 pass, zero allocations).
+    for (let b0 = 1; b0 < S0; b0 += TILE_0) {
+      const e0 = Math.min(b0 + TILE_0, S0);
+      const nRows = e0 - b0;
+
+      // Hoist per-s0 metadata & defender tree IDs outside the b1 tile loop.
+      for (let r = 0; r < nRows; r++) {
+        const s0 = b0 + r;
+        const aBase0 = s0 * ng0;
+        const rNe = r * ne;
+        for (let j = 0; j < ne; j++) {
+          if (engageSide[j] === 0) {
+            const al = alive0[aBase0 + engageLocal[j]];
+            attStripAlive[rNe + j] = al;
+            const ar = arenaRows[j];
+            attStripRows[rNe + j] = ar && al > 0 ? ar[al] : null;
+          } else {
+            const rows = arenaRows[j]!;
+            const cnt = this.groups[engageOrder[j]].count;
+            const dOff = (rNe + j) * defStride;
+            defStripIds[dOff] = 0;
+            for (let a = 1; a <= cnt; a++) defStripIds[dOff + a] = rows[a]![s0];
           }
+        }
+      }
+
+      for (let b1 = 1; b1 < S1; b1 += TILE_1) {
+        const e1 = Math.min(b1 + TILE_1, S1);
+        for (let r = 0; r < nRows; r++) {
+          const s0 = b0 + r;
+          const hc0 = hasC0[s0];
           const s0S1 = s0 * S1;
+          const rNe = r * ne;
+
           for (let s1 = b1; s1 < e1; s1++) {
             if ((hc0 | hasC1[s1]) === 0) continue;
             const aBase1 = s1 * ng1;
             const s1S0 = s1 * S0;
             let aNext = 0;
             let bNext = 1;
+
             for (let j = ne - 1; j >= 0; j--) {
               const side = engageSide[j];
               const nj = nextIdx[j];
               const V = val[nj];
-              let tree: FastTree;
-              let a: number;
+
               if (side === 0) {
-                const row = attFastRows[j];
-                if (!row) {
+                const al = attStripAlive[rNe + j];
+                if (al === 0) {
                   aa[j] = aNext;
                   bb[j] = bNext;
                   continue;
                 }
-                let t = row[s1];
-                if (!t) t = shared.getFast(engageOrder[j], 'cannons', rowAlive0[j], s1);
-                tree = t;
-                a = evalFastMax(tree, V, s0S1);
+                const oh = oneHitAtt[j];
+                if (oh !== null) {
+                  const nDice = al * oh.dicePerShip;
+                  const mult = oh.mult;
+                  const nHits = nDice * mult;
+                  const hitProbs = oh.probsByAlive[al];
+                  const pStay = hitProbs[0];
+                  const nbrOff = oh.nbrOff;
+                  const nbrIdx = oh.nbrIdx;
+                  const nStart = nbrOff[s1];
+                  const nEnd = nbrOff[s1 + 1];
+                  const maxL = oh.maxLayers;
+                  const F = oh.F;
+                  const fRowBase = r * S1 * maxL;
+
+                  if (nHits === 1) {
+                    let best = V[s0S1 + nbrIdx[nStart]];
+                    for (let k = nStart + 1; k < nEnd; k++) {
+                      const v = V[s0S1 + nbrIdx[k]];
+                      if (v > best) best = v;
+                    }
+                    const a = hitProbs[1] * best;
+                    aNext = a + pStay * aNext;
+                    bNext = pStay * bNext;
+                    aa[j] = aNext;
+                    bb[j] = bNext;
+                  } else {
+                    const nPrev = nHits - 1;
+                    // Seed bestBuf[0..nHits-1] from first neighbor (1 cache line in F + 1 read in V).
+                    const n0 = nbrIdx[nStart];
+                    bestBuf[0] = V[s0S1 + n0];
+                    let nOff = fRowBase + n0 * maxL;
+                    for (let l = 0; l < nPrev; l++) bestBuf[l + 1] = F[nOff + l];
+
+                    // Relax against remaining neighbors (each neighbor is a single contiguous cache line).
+                    for (let k = nStart + 1; k < nEnd; k++) {
+                      const nb = nbrIdx[k];
+                      const v0 = V[s0S1 + nb];
+                      if (v0 > bestBuf[0]) bestBuf[0] = v0;
+                      nOff = fRowBase + nb * maxL;
+                      for (let l = 0; l < nPrev; l++) {
+                        const vl = F[nOff + l];
+                        if (vl > bestBuf[l + 1]) bestBuf[l + 1] = vl;
+                      }
+                    }
+
+                    // Store F[s1][0..nPrev-1] contiguously and dot-product with hitProbs.
+                    const dstOff = fRowBase + s1 * maxL;
+                    let a = 0;
+                    if (mult === 1) {
+                      for (let l = 0; l < nPrev; l++) {
+                        const bv = bestBuf[l];
+                        F[dstOff + l] = bv;
+                        a += hitProbs[l + 1] * bv;
+                      }
+                      a += hitProbs[nHits] * bestBuf[nPrev];
+                    } else {
+                      for (let l = 0; l < nPrev; l++) F[dstOff + l] = bestBuf[l];
+                      for (let d = 1; d <= nDice; d++) a += hitProbs[d] * bestBuf[d * mult - 1];
+                    }
+                    aNext = a + pStay * aNext;
+                    bNext = pStay * bNext;
+                    aa[j] = aNext;
+                    bb[j] = bNext;
+                  }
+                } else {
+                  const id = attStripRows[rNe + j]![s1];
+                  let a = 0;
+                  let fi = arFStart[id];
+                  const feEnd = arFEnd[id];
+                  if (fi < feEnd) {
+                    for (; fi < feEnd; fi++) a += arFP[fi] * V[s0S1 + arFE[fi]];
+                  }
+                  for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                    let k = arCO[ci];
+                    const end = arCO[ci + 1];
+                    let best = V[s0S1 + arCE[k]];
+                    for (k++; k < end; k++) {
+                      const v = V[s0S1 + arCE[k]];
+                      if (v > best) best = v;
+                    }
+                    a += arCP[ci] * best;
+                  }
+                  const pStay = arPStay[id];
+                  aNext = a + pStay * aNext;
+                  bNext = pStay * bNext;
+                  aa[j] = aNext;
+                  bb[j] = bNext;
+                }
               } else {
-                const alive = alive1[aBase1 + engageLocal[j]];
-                if (alive === 0) {
+                const al = alive1[aBase1 + engageLocal[j]];
+                if (al === 0) {
                   aa[j] = aNext;
                   bb[j] = bNext;
                   continue;
                 }
-                tree = defTrees[j][alive];
-                a = evalFastMin(tree, V, s1S0);
+                const id = defStripIds[(rNe + j) * defStride + al];
+                let a = 0;
+                let fi = arFStart[id];
+                const feEnd = arFEnd[id];
+                if (fi < feEnd) {
+                  for (; fi < feEnd; fi++) a += arFP[fi] * V[s1S0 + arFE[fi]];
+                }
+                for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                  let k = arCO[ci];
+                  const end = arCO[ci + 1];
+                  let best = V[s1S0 + arCE[k]];
+                  for (k++; k < end; k++) {
+                    const v = V[s1S0 + arCE[k]];
+                    if (v < best) best = v;
+                  }
+                  a += arCP[ci] * best;
+                }
+                const pStay = arPStay[id];
+                aNext = a + pStay * aNext;
+                bNext = pStay * bNext;
+                aa[j] = aNext;
+                bb[j] = bNext;
               }
-              const pStay = tree.pStay;
-              aNext = a + pStay * aNext;
-              bNext = pStay * bNext;
-              aa[j] = aNext;
-              bb[j] = bNext;
             }
+
             const x = bNext >= 1 - 1e-15 ? 0 : aNext / (1 - bNext);
             for (let j = 0; j < ne; j++) {
               val[j][prevShooter[j] === 0 ? s0S1 + s1 : s1S0 + s0] = aa[j] + bb[j] * x;
@@ -712,6 +982,7 @@ class Solver {
     if (R0 === 0 && R1 === 0) return;
 
     // Reroll layers: r0 + r1 > 0. Each tree is evaluated once; Newton runs on scalars only.
+    const rowAlive0 = new Uint8Array(ne);
     const hitExp = new Float64Array(ne);
     const pMissArr = new Float64Array(ne);
     const missRerollArr = new Float64Array(ne);
@@ -1156,7 +1427,7 @@ class Solver {
     for (const st of cur.values()) onEngage(st.s0, st.s1, st.r0, st.r1, st.m);
   }
 
-  // ---------- Dense reverse-topological forward pass (zero-allocation) ----------
+  // ---------- Active-only reverse-topological forward pass (halves peak RAM) ----------
 
   private forwardDense(fresh0: number, fresh1: number): SurvivorOutcome[] {
     const ne = this.engageOrder.length;
@@ -1168,11 +1439,84 @@ class Solver {
     const nR = this.nR;
     const r0Stride = R0 + 1;
     const val = this.denseVal!;
-    const mass: Float64Array[] = new Array(ne);
-    for (let j = 0; j < ne; j++) mass[j] = new Float64Array(nR * layerSize);
 
     const attWin = new Float64Array(S0);
     const defWin = new Float64Array(S1);
+
+    // Sparse active rows indexed by rl * S0 + s0 -> Map<s1, Float64Array(ne)>.
+    // Only ~1-5% of states ever receive positive mass under optimal play.
+    const activeRows: (Map<number, Float64Array> | undefined)[] = new Array(nR * S0);
+    const heap = new Int32Array(S1 + 1);
+    let heapLen = 0;
+    let curRl = -1;
+    let curS0 = -1;
+    let curRow: Map<number, Float64Array> | null = null;
+
+    const heapPush = (v: number) => {
+      let i = heapLen++;
+      heap[i] = v;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p] >= heap[i]) break;
+        const tmp = heap[p];
+        heap[p] = heap[i];
+        heap[i] = tmp;
+        i = p;
+      }
+    };
+
+    const heapPop = (): number => {
+      const top = heap[0];
+      const last = heap[--heapLen];
+      if (heapLen > 0) {
+        let i = 0;
+        while (true) {
+          let l = (i << 1) + 1;
+          if (l >= heapLen) break;
+          const r = l + 1;
+          if (r < heapLen && heap[r] > heap[l]) l = r;
+          if (last >= heap[l]) break;
+          heap[i] = heap[l];
+          i = l;
+        }
+        heap[i] = last;
+      }
+      return top;
+    };
+
+    const addMass = (s0: number, s1: number, rl: number, slot: number, dm: number) => {
+      if (dm === 0) return;
+      if (s0 === 0) {
+        defWin[s1] += dm;
+        return;
+      }
+      if (s1 === 0) {
+        attWin[s0] += dm;
+        return;
+      }
+      if (rl === curRl && s0 === curS0) {
+        let arr = curRow!.get(s1);
+        if (!arr) {
+          arr = new Float64Array(ne);
+          curRow!.set(s1, arr);
+          heapPush(s1);
+        }
+        arr[slot] += dm;
+        return;
+      }
+      const rIdx = rl * S0 + s0;
+      let row = activeRows[rIdx];
+      if (!row) {
+        row = new Map();
+        activeRows[rIdx] = row;
+      }
+      let arr = row.get(s1);
+      if (!arr) {
+        arr = new Float64Array(ne);
+        row.set(s1, arr);
+      }
+      arr[slot] += dm;
+    };
 
     this.forwardMissiles(
       fresh0,
@@ -1183,7 +1527,7 @@ class Solver {
       },
       (s0, s1, r0, r1, m) => {
         const rl = r1 * r0Stride + r0;
-        mass[0][this.denseIndex(0, s0, s1, rl)] += m;
+        addMass(s0, s1, rl, 0, m);
       },
     );
 
@@ -1201,34 +1545,89 @@ class Solver {
     const nextIdx = this.nextIdx;
     const prevShooter = this.prevShooter;
     const shared = this.shared;
+    const arena = shared.arena;
 
-    const eIn = new Float64Array(ne);
     const u = new Float64Array(ne);
     const M = new Float64Array(ne);
-    const trees: FastTree[] = new Array(ne);
+    const treeIds = new Int32Array(ne);
     const missOpts: (RerollChance | null)[] = new Array(ne);
 
-    const pushChanceDense = (
-      t: FastTree | RerollChance,
+    const pushArena = (
+      id: number,
       scale: number,
       side: SideIdx,
       V: Float64Array,
-      Mdst: Float64Array,
-      base: number,
+      vBase: number,
       s0: number,
       s1: number,
+      dstRl: number,
+      nj: number,
+    ) => {
+      if (id === 0) return;
+      const fp = arena.forcedProb;
+      const fe = arena.forcedEnemy;
+      for (let i = arena.fStart[id], end = arena.fEnd[id]; i < end; i++) {
+        const en = fe[i];
+        const dm = scale * fp[i];
+        if (side === 0) addMass(s0, en, dstRl, nj, dm);
+        else addMass(en, s1, dstRl, nj, dm);
+      }
+      const cp = arena.choiceProb;
+      const co = arena.choiceOff;
+      const ce = arena.choiceEnemy;
+      if (side === 0) {
+        for (let ci = arena.cStart[id], ceEnd = arena.cEnd[id]; ci < ceEnd; ci++) {
+          let k = co[ci];
+          const end = co[ci + 1];
+          let bestE = ce[k];
+          let bestVal = V[vBase + bestE];
+          for (k++; k < end; k++) {
+            const e = ce[k];
+            const v = V[vBase + e];
+            if (v > bestVal + 1e-15) {
+              bestVal = v;
+              bestE = e;
+            }
+          }
+          addMass(s0, bestE, dstRl, nj, scale * cp[ci]);
+        }
+      } else {
+        for (let ci = arena.cStart[id], ceEnd = arena.cEnd[id]; ci < ceEnd; ci++) {
+          let k = co[ci];
+          const end = co[ci + 1];
+          let bestE = ce[k];
+          let bestVal = V[vBase + bestE];
+          for (k++; k < end; k++) {
+            const e = ce[k];
+            const v = V[vBase + e];
+            if (v < bestVal - 1e-15) {
+              bestVal = v;
+              bestE = e;
+            }
+          }
+          addMass(bestE, s1, dstRl, nj, scale * cp[ci]);
+        }
+      }
+    };
+
+    const pushChanceReroll = (
+      t: RerollChance,
+      scale: number,
+      side: SideIdx,
+      V: Float64Array,
+      vBase: number,
+      s0: number,
+      s1: number,
+      dstRl: number,
+      nj: number,
     ) => {
       const fp = t.forcedProb;
       const fe = t.forcedEnemy;
       for (let i = 0; i < fp.length; i++) {
         const en = fe[i];
         const dm = scale * fp[i];
-        if (en === 0) {
-          if (side === 0) attWin[s0] += dm;
-          else defWin[s1] += dm;
-        } else {
-          Mdst[base + en] += dm;
-        }
+        if (side === 0) addMass(s0, en, dstRl, nj, dm);
+        else addMass(en, s1, dstRl, nj, dm);
       }
       const cp = t.choiceProb;
       const co = t.choiceOffsets;
@@ -1238,36 +1637,32 @@ class Solver {
           let k = co[i];
           const end = co[i + 1];
           let bestE = ce[k];
-          let bestVal = V[base + bestE];
+          let bestVal = V[vBase + bestE];
           for (k++; k < end; k++) {
             const e = ce[k];
-            const v = V[base + e];
+            const v = V[vBase + e];
             if (v > bestVal + 1e-15) {
               bestVal = v;
               bestE = e;
             }
           }
-          const dm = scale * cp[i];
-          if (bestE === 0) attWin[s0] += dm;
-          else Mdst[base + bestE] += dm;
+          addMass(s0, bestE, dstRl, nj, scale * cp[i]);
         }
       } else {
         for (let i = 0; i < cp.length; i++) {
           let k = co[i];
           const end = co[i + 1];
           let bestE = ce[k];
-          let bestVal = V[base + bestE];
+          let bestVal = V[vBase + bestE];
           for (k++; k < end; k++) {
             const e = ce[k];
-            const v = V[base + e];
+            const v = V[vBase + e];
             if (v < bestVal - 1e-15) {
               bestVal = v;
               bestE = e;
             }
           }
-          const dm = scale * cp[i];
-          if (bestE === 0) defWin[s1] += dm;
-          else Mdst[base + bestE] += dm;
+          addMass(bestE, s1, dstRl, nj, scale * cp[i]);
         }
       }
     };
@@ -1277,19 +1672,28 @@ class Solver {
         const rl = r1 * r0Stride + r0;
         const lOff = rl * layerSize;
         const noRerolls = r0 === 0 && r1 === 0;
+        curRl = rl;
 
         for (let s0 = S0 - 1; s0 >= 1; s0--) {
+          const rIdx = rl * S0 + s0;
+          const row = activeRows[rIdx];
+          if (!row) continue;
+          activeRows[rIdx] = undefined;
+          curS0 = s0;
+          curRow = row;
+          heapLen = 0;
+          for (const s1 of row.keys()) heapPush(s1);
+
           const hc0 = hasC0[s0];
           const aBase0 = s0 * ng0;
           const s0S1 = s0 * S1;
-          for (let s1 = S1 - 1; s1 >= 1; s1--) {
-            const s1S0 = s1 * S0;
+
+          while (heapLen > 0) {
+            const s1 = heapPop();
+            const eIn = row.get(s1)!;
+            row.delete(s1);
             let sumE = 0;
-            for (let j = 0; j < ne; j++) {
-              const ej = mass[j][lOff + (prevShooter[j] === 0 ? s0S1 + s1 : s1S0 + s0)];
-              eIn[j] = ej;
-              sumE += ej;
-            }
+            for (let j = 0; j < ne; j++) sumE += eIn[j];
             if (sumE === 0) continue;
 
             if ((hc0 | hasC1[s1]) === 0) {
@@ -1297,18 +1701,19 @@ class Solver {
               continue;
             }
             const aBase1 = s1 * ng1;
+            const s1S0 = s1 * S0;
 
             if (noRerolls) {
               for (let j = 0; j < ne; j++) {
                 const side = engageSide[j];
                 const alive = side === 0 ? alive0[aBase0 + engageLocal[j]] : alive1[aBase1 + engageLocal[j]];
                 if (alive === 0) {
-                  trees[j] = UNCHANGED_FAST_TREE;
+                  treeIds[j] = 0;
                   u[j] = 1;
                 } else {
-                  const t = shared.getFast(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
-                  trees[j] = t;
-                  u[j] = t.pStay;
+                  const id = shared.getArenaId(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
+                  treeIds[j] = id;
+                  u[j] = arena.pStay[id];
                 }
               }
               let suf = 1;
@@ -1325,14 +1730,13 @@ class Solver {
               for (let j = 0; j < ne; j++) {
                 const mj = M[j];
                 if (mj === 0) continue;
-                const t = trees[j];
-                if (t === UNCHANGED_FAST_TREE) continue;
+                const id = treeIds[j];
+                if (id === 0) continue;
                 const side = engageSide[j] as SideIdx;
                 const nj = nextIdx[j];
-                pushChanceDense(t, mj, side, val[nj], mass[nj], lOff + (side === 0 ? s0S1 : s1S0), s0, s1);
+                pushArena(id, mj, side, val[nj], lOff + (side === 0 ? s0S1 : s1S0), s0, s1, rl, nj);
               }
             } else {
-              // Reroll-capable layer
               for (let j = 0; j < ne; j++) {
                 const side = engageSide[j] as SideIdx;
                 const alive = side === 0 ? alive0[aBase0 + engageLocal[j]] : alive1[aBase1 + engageLocal[j]];
@@ -1343,8 +1747,9 @@ class Solver {
                 }
                 const rShooter = side === 0 ? r0 : r1;
                 if (rShooter === 0) {
-                  const t = shared.getFast(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
-                  u[j] = t.pStay;
+                  const id = shared.getArenaId(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
+                  treeIds[j] = id;
+                  u[j] = arena.pStay[id];
                 } else {
                   const rtree = shared.getReroll(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0, rShooter);
                   const nj = nextIdx[j];
@@ -1389,19 +1794,17 @@ class Solver {
                 if (alive === 0) continue;
                 const nj = nextIdx[j];
                 const V = val[nj];
-                const Mdst = mass[nj];
                 const rowBase = side === 0 ? s0S1 : s1S0;
                 const rShooter = side === 0 ? r0 : r1;
 
                 if (rShooter === 0) {
-                  const t = shared.getFast(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
-                  pushChanceDense(t, mj, side, V, Mdst, lOff + rowBase, s0, s1);
+                  pushArena(treeIds[j], mj, side, V, lOff + rowBase, s0, s1, rl, nj);
                 } else {
                   const rtree = shared.getReroll(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0, rShooter);
                   const mOpt = missOpts[j];
                   if (mOpt && rtree.pMiss > 0) {
                     const oRl = side === 0 ? r1 * r0Stride + mOpt.rerollsAfter : mOpt.rerollsAfter * r0Stride + r0;
-                    pushChanceDense(mOpt, mj * rtree.pMiss, side, V, Mdst, oRl * layerSize + rowBase, s0, s1);
+                    pushChanceReroll(mOpt, mj * rtree.pMiss, side, V, oRl * layerSize + rowBase, s0, s1, oRl, nj);
                   }
                   for (let b = 0; b < rtree.hitBranches.length; b++) {
                     const br = rtree.hitBranches[b];
@@ -1419,21 +1822,18 @@ class Solver {
                     if (!bestOpt) {
                       const bestE = bestEnemyIndexDense(br.keepEnemies, V, lOff + rowBase, side);
                       const dm = mj * br.p;
-                      if (bestE === 0) {
-                        if (side === 0) attWin[s0] += dm;
-                        else defWin[s1] += dm;
-                      } else {
-                        Mdst[lOff + rowBase + bestE] += dm;
-                      }
+                      if (side === 0) addMass(s0, bestE, rl, nj, dm);
+                      else addMass(bestE, s1, rl, nj, dm);
                     } else {
                       const oRl = side === 0 ? r1 * r0Stride + bestOpt.rerollsAfter : bestOpt.rerollsAfter * r0Stride + r0;
-                      pushChanceDense(bestOpt, mj * br.p, side, V, Mdst, oRl * layerSize + rowBase, s0, s1);
+                      pushChanceReroll(bestOpt, mj * br.p, side, V, oRl * layerSize + rowBase, s0, s1, oRl, nj);
                     }
                   }
                 }
               }
             }
           }
+          curRow = null;
         }
       }
     }

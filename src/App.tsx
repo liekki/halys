@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toProfile } from './blueprint/stats';
-import type { Battle, Side } from './combat/types';
+import type { Battle, BattleResult, Side } from './combat/types';
 import { NEUTRALS } from './data/neutrals';
 import { BattleSetup } from './ui/BattleSetup';
 import { BlueprintEditor } from './ui/BlueprintEditor';
@@ -33,10 +33,33 @@ function buildSide(setup: SideSetup, state: AppState): { side: Side; labels: str
   };
 }
 
+const RESULT_CACHE_LIMIT = 32;
+const resultCache = new Map<string, { result: BattleResult; ms: number }>();
+
+function cacheGet(key: string): { result: BattleResult; ms: number } | undefined {
+  const hit = resultCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU order.
+  resultCache.delete(key);
+  resultCache.set(key, hit);
+  return hit;
+}
+
+function cacheSet(key: string, entry: { result: BattleResult; ms: number }) {
+  resultCache.delete(key);
+  resultCache.set(key, entry);
+  if (resultCache.size > RESULT_CACHE_LIMIT) {
+    const oldest = resultCache.keys().next().value;
+    if (oldest !== undefined) resultCache.delete(oldest);
+  }
+}
+
 export default function App() {
   const [state, update, reset] = usePersistentState();
-  const [status, setStatus] = useState<SolveStatus>({ kind: 'idle', message: 'Set up both sides.' });
+  const [solveState, setSolveState] = useState<{ key: string; status: SolveStatus } | null>(null);
   const worker = useRef<Worker | null>(null);
+  const workerBusy = useRef(false);
+  const reqId = useRef(0);
 
   const built = useMemo(() => {
     const a = buildSide(state.attacker, state);
@@ -48,34 +71,67 @@ export default function App() {
   }, [state]);
 
   const battleKey = typeof built === 'string' ? built : JSON.stringify(built.battle);
+  const cached = typeof built === 'string' ? undefined : cacheGet(battleKey);
+
+  const status: SolveStatus =
+    typeof built === 'string'
+      ? { kind: 'idle', message: built }
+      : cached
+        ? { kind: 'done', result: cached.result, ms: cached.ms }
+        : solveState && solveState.key === battleKey
+          ? solveState.status
+          : { kind: 'running', states: 0 };
 
   useEffect(() => {
-    if (typeof built === 'string') {
-      setStatus({ kind: 'idle', message: built });
-      return;
-    }
+    if (typeof built === 'string' || resultCache.has(battleKey)) return;
     const timer = setTimeout(() => {
-      worker.current?.terminate();
-      const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      worker.current = w;
-      setStatus({ kind: 'running', states: 0 });
+      if (workerBusy.current && worker.current) {
+        worker.current.terminate();
+        worker.current = null;
+        workerBusy.current = false;
+      }
+      if (!worker.current) {
+        worker.current = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      }
+      const w = worker.current;
+      const id = ++reqId.current;
+      workerBusy.current = true;
+      setSolveState({ key: battleKey, status: { kind: 'running', states: 0 } });
       w.onmessage = (e: MessageEvent<WorkerResponse>) => {
         const msg = e.data;
-        if (msg.type === 'progress') setStatus({ kind: 'running', states: msg.states });
-        else {
-          if (msg.type === 'done') setStatus({ kind: 'done', result: msg.result, ms: msg.ms });
-          else setStatus({ kind: 'error', message: msg.tooLarge ? msg.message + ' Try fewer ships per side.' : msg.message });
-          w.terminate();
-          if (worker.current === w) worker.current = null;
+        if (msg.id !== reqId.current) return;
+        if (msg.type === 'progress') {
+          setSolveState({ key: battleKey, status: { kind: 'running', states: msg.states } });
+        } else {
+          workerBusy.current = false;
+          if (msg.type === 'done') {
+            cacheSet(battleKey, { result: msg.result, ms: msg.ms });
+            setSolveState({ key: battleKey, status: { kind: 'done', result: msg.result, ms: msg.ms } });
+          } else {
+            setSolveState({
+              key: battleKey,
+              status: {
+                kind: 'error',
+                message: msg.tooLarge ? msg.message + ' Try fewer ships per side.' : msg.message,
+              },
+            });
+          }
         }
       };
-      w.postMessage({ battle: built.battle });
+      w.postMessage({ id, battle: built.battle });
     }, 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [battleKey]);
 
-  useEffect(() => () => worker.current?.terminate(), []);
+  useEffect(
+    () => () => {
+      worker.current?.terminate();
+      worker.current = null;
+      workerBusy.current = false;
+    },
+    [],
+  );
 
   return (
     <div className="app">

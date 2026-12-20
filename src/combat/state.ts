@@ -68,6 +68,233 @@ export const UNCHANGED_FAST_TREE: FastTree = {
   choiceEnemies: EMPTY_I32,
 };
 
+/**
+ * Contiguous typed-array arena storing compiled FastTrees without per-tree object/TypedArray
+ * allocations. Tree ID 0 is always UNCHANGED (pStay = 1, 0 forced, 0 choices).
+ */
+export class FastTreeArena {
+  count = 1; // 0 = UNCHANGED
+  pStay: Float64Array;
+  fStart: Int32Array;
+  fEnd: Int32Array;
+  cStart: Int32Array;
+  cEnd: Int32Array;
+
+  forcedLen = 0;
+  forcedProb: Float64Array;
+  forcedEnemy: Int32Array;
+
+  choiceLen = 0;
+  choiceProb: Float64Array;
+  choiceOff: Int32Array;
+
+  choiceEnemyLen = 0;
+  choiceEnemy: Int32Array;
+
+  constructor(initTrees = 256) {
+    this.pStay = new Float64Array(initTrees);
+    this.fStart = new Int32Array(initTrees);
+    this.fEnd = new Int32Array(initTrees);
+    this.cStart = new Int32Array(initTrees);
+    this.cEnd = new Int32Array(initTrees);
+    this.pStay[0] = 1;
+
+    this.forcedProb = new Float64Array(256);
+    this.forcedEnemy = new Int32Array(256);
+    this.choiceProb = new Float64Array(512);
+    this.choiceOff = new Int32Array(513);
+    this.choiceEnemy = new Int32Array(4096);
+  }
+
+  private growTrees(need: number) {
+    if (need <= this.pStay.length) return;
+    let cap = this.pStay.length;
+    while (cap < need) cap *= 2;
+    this.pStay = resizeF64(this.pStay, cap);
+    this.fStart = resizeI32(this.fStart, cap);
+    this.fEnd = resizeI32(this.fEnd, cap);
+    this.cStart = resizeI32(this.cStart, cap);
+    this.cEnd = resizeI32(this.cEnd, cap);
+  }
+
+  private growForced(need: number) {
+    if (need <= this.forcedProb.length) return;
+    let cap = this.forcedProb.length;
+    while (cap < need) cap *= 2;
+    this.forcedProb = resizeF64(this.forcedProb, cap);
+    this.forcedEnemy = resizeI32(this.forcedEnemy, cap);
+  }
+
+  private growChoices(need: number) {
+    if (need + 1 <= this.choiceOff.length) return;
+    let cap = this.choiceProb.length;
+    while (cap < need) cap *= 2;
+    this.choiceProb = resizeF64(this.choiceProb, cap);
+    this.choiceOff = resizeI32(this.choiceOff, cap + 1);
+  }
+
+  private growChoiceEnemy(need: number) {
+    if (need <= this.choiceEnemy.length) return;
+    let cap = this.choiceEnemy.length;
+    while (cap < need) cap *= 2;
+    this.choiceEnemy = resizeI32(this.choiceEnemy, cap);
+  }
+
+  addFromFastTree(t: FastTree): number {
+    if (t === UNCHANGED_FAST_TREE) return 0;
+    const id = this.count++;
+    this.growTrees(this.count);
+    this.pStay[id] = t.pStay;
+
+    const nf = t.forcedProb.length;
+    const fs = this.forcedLen;
+    if (nf > 0) {
+      this.growForced(fs + nf);
+      this.forcedProb.set(t.forcedProb, fs);
+      this.forcedEnemy.set(t.forcedEnemy, fs);
+      this.forcedLen = fs + nf;
+    }
+    this.fStart[id] = fs;
+    this.fEnd[id] = this.forcedLen;
+
+    const nc = t.choiceProb.length;
+    const cs = this.choiceLen;
+    if (nc > 0) {
+      this.growChoices(cs + nc);
+      const ne = t.choiceEnemies.length;
+      const es = this.choiceEnemyLen;
+      this.growChoiceEnemy(es + ne);
+      this.choiceProb.set(t.choiceProb, cs);
+      this.choiceEnemy.set(t.choiceEnemies, es);
+      const srcOff = t.choiceOffsets;
+      for (let i = 0; i <= nc; i++) this.choiceOff[cs + i] = es + srcOff[i];
+      this.choiceLen = cs + nc;
+      this.choiceEnemyLen = es + ne;
+    }
+    this.cStart[id] = cs;
+    this.cEnd[id] = this.choiceLen;
+    return id;
+  }
+
+  addRaw(
+    pStay: number,
+    fEnemies: number[],
+    fProbs: number[],
+    cOpts: Int32Array[],
+    cProbs: number[],
+  ): number {
+    const id = this.count++;
+    this.growTrees(this.count);
+    this.pStay[id] = pStay;
+
+    const nf = fEnemies.length;
+    const fs = this.forcedLen;
+    if (nf > 0) {
+      this.growForced(fs + nf);
+      for (let i = 0; i < nf; i++) {
+        this.forcedEnemy[fs + i] = fEnemies[i];
+        this.forcedProb[fs + i] = fProbs[i];
+      }
+      this.forcedLen = fs + nf;
+    }
+    this.fStart[id] = fs;
+    this.fEnd[id] = this.forcedLen;
+
+    const nc = cOpts.length;
+    const cs = this.choiceLen;
+    if (nc > 0) {
+      this.growChoices(cs + nc);
+      let totalOpts = 0;
+      for (let i = 0; i < nc; i++) totalOpts += cOpts[i].length;
+      let es = this.choiceEnemyLen;
+      this.growChoiceEnemy(es + totalOpts);
+      for (let i = 0; i < nc; i++) {
+        this.choiceProb[cs + i] = cProbs[i];
+        this.choiceOff[cs + i] = es;
+        this.choiceEnemy.set(cOpts[i], es);
+        es += cOpts[i].length;
+      }
+      this.choiceOff[cs + nc] = es;
+      this.choiceLen = cs + nc;
+      this.choiceEnemyLen = es;
+    }
+    this.cStart[id] = cs;
+    this.cEnd[id] = this.choiceLen;
+    return id;
+  }
+}
+
+function resizeF64(src: Float64Array, newCap: number): Float64Array {
+  const dst = new Float64Array(newCap);
+  dst.set(src);
+  return dst;
+}
+
+function resizeI32(src: Int32Array, newCap: number): Int32Array {
+  const dst = new Int32Array(newCap);
+  dst.set(src);
+  return dst;
+}
+
+/** Flat 1-hit neighbor graph for a side and a single hit damage value (all groups hittable). */
+export interface OneHitGraph {
+  nbrOff: Int32Array;
+  nbrIdx: Int32Array;
+}
+
+export function buildOneHitGraph(codec: SideCodec, dmg: number): OneHitGraph {
+  const S = codec.size;
+  const nGroups = codec.nGroups;
+  const radix = codec.radix;
+  const ranks = codec.ranks;
+  const groups = codec.groups;
+  const nbrOff = new Int32Array(S + 1);
+
+  // First pass: count total edges (each distinct (group, dmg-level) yields a distinct neighbor).
+  let total = 0;
+  for (let s = 1; s < S; s++) {
+    const rBase = s * nGroups;
+    for (let g = 0; g < nGroups; g++) {
+      const r = ranks[rBase + g];
+      if (r > 0) total += groups[g].hitTargets[dmg][r].length;
+    }
+    nbrOff[s + 1] = total;
+  }
+
+  // Second pass: fill flat neighbor array.
+  const nbrIdx = new Int32Array(total);
+  let pos = 0;
+  for (let s = 1; s < S; s++) {
+    const rBase = s * nGroups;
+    for (let g = 0; g < nGroups; g++) {
+      const r = ranks[rBase + g];
+      if (r === 0) continue;
+      const nextRanks = groups[g].hitTargets[dmg][r];
+      const rad = radix[g];
+      const base = s - r * rad;
+      for (let k = 0; k < nextRanks.length; k++) {
+        nbrIdx[pos++] = base + nextRanks[k] * rad;
+      }
+    }
+  }
+  return { nbrOff, nbrIdx };
+}
+
+/** Cached binomial hit probabilities P(h hits out of n dice) for hitFaces in 1..5. */
+const binomGlobalCache = new Map<number, Float64Array>();
+export function binomialHitProbs(n: number, hitFaces: number): Float64Array {
+  const key = (n << 3) | hitFaces;
+  let arr = binomGlobalCache.get(key);
+  if (!arr) {
+    arr = new Float64Array(n + 1);
+    const probs = [(6 - hitFaces) / 6, hitFaces / 6];
+    const comps = compositions(n, probs);
+    for (let i = 0; i < comps.length; i++) arr[comps[i].counts[1]] += comps[i].p;
+    binomGlobalCache.set(key, arr);
+  }
+  return arr;
+}
+
 export const UNCHANGED_REROLL_TREE: RerollTree = {
   pMiss: 1,
   missRerollOptions: [],
@@ -711,6 +938,92 @@ export class HitEngine {
       }
     }
     return { hitTypes, mapType, mapMult, nCats };
+  }
+
+  /** Build a FastTree directly into a FastTreeArena (zero per-tree TypedArray allocations on fast path). */
+  buildFastTreeInArena(
+    arena: FastTreeArena,
+    group: FlatGroup,
+    kind: 'cannons' | 'missiles',
+    alive: number,
+    enemyIdx: number,
+    splitter: boolean,
+  ): number {
+    if (alive === 0 || enemyIdx === 0) return 0;
+    const thresholds = this.codec.livingThresholds(enemyIdx);
+    if (thresholds.length === 0) return 0;
+
+    const dice = group.profile[kind];
+    const colours = DIE_COLOURS.filter((c) => dice[c] > 0);
+
+    if (colours.length === 1 && thresholds.length === 1) {
+      const col = colours[0];
+      const split = col === 'red' && splitter;
+      const dmg = split ? 1 : DIE_DAMAGE[col];
+      const mult = split ? DIE_DAMAGE.red : 1;
+      const ms = thresholds[0];
+      const key = (dmg << 16) | (ms + 32768);
+      const nDice = alive * dice[col];
+      const extra = group.profile.computer - ms;
+      const hitFaces = Math.min(5, Math.max(1, 1 + extra));
+      const hitProbs = binomialHitProbs(nDice, hitFaces);
+      const pStay = hitProbs[0];
+
+      let node = this.getRoot(enemyIdx);
+      const fEnemies: number[] = [];
+      const fProbs: number[] = [];
+      const cOpts: Int32Array[] = [];
+      const cProbs: number[] = [];
+
+      for (let h = 1; h <= nDice; h++) {
+        const p = hitProbs[h];
+        if (p === 0) {
+          for (let s = 0; s < mult; s++) {
+            const next = this.stepNode(node, dmg, ms, key);
+            if (next === node) break;
+            node = next;
+          }
+          continue;
+        }
+        let saturated = false;
+        for (let s = 0; s < mult; s++) {
+          const next = this.stepNode(node, dmg, ms, key);
+          if (next === node) {
+            saturated = true;
+            break;
+          }
+          node = next;
+        }
+        if (!node.final) node.final = this.finalize(node.raw);
+        const res = node.final;
+
+        let pSum = p;
+        if (saturated) {
+          for (let h2 = h + 1; h2 <= nDice; h2++) pSum += hitProbs[h2];
+        }
+
+        if (res.length === 1) {
+          const e = res[0];
+          const idx = fEnemies.indexOf(e);
+          if (idx >= 0) fProbs[idx] += pSum;
+          else {
+            fEnemies.push(e);
+            fProbs.push(pSum);
+          }
+        } else if (cOpts.length > 0 && cOpts[cOpts.length - 1] === res) {
+          cProbs[cProbs.length - 1] += pSum;
+        } else {
+          cOpts.push(res);
+          cProbs.push(pSum);
+        }
+        if (saturated) break;
+      }
+
+      return arena.addRaw(pStay, fEnemies, fProbs, cOpts, cProbs);
+    }
+
+    const t = this.buildFastTree(group, kind, alive, enemyIdx, splitter);
+    return arena.addFromFastTree(t);
   }
 
   /** Build a compact FastTree (rerolls === 0) for (group, kind, alive, enemyIdx). */
