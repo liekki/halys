@@ -446,6 +446,61 @@ export function buildFlatGroup(
   return { side, index, profile, count, multisets, rank, rankAlive, rankDmgSum, hitTargets, dom };
 }
 
+export interface GroupRankTrie {
+  stride: number;
+  next: Int32Array;
+  rank: Int32Array;
+}
+
+/** Flat integer trie mapping sorted damage arrays -> FlatGroup multiset rank without string allocations. */
+export function buildGroupRankTrie(fg: FlatGroup): GroupRankTrie {
+  const stride = fg.profile.hull + 1;
+  const M = fg.multisets.length;
+  let cap = Math.max(16, M * 2);
+  let next = new Int32Array(cap * stride).fill(-1);
+  let rank = new Int32Array(cap).fill(-1);
+  let nodes = 1;
+  rank[0] = 0;
+
+  for (let r = 1; r < M; r++) {
+    const m = fg.multisets[r];
+    let cur = 0;
+    for (let i = 0; i < m.length; i++) {
+      const d = m[i];
+      let nxt = next[cur * stride + d];
+      if (nxt === -1) {
+        nxt = nodes++;
+        if (nodes > cap) {
+          cap *= 2;
+          const nNext = new Int32Array(cap * stride).fill(-1);
+          nNext.set(next);
+          next = nNext;
+          const nRank = new Int32Array(cap).fill(-1);
+          nRank.set(rank);
+          rank = nRank;
+        }
+        next[cur * stride + d] = nxt;
+      }
+      cur = nxt;
+    }
+    rank[cur] = r;
+  }
+  return { stride, next: next.subarray(0, nodes * stride), rank: rank.subarray(0, nodes) };
+}
+
+export function lookupGroupRank(trie: GroupRankTrie, ships: number[]): number {
+  const stride = trie.stride;
+  const next = trie.next;
+  let cur = 0;
+  for (let i = 0; i < ships.length; i++) {
+    const d = ships[i];
+    if (d < 0 || d >= stride) return -1;
+    cur = next[cur * stride + d];
+    if (cur === -1) return -1;
+  }
+  return trie.rank[cur];
+}
+
 const FLAT_TABLE_MAX_SIDE = 500_000;
 
 /** Integer encoding of one side's state: mixed radix over its groups' HP-sorted multiset ranks. */

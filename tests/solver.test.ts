@@ -250,3 +250,71 @@ describe('Monte Carlo cross-check (forced-assignment matchups)', () => {
     });
   }
 });
+
+describe('oddsOnly mode', () => {
+  const int = ship({ label: 'Int', cannons: { yellow: 1 }, initiative: 3, hull: 0, size: 1 });
+  const cru = ship({ label: 'Cru', cannons: { yellow: 1 }, computer: 1, initiative: 2, hull: 1, size: 3 });
+  const dre = ship({ label: 'Dre', cannons: { yellow: 2 }, computer: 1, initiative: 1, hull: 2, size: 5 });
+  const rInt = { ...ship({ label: 'RInt', initiative: 3, hull: 0, size: 1 }), rift: 1 };
+  const rCru = { ...ship({ label: 'RCru', cannons: { yellow: 1 }, computer: 1, initiative: 2, hull: 1, size: 3 }), rift: 1 };
+
+  it('matches exact regular odds and skips outcomes', () => {
+    const b: Battle = {
+      attacker: side([[int, 3], [cru, 2]]),
+      defender: side([[int, 2], [cru, 2]]),
+    };
+    const full = solveBattle(b);
+    const fast = solveBattle(b, { oddsOnly: true });
+    expect(fast.attackerWin).toBe(full.attackerWin);
+    expect(fast.defenderWin).toBe(full.defenderWin);
+    expect(fast.outcomes).toEqual([]);
+  });
+
+  it('matches exact Rift odds on both attacker-Rift and defender-Rift axes', () => {
+    const attRift: Battle = {
+      attacker: side([[rInt, 3], [rCru, 2]]),
+      defender: side([[int, 3], [cru, 2], [dre, 1]]),
+    };
+    const defRift: Battle = { attacker: attRift.defender, defender: attRift.attacker };
+    for (const b of [attRift, defRift]) {
+      const full = solveBattle(b);
+      const fast = solveBattle(b, { oddsOnly: true });
+      expect(fast.attackerWin).toBe(full.attackerWin);
+      expect(fast.defenderWin).toBe(full.defenderWin);
+      expect(fast.outcomes).toEqual([]);
+      expect(full.outcomes.reduce((s, o) => s + o.probability, 0)).toBeCloseTo(1, 12);
+    }
+  });
+
+  it('matches hybrid MC Rao-Blackwellized odds identically for regular and Rift battles', () => {
+    const reg: Battle = {
+      attacker: side([[int, 4], [cru, 2], [dre, 1]]),
+      defender: side([[int, 3], [cru, 2], [dre, 1]]),
+    };
+    const riftB: Battle = {
+      attacker: side([[rInt, 4], [rCru, 2], [dre, 1]]),
+      defender: side([[int, 3], [cru, 2], [dre, 1]]),
+    };
+    for (const b of [reg, riftB]) {
+      const full = solveBattle(b, { stateLimit: 100, allowApproximate: true, mcSamples: 1000, mcSeed: 77 });
+      const fast = solveBattle(b, { stateLimit: 100, allowApproximate: true, mcSamples: 1000, mcSeed: 77, oddsOnly: true });
+      expect(fast.attackerWin).toBe(full.attackerWin);
+      expect(fast.defenderWin).toBe(full.defenderWin);
+      expect(fast.outcomes).toEqual([]);
+    }
+
+    // Exercise Rift first-activation stratification (Rift opener with highest initiative)
+    const fastRift = { ...ship({ label: 'FRInt', initiative: 5, hull: 0, size: 1 }), rift: 1 };
+    const riftFirst: Battle = {
+      attacker: side([[fastRift, 3], [cru, 2]]),
+      defender: side([[int, 3], [cru, 2]]),
+    };
+    const rfExact = solveBattle(riftFirst);
+    const rfApprox = solveBattle(riftFirst, { stateLimit: 50, allowApproximate: true, mcSamples: 2000, mcSeed: 99 });
+    const rfOdds = solveBattle(riftFirst, { stateLimit: 50, allowApproximate: true, mcSamples: 2000, mcSeed: 99, oddsOnly: true });
+    expect(Math.abs(rfApprox.attackerWin - rfExact.attackerWin)).toBeLessThan(0.015);
+    expect(rfOdds.attackerWin).toBe(rfApprox.attackerWin);
+    expect(rfOdds.defenderWin).toBe(rfApprox.defenderWin);
+    expect(rfOdds.outcomes).toEqual([]);
+  });
+});

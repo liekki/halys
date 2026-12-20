@@ -63,7 +63,7 @@ function pump() {
       notify();
       pump();
     };
-    me.w.postMessage({ id, battle: battles.get(key) });
+    me.w.postMessage({ id, battle: battles.get(key), oddsOnly: true });
   }
 }
 

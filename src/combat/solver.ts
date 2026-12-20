@@ -21,10 +21,12 @@
 import {
   binomialHitProbs,
   buildFlatGroup,
+  buildGroupRankTrie,
   buildOneHitGraph,
   FastTreeArena,
   hasDice,
   HitEngine,
+  lookupGroupRank,
   reachableDamages,
   SideCodec,
   sideHitDamages,
@@ -32,6 +34,7 @@ import {
   UNCHANGED_REROLL_TREE,
   type FastTree,
   type FlatGroup,
+  type GroupRankTrie,
   type OneHitGraph,
   type RerollChance,
   type RerollTree,
@@ -44,6 +47,8 @@ import { hasRift, solveRiftBattle } from './rift';
 export const DEFAULT_STATE_LIMIT = 24_000_000;
 /** Use dense Float64Arrays when the engagement value table fits in this many slots. */
 const DENSE_MAX_SLOTS = 24_000_000;
+/** Max doubles allocated for opposing-side compact 1-hit DP tables (~96 MB). */
+const FOE_OH_MAX_DOUBLES = 12_000_000;
 
 export interface SolveOptions {
   stateLimit?: number;
@@ -54,6 +59,8 @@ export interface SolveOptions {
   mcSamples?: number;
   /** Optional deterministic RNG seed for the hybrid Monte Carlo fallback. */
   mcSeed?: number;
+  /** Skip survivor-distribution computation (returns `outcomes: []`) for faster win-odds previews. */
+  oddsOnly?: boolean;
 }
 
 export interface EndgameTable {
@@ -140,8 +147,10 @@ export function buildEndgameTable(
   };
   const map0 = mapSide(c0, battle.attacker.groups.length);
   const map1 = mapSide(c1, battle.defender.groups.length);
+  const tries0: GroupRankTrie[] = c0.groups.map((fg) => buildGroupRankTrie(fg));
+  const tries1: GroupRankTrie[] = c1.groups.map((fg) => buildGroupRankTrie(fg));
 
-  const encodeSide = (c: SideCodec, map: Int32Array, dmg: number[][], cap: number[]): number => {
+  const encodeSide = (c: SideCodec, map: Int32Array, tries: GroupRankTrie[], dmg: number[][], cap: number[]): number => {
     let idx = 0;
     for (let orig = 0; orig < dmg.length; orig++) {
       const ships = dmg[orig];
@@ -152,8 +161,8 @@ export function buildEndgameTable(
         continue;
       }
       if (ships.length === 0) continue;
-      const r = c.groups[ci].rank.get(ships.join(','));
-      if (r === undefined) return -1;
+      const r = lookupGroupRank(tries[ci], ships);
+      if (r < 0) return -1;
       idx += r * c.radix[ci];
     }
     return idx;
@@ -166,9 +175,9 @@ export function buildEndgameTable(
     states,
     lookup(dmg0, dmg1, r0, r1, engageStep) {
       if (r0 > R0 || r1 > R1) return null;
-      const s0 = encodeSide(c0, map0, dmg0, caps[0]);
+      const s0 = encodeSide(c0, map0, tries0, dmg0, caps[0]);
       if (s0 < 0) return null;
-      const s1 = encodeSide(c1, map1, dmg1, caps[1]);
+      const s1 = encodeSide(c1, map1, tries1, dmg1, caps[1]);
       if (s1 < 0) return null;
       if (s0 === 0) return 0;
       if (s1 === 0) return 1;
@@ -184,7 +193,11 @@ export function solveBattle(battle: Battle, opts: SolveOptions = {}): BattleResu
   // Rift self-damage changes both sides at once; those battles have their own exact solver.
   if (hasRift(battle)) {
     try {
-      return solveRiftBattle(battle, { stateLimit: opts.stateLimit, onProgress: opts.onProgress });
+      return solveRiftBattle(battle, {
+        stateLimit: opts.stateLimit,
+        onProgress: opts.onProgress,
+        oddsOnly: opts.oddsOnly,
+      });
     } catch (err) {
       if (err instanceof TooLargeError && opts.allowApproximate) {
         return solveHybrid(battle, opts);
@@ -714,6 +727,16 @@ interface OneHitStep {
   F: Float64Array;
 }
 
+interface FoeOneHitPlan {
+  dmg: number;
+  maxHits: number;
+  pStay: Float64Array;
+  hitProb: (Float64Array | null)[];
+  perm: Int32Array;
+  permAl: Uint8Array;
+  lenByH: Int32Array;
+}
+
 class Solver {
   private groups: FlatGroup[];
   private codecs: [SideCodec, SideCodec];
@@ -726,6 +749,8 @@ class Solver {
   private engageLocal: Int32Array;
   private nextIdx: Int32Array;
   private prevShooter: Int8Array;
+  /** Major side layout of denseVal[j] (0 = s0*S1+s1, 1 = s1*S0+s0). Defaults to prevShooter[j]. */
+  private layoutMajor: Int8Array;
   private R0: number;
   private R1: number;
   private S0: number;
@@ -785,6 +810,7 @@ class Solver {
     for (let j = 0; j < ne; j++) {
       this.prevShooter[j] = this.engageSide[(j - 1 + ne) % ne];
     }
+    this.layoutMajor = Int8Array.from(this.prevShooter);
     this.side0HasCannons = has0;
     this.side1HasCannons = has1;
     this.R0 = battle.attacker.rerolls ?? 0;
@@ -821,7 +847,7 @@ class Solver {
   solveEngagementOnly(): { val: Float64Array[]; prevShooter: Int8Array; states: number } | null {
     if (!this.useDense) return null;
     this.solveEngagementDense();
-    return { val: this.denseVal!, prevShooter: this.prevShooter, states: this.statesSolved };
+    return { val: this.denseVal!, prevShooter: this.layoutMajor, states: this.statesSolved };
   }
 
   run(): BattleResult {
@@ -835,7 +861,11 @@ class Solver {
         ? this.missileValue(fresh0, fresh1, this.R0, this.R1, 0)
         : this.engageValue(fresh0, fresh1, this.R0, this.R1, 0);
 
-    const outcomes = this.useDense ? this.forwardDense(fresh0, fresh1) : this.forwardSparse(fresh0, fresh1);
+    const outcomes = this.opts.oddsOnly
+      ? []
+      : this.useDense
+        ? this.forwardDense(fresh0, fresh1)
+        : this.forwardSparse(fresh0, fresh1);
 
     return {
       attackerWin,
@@ -866,7 +896,7 @@ class Solver {
   }
 
   private denseIndex(j: number, s0: number, s1: number, rl: number): number {
-    return this.prevShooter[j] === 0 ? rl * this.layerSize + s0 * this.S1 + s1 : rl * this.layerSize + s1 * this.S0 + s0;
+    return this.layoutMajor[j] === 0 ? rl * this.layerSize + s0 * this.S1 + s1 : rl * this.layerSize + s1 * this.S0 + s0;
   }
 
   // ---------- Dense bottom-up engagement DP ----------
@@ -877,11 +907,33 @@ class Solver {
     const S1 = this.S1;
     const layerSize = this.layerSize;
     const nR = this.nR;
+
+    // Dynamically pick which side gets primary 1-hit incremental DP, and when rerolls === 0
+    // check whether the opposing side also qualifies for compact prefix-sorted 1-hit DP.
+    const tile0OH = Math.min(32, Math.max(1, S0 - 1));
+    const tile1OH = Math.min(32, Math.max(1, S1 - 1));
+    const score0 = this.oneHitScore(0, tile0OH);
+    const score1 = this.oneHitScore(1, tile1OH);
+
+    let dualOhSide: SideIdx | -1 = -1;
+    let dualFoePlans: (FoeOneHitPlan | null)[] | null = null;
+    if (this.R0 === 0 && this.R1 === 0 && (score0 > 0 || score1 > 0)) {
+      const ohSide: SideIdx = score1 > score0 ? 1 : 0;
+      const foePlans = this.buildFoeOneHitPlans((1 - ohSide) as SideIdx);
+      if (foePlans.some((p) => p !== null)) {
+        dualOhSide = ohSide;
+        dualFoePlans = foePlans;
+        for (let j = 0; j < ne; j++) {
+          if (foePlans[j]) this.layoutMajor[this.nextIdx[j]] = ohSide;
+        }
+      }
+    }
+
     const val: Float64Array[] = new Array(ne);
     for (let j = 0; j < ne; j++) {
       const arr = new Float64Array(nR * layerSize);
       // Terminal s1 === 0, s0 > 0: attacker wins (1.0). s0 === 0 and stalemate stay 0.0.
-      const rowMajor = this.prevShooter[j] === 0;
+      const rowMajor = this.layoutMajor[j] === 0;
       for (let rl = 0; rl < nR; rl++) {
         const off = rl * layerSize;
         if (rowMajor) {
@@ -894,13 +946,9 @@ class Solver {
     }
     this.denseVal = val;
 
-    // Dynamically pick which side gets 1-hit incremental DP (whichever has heavier eligible dice/splitter work).
-    const tile0OH = Math.min(32, Math.max(1, S0 - 1));
-    const tile1OH = Math.min(32, Math.max(1, S1 - 1));
-    const score0 = this.oneHitScore(0, tile0OH);
-    const score1 = this.oneHitScore(1, tile1OH);
-
-    if (score1 > score0) {
+    if (dualOhSide !== -1 && dualFoePlans) {
+      this.solveDenseBaseDualOH(val, dualOhSide, dualFoePlans);
+    } else if (score1 > score0) {
       this.solveDenseBaseDefOH(val, tile1OH);
     } else {
       this.solveDenseBaseAttOH(val, tile0OH);
@@ -995,6 +1043,559 @@ class Solver {
       any = true;
     }
     return { steps, any };
+  }
+
+  private buildFoeOneHitPlans(foeSide: SideIdx): (FoeOneHitPlan | null)[] {
+    const ne = this.engageOrder.length;
+    const plans: (FoeOneHitPlan | null)[] = new Array(ne).fill(null);
+    if (this.sides[foeSide].isNeutral) return plans;
+
+    const ohSide = (1 - foeSide) as SideIdx;
+    const cOwn = this.codecs[ohSide];
+    const cFoe = this.codecs[foeSide];
+    if (cOwn.nGroups === 0 || cFoe.nGroups === 0) return plans;
+
+    const S_own = cOwn.size;
+    const S_foe = cFoe.size;
+    const splitter = !!this.sides[foeSide].antimatterSplitter;
+    const aliveFoe = cFoe.aliveAt;
+    const ngFoe = cFoe.nGroups;
+
+    interface FoeCand {
+      j: number;
+      dmg: number;
+      hf: number;
+      dicePerShip: number;
+      mult: number;
+      maxHits: number;
+      weight: number;
+    }
+    const cands: FoeCand[] = [];
+    for (let j = 0; j < ne; j++) {
+      if (this.engageSide[j] !== foeSide) continue;
+      const grp = this.groups[this.engageOrder[j]];
+      const cannons = grp.profile.cannons;
+      const cols = DIE_COLOURS.filter((c) => cannons[c] > 0);
+      if (cols.length !== 1) continue;
+      const col = cols[0];
+      const comp = grp.profile.computer;
+      const hf = Math.min(5, Math.max(1, 1 + comp - cOwn.shields[0]));
+      let uniform = true;
+      for (let k = 1; k < cOwn.nGroups; k++) {
+        if (Math.min(5, Math.max(1, 1 + comp - cOwn.shields[k])) !== hf) {
+          uniform = false;
+          break;
+        }
+      }
+      if (!uniform) continue;
+      const split = col === 'red' && splitter;
+      const dmg = split ? 1 : DIE_DAMAGE[col];
+      const mult = split ? DIE_DAMAGE.red : 1;
+      const dicePerShip = cannons[col];
+      const maxHits = grp.count * dicePerShip * mult;
+      if (maxHits < 2) continue;
+      cands.push({ j, dmg, hf, dicePerShip, mult, maxHits, weight: maxHits * maxHits });
+    }
+    if (cands.length === 0) return plans;
+
+    cands.sort((a, b) => b.weight - a.weight);
+    let usedDoubles = 0;
+
+    for (const { j, dmg, hf, dicePerShip, mult, maxHits } of cands) {
+      const grp = this.groups[this.engageOrder[j]];
+      const count = grp.count;
+      const loc = this.engageLocal[j];
+      const hitsPerShip = dicePerShip * mult;
+
+      const byAlCount = new Int32Array(count + 1);
+      for (let e = 1; e < S_foe; e++) {
+        const al = aliveFoe[e * ngFoe + loc];
+        if (al > 0) byAlCount[al]++;
+      }
+      const lenByH = new Int32Array(maxHits + 1);
+      for (let h = 0; h < maxHits; h++) {
+        let cnt = 0;
+        for (let al = 1; al <= count; al++) {
+          if (al * hitsPerShip > h) cnt += byAlCount[al];
+        }
+        lenByH[h] = cnt;
+      }
+      let needDoubles = 0;
+      for (let h = 1; h < maxHits; h++) needDoubles += S_own * lenByH[h];
+      if (usedDoubles + needDoubles > FOE_OH_MAX_DOUBLES) continue;
+      usedDoubles += needDoubles;
+
+      const len0 = lenByH[0];
+      const perm = new Int32Array(len0);
+      const permAl = new Uint8Array(len0);
+      const offByAl = new Int32Array(count + 1);
+      let cursor = 0;
+      for (let al = count; al >= 1; al--) {
+        offByAl[al] = cursor;
+        cursor += byAlCount[al];
+      }
+      for (let e = 1; e < S_foe; e++) {
+        const al = aliveFoe[e * ngFoe + loc];
+        if (al === 0) continue;
+        const pos = offByAl[al]++;
+        perm[pos] = e;
+        permAl[pos] = al;
+      }
+
+      const pStay = new Float64Array(count + 1);
+      pStay[0] = 1;
+      const hitProb: (Float64Array | null)[] = new Array(count + 1).fill(null);
+      for (let al = 1; al <= count; al++) {
+        const n = al * dicePerShip;
+        const probs = binomialHitProbs(n, hf);
+        pStay[al] = probs[0];
+        const hp = new Float64Array(n * mult + 1);
+        for (let k = 1; k <= n; k++) hp[k * mult] = probs[k];
+        hitProb[al] = hp;
+      }
+
+      plans[j] = { dmg, maxHits, pStay, hitProb, perm, permAl, lenByH };
+    }
+
+    return plans;
+  }
+
+  /**
+   * Dual-axis 1-hit incremental DP (no rerolls): `ohSide` uses L1-resident single-row 1-hit DP,
+   * while eligible opposing-side (`foeSide`) groups run sequentially per `sOwn` row in prefix-sorted
+   * compact layers so `foeSide` evaluation becomes a single array read inside the `sFoe` loop.
+   */
+  private solveDenseBaseDualOH(val: Float64Array[], ohSide: SideIdx, foePlans: (FoeOneHitPlan | null)[]) {
+    const ne = this.engageOrder.length;
+    const foeSide = (1 - ohSide) as SideIdx;
+    const ownIsAtt = ohSide === 0;
+    const cOwn = this.codecs[ohSide];
+    const cFoe = this.codecs[foeSide];
+    const S_own = cOwn.size;
+    const S_foe = cFoe.size;
+    const hasCOwn = cOwn.hasCannon;
+    const hasCFoe = cFoe.hasCannon;
+    const aliveOwn = cOwn.aliveAt;
+    const aliveFoe = cFoe.aliveAt;
+    const ngOwn = cOwn.nGroups;
+    const ngFoe = cFoe.nGroups;
+    const engageOrder = this.engageOrder;
+    const engageSide = this.engageSide;
+    const engageLocal = this.engageLocal;
+    const nextIdx = this.nextIdx;
+    const layoutMajor = this.layoutMajor;
+    const shared = this.shared;
+    const onProgress = this.opts.onProgress;
+
+    const { steps: oneHitOwn } = this.buildOneHitSteps(ohSide, 1);
+
+    const arenaRows: ((Int32Array | null)[] | null)[] = new Array(ne).fill(null);
+    let maxFoeCount = 0;
+    const ownOhOff: (Int32Array | null)[] = [null, null, null, null, null];
+    const ownOhIdx: (Int32Array | null)[] = [null, null, null, null, null];
+    const foeOHIndices: number[] = [];
+    const foeLayer: (Float64Array[] | null)[] = new Array(ne).fill(null);
+    const foeOut: (Float64Array | null)[] = new Array(ne).fill(null);
+
+    for (let j = 0; j < ne; j++) {
+      if (oneHitOwn[j]) continue;
+      const fPlan = foePlans[j];
+      if (fPlan) {
+        if (!ownOhOff[fPlan.dmg]) {
+          const gr = shared.getOneHitGraph(ohSide, fPlan.dmg);
+          ownOhOff[fPlan.dmg] = gr.nbrOff;
+          ownOhIdx[fPlan.dmg] = gr.nbrIdx;
+        }
+        const H = fPlan.maxHits;
+        const layers: Float64Array[] = new Array(H);
+        for (let h = 1; h < H; h++) {
+          const len = fPlan.lenByH[h];
+          const arr = new Float64Array(S_own * len);
+          // Boundary sOwn === 0 (ohSide all dead): foeSide wins (0 if foe=def, 1 if foe=att).
+          if (!ownIsAtt) arr.fill(1, 0, len);
+          layers[h] = arr;
+        }
+        foeLayer[j] = layers;
+        foeOut[j] = new Float64Array(S_foe);
+        foeOHIndices.push(j);
+      } else {
+        const g = engageOrder[j];
+        arenaRows[j] = shared.ensureArenaCannonGroup(g);
+        if (engageSide[j] === foeSide && this.groups[g].count > maxFoeCount) maxFoeCount = this.groups[g].count;
+      }
+    }
+
+    const arena = shared.arena;
+    const arPStay = arena.pStay;
+    const arFStart = arena.fStart;
+    const arFEnd = arena.fEnd;
+    const arFP = arena.forcedProb;
+    const arFE = arena.forcedEnemy;
+    const arCStart = arena.cStart;
+    const arCEnd = arena.cEnd;
+    const arCP = arena.choiceProb;
+    const arCO = arena.choiceOff;
+    const arCE = arena.choiceEnemy;
+
+    const aa = new Float64Array(ne);
+    const bb = new Float64Array(ne);
+    let maxOHHits = 0;
+    for (let j = 0; j < ne; j++) {
+      const oh = oneHitOwn[j];
+      if (oh && oh.maxLayers + 1 > maxOHHits) maxOHHits = oh.maxLayers + 1;
+    }
+    const bestBuf = new Float64Array(maxOHHits);
+    const rowOwnAlive = new Uint8Array(ne);
+    const rowOwnArena: (Int32Array | null)[] = new Array(ne).fill(null);
+    const foeStride = maxFoeCount + 1;
+    const foePlanIds = new Int32Array(ne * foeStride);
+    const foeTmp = new Float64Array(S_foe);
+
+    const hpOwn = new Int32Array(S_own);
+    const ownRanks = cOwn.ranks;
+    const ownGroups = cOwn.groups;
+    for (let s = 1; s < S_own; s++) {
+      let hp = 0;
+      const rBase = s * ngOwn;
+      for (let g = 0; g < ngOwn; g++) {
+        const r = ownRanks[rBase + g];
+        if (r === 0) continue;
+        const og = ownGroups[g];
+        hp += og.rankAlive[r] * (og.profile.hull + 1) - og.rankDmgSum[r];
+      }
+      hpOwn[s] = hp;
+    }
+
+    for (let sOwn = 1; sOwn < S_own; sOwn++) {
+      const hcOwn = hasCOwn[sOwn];
+      const ownBase = sOwn * S_foe;
+      const aBaseOwn = sOwn * ngOwn;
+      let rowSolved = 0;
+
+      for (let j = 0; j < ne; j++) {
+        if (engageSide[j] === ohSide) {
+          const al = aliveOwn[aBaseOwn + engageLocal[j]];
+          rowOwnAlive[j] = al;
+          const ar = arenaRows[j];
+          rowOwnArena[j] = ar && al > 0 ? ar[al] : null;
+        } else if (!foePlans[j]) {
+          const rows = arenaRows[j]!;
+          const cnt = this.groups[engageOrder[j]].count;
+          const fOff = j * foeStride;
+          foePlanIds[fOff] = 0;
+          for (let a = 1; a <= cnt; a++) foePlanIds[fOff + a] = rows[a]![sOwn];
+        }
+      }
+
+      // Compute all foeOH single-damage 1-hit groups sequentially for the entire row `sOwn`.
+      const hpO = hpOwn[sOwn];
+      for (let fi = 0; fi < foeOHIndices.length; fi++) {
+        const j = foeOHIndices[fi];
+        const fPlan = foePlans[j]!;
+        const out = foeOut[j]!;
+        out.fill(0);
+
+        const gOff = ownOhOff[fPlan.dmg]!;
+        const gIdx = ownOhIdx[fPlan.dmg]!;
+        const kStart = gOff[sOwn];
+        const kEnd = gOff[sOwn + 1];
+        const perm = fPlan.perm;
+        const permAl = fPlan.permAl;
+        const hitProb = fPlan.hitProb;
+        const lenByH = fPlan.lenByH;
+        const layers = foeLayer[j]!;
+        const H = fPlan.maxHits;
+
+        // Layer h = 1 (reads val[nj] sequentially at nb * S_foe + e).
+        const len0 = lenByH[0];
+        const len1 = lenByH[1];
+        if (hpO <= 1) {
+          if (!ownIsAtt) {
+            for (let ci = 0; ci < len0; ci++) {
+              const p = hitProb[permAl[ci]]![1];
+              if (p > 0) out[perm[ci]] += p;
+            }
+            if (len1 > 0) layers[1].fill(1, sOwn * len1, sOwn * len1 + len1);
+          }
+        } else {
+          const V = val[nextIdx[j]];
+          const off0 = gIdx[kStart] * S_foe;
+          for (let e = 1; e < S_foe; e++) foeTmp[e] = V[off0 + e];
+          if (ownIsAtt) {
+            // foeSide is defender: minimize attackerWin.
+            for (let k = kStart + 1; k < kEnd; k++) {
+              const off = gIdx[k] * S_foe;
+              for (let e = 1; e < S_foe; e++) {
+                const v = V[off + e];
+                if (v < foeTmp[e]) foeTmp[e] = v;
+              }
+            }
+          } else {
+            // foeSide is attacker: maximize attackerWin.
+            for (let k = kStart + 1; k < kEnd; k++) {
+              const off = gIdx[k] * S_foe;
+              for (let e = 1; e < S_foe; e++) {
+                const v = V[off + e];
+                if (v > foeTmp[e]) foeTmp[e] = v;
+              }
+            }
+          }
+          for (let ci = 0; ci < len0; ci++) {
+            const p = hitProb[permAl[ci]]![1];
+            if (p > 0) {
+              const e = perm[ci];
+              out[e] += p * foeTmp[e];
+            }
+          }
+          if (len1 > 0) {
+            const dstOff = sOwn * len1;
+            const l1 = layers[1];
+            for (let ci = 0; ci < len1; ci++) l1[dstOff + ci] = foeTmp[perm[ci]];
+          }
+        }
+
+        // Layers h = 2 .. H (unit-stride prefix min/max in compact perm order).
+        for (let h = 2; h <= H; h++) {
+          const lenEval = lenByH[h - 1];
+          const lenStore = lenByH[h];
+          if (hpO <= h) {
+            if (!ownIsAtt) {
+              for (let ci = 0; ci < lenEval; ci++) {
+                const p = hitProb[permAl[ci]]![h];
+                if (p > 0) out[perm[ci]] += p;
+              }
+              if (lenStore > 0) layers[h].fill(1, sOwn * lenStore, sOwn * lenStore + lenStore);
+            }
+            continue;
+          }
+          const prev = layers[h - 1];
+          const off0 = gIdx[kStart] * lenEval;
+          for (let ci = 0; ci < lenEval; ci++) foeTmp[ci] = prev[off0 + ci];
+          if (ownIsAtt) {
+            for (let k = kStart + 1; k < kEnd; k++) {
+              const off = gIdx[k] * lenEval;
+              for (let ci = 0; ci < lenEval; ci++) {
+                const v = prev[off + ci];
+                if (v < foeTmp[ci]) foeTmp[ci] = v;
+              }
+            }
+          } else {
+            for (let k = kStart + 1; k < kEnd; k++) {
+              const off = gIdx[k] * lenEval;
+              for (let ci = 0; ci < lenEval; ci++) {
+                const v = prev[off + ci];
+                if (v > foeTmp[ci]) foeTmp[ci] = v;
+              }
+            }
+          }
+          for (let ci = 0; ci < lenEval; ci++) {
+            const p = hitProb[permAl[ci]]![h];
+            if (p > 0) out[perm[ci]] += p * foeTmp[ci];
+          }
+          if (lenStore > 0) {
+            const dstOff = sOwn * lenStore;
+            const lh = layers[h];
+            for (let ci = 0; ci < lenStore; ci++) lh[dstOff + ci] = foeTmp[ci];
+          }
+        }
+      }
+
+      for (let sFoe = 1; sFoe < S_foe; sFoe++) {
+        if ((hcOwn | hasCFoe[sFoe]) === 0) continue;
+        const aBaseFoe = sFoe * ngFoe;
+        const foeBase = sFoe * S_own;
+        let aNext = 0;
+        let bNext = 1;
+
+        for (let j = ne - 1; j >= 0; j--) {
+          const nj = nextIdx[j];
+          const V = val[nj];
+
+          if (engageSide[j] === ohSide) {
+            const al = rowOwnAlive[j];
+            if (al === 0) {
+              aa[j] = aNext;
+              bb[j] = bNext;
+              continue;
+            }
+            const oh = oneHitOwn[j];
+            if (oh !== null) {
+              const nDice = al * oh.dicePerShip;
+              const mult = oh.mult;
+              const nHits = nDice * mult;
+              const hitProbs = oh.probsByAlive[al];
+              const pStay = hitProbs[0];
+              const nbrOff = oh.nbrOff;
+              const nbrIdx = oh.nbrIdx;
+              const nStart = nbrOff[sFoe];
+              const nEnd = nbrOff[sFoe + 1];
+              const maxL = oh.maxLayers;
+              const F = oh.F;
+
+              if (nHits === 1) {
+                let best = V[ownBase + nbrIdx[nStart]];
+                if (ownIsAtt) {
+                  for (let k = nStart + 1; k < nEnd; k++) {
+                    const v = V[ownBase + nbrIdx[k]];
+                    if (v > best) best = v;
+                  }
+                } else {
+                  for (let k = nStart + 1; k < nEnd; k++) {
+                    const v = V[ownBase + nbrIdx[k]];
+                    if (v < best) best = v;
+                  }
+                }
+                aNext = hitProbs[1] * best + pStay * aNext;
+                bNext = pStay * bNext;
+                aa[j] = aNext;
+                bb[j] = bNext;
+              } else {
+                const nPrev = nHits - 1;
+                const n0 = nbrIdx[nStart];
+                bestBuf[0] = V[ownBase + n0];
+                let nOff = n0 * maxL;
+                for (let l = 0; l < nPrev; l++) bestBuf[l + 1] = F[nOff + l];
+
+                if (ownIsAtt) {
+                  for (let k = nStart + 1; k < nEnd; k++) {
+                    const nb = nbrIdx[k];
+                    const v0 = V[ownBase + nb];
+                    if (v0 > bestBuf[0]) bestBuf[0] = v0;
+                    nOff = nb * maxL;
+                    for (let l = 0; l < nPrev; l++) {
+                      const vl = F[nOff + l];
+                      if (vl > bestBuf[l + 1]) bestBuf[l + 1] = vl;
+                    }
+                  }
+                } else {
+                  for (let k = nStart + 1; k < nEnd; k++) {
+                    const nb = nbrIdx[k];
+                    const v0 = V[ownBase + nb];
+                    if (v0 < bestBuf[0]) bestBuf[0] = v0;
+                    nOff = nb * maxL;
+                    for (let l = 0; l < nPrev; l++) {
+                      const vl = F[nOff + l];
+                      if (vl < bestBuf[l + 1]) bestBuf[l + 1] = vl;
+                    }
+                  }
+                }
+
+                const dstOff = sFoe * maxL;
+                let a = 0;
+                if (mult === 1) {
+                  for (let l = 0; l < nPrev; l++) {
+                    const bv = bestBuf[l];
+                    F[dstOff + l] = bv;
+                    a += hitProbs[l + 1] * bv;
+                  }
+                  a += hitProbs[nHits] * bestBuf[nPrev];
+                } else {
+                  for (let l = 0; l < nPrev; l++) F[dstOff + l] = bestBuf[l];
+                  for (let d = 1; d <= nDice; d++) a += hitProbs[d] * bestBuf[d * mult - 1];
+                }
+                aNext = a + pStay * aNext;
+                bNext = pStay * bNext;
+                aa[j] = aNext;
+                bb[j] = bNext;
+              }
+            } else {
+              const id = rowOwnArena[j]![sFoe];
+              let a = 0;
+              for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) a += arFP[fi] * V[ownBase + arFE[fi]];
+              if (ownIsAtt) {
+                for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                  let k = arCO[ci];
+                  const end = arCO[ci + 1];
+                  let best = V[ownBase + arCE[k]];
+                  for (k++; k < end; k++) {
+                    const v = V[ownBase + arCE[k]];
+                    if (v > best) best = v;
+                  }
+                  a += arCP[ci] * best;
+                }
+              } else {
+                for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                  let k = arCO[ci];
+                  const end = arCO[ci + 1];
+                  let best = V[ownBase + arCE[k]];
+                  for (k++; k < end; k++) {
+                    const v = V[ownBase + arCE[k]];
+                    if (v < best) best = v;
+                  }
+                  a += arCP[ci] * best;
+                }
+              }
+              const pStay = arPStay[id];
+              aNext = a + pStay * aNext;
+              bNext = pStay * bNext;
+              aa[j] = aNext;
+              bb[j] = bNext;
+            }
+          } else {
+            const al = aliveFoe[aBaseFoe + engageLocal[j]];
+            if (al === 0) {
+              aa[j] = aNext;
+              bb[j] = bNext;
+              continue;
+            }
+            const fPlan = foePlans[j];
+            if (fPlan) {
+              const pStay = fPlan.pStay[al];
+              aNext = foeOut[j]![sFoe] + pStay * aNext;
+              bNext = pStay * bNext;
+              aa[j] = aNext;
+              bb[j] = bNext;
+              continue;
+            }
+            const id = foePlanIds[j * foeStride + al];
+            let a = 0;
+            for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) a += arFP[fi] * V[foeBase + arFE[fi]];
+            if (ownIsAtt) {
+              for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                let k = arCO[ci];
+                const end = arCO[ci + 1];
+                let best = V[foeBase + arCE[k]];
+                for (k++; k < end; k++) {
+                  const v = V[foeBase + arCE[k]];
+                  if (v < best) best = v;
+                }
+                a += arCP[ci] * best;
+              }
+            } else {
+              for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                let k = arCO[ci];
+                const end = arCO[ci + 1];
+                let best = V[foeBase + arCE[k]];
+                for (k++; k < end; k++) {
+                  const v = V[foeBase + arCE[k]];
+                  if (v > best) best = v;
+                }
+                a += arCP[ci] * best;
+              }
+            }
+            const pStay = arPStay[id];
+            aNext = a + pStay * aNext;
+            bNext = pStay * bNext;
+            aa[j] = aNext;
+            bb[j] = bNext;
+          }
+        }
+
+        const x = bNext >= 1 - 1e-15 ? 0 : aNext / (1 - bNext);
+        const idxOwn = ownBase + sFoe;
+        const idxFoe = foeBase + sOwn;
+        for (let j = 0; j < ne; j++) {
+          val[j][layoutMajor[j] === ohSide ? idxOwn : idxFoe] = aa[j] + bb[j] * x;
+        }
+        rowSolved += ne;
+      }
+
+      this.statesSolved += rowSolved;
+      if (onProgress && this.statesSolved >= this.nextProgress) {
+        onProgress(this.statesSolved);
+        this.nextProgress = this.statesSolved + 20000;
+      }
+    }
   }
 
   /** Base layer (r0=r1=0) with Attacker on the 1-hit incremental DP axis and Defender on FastTreeArena. */
@@ -2105,6 +2706,7 @@ class Solver {
       side: SideIdx,
       V: Float64Array,
       vBase: number,
+      eStride: number,
       s0: number,
       s1: number,
       dstRl: number,
@@ -2127,10 +2729,10 @@ class Solver {
           let k = co[ci];
           const end = co[ci + 1];
           let bestE = ce[k];
-          let bestVal = V[vBase + bestE];
+          let bestVal = V[vBase + bestE * eStride];
           for (k++; k < end; k++) {
             const e = ce[k];
-            const v = V[vBase + e];
+            const v = V[vBase + e * eStride];
             if (v > bestVal + 1e-15) {
               bestVal = v;
               bestE = e;
@@ -2143,10 +2745,10 @@ class Solver {
           let k = co[ci];
           const end = co[ci + 1];
           let bestE = ce[k];
-          let bestVal = V[vBase + bestE];
+          let bestVal = V[vBase + bestE * eStride];
           for (k++; k < end; k++) {
             const e = ce[k];
-            const v = V[vBase + e];
+            const v = V[vBase + e * eStride];
             if (v < bestVal - 1e-15) {
               bestVal = v;
               bestE = e;
@@ -2281,7 +2883,10 @@ class Solver {
                 if (id === 0) continue;
                 const side = engageSide[j] as SideIdx;
                 const nj = nextIdx[j];
-                pushArena(id, mj, side, val[nj], lOff + (side === 0 ? s0S1 : s1S0), s0, s1, rl, nj);
+                const ownMajor = this.layoutMajor[nj] === side;
+                const vBase = lOff + (ownMajor ? (side === 0 ? s0S1 : s1S0) : side === 0 ? s0 : s1);
+                const eStride = ownMajor ? 1 : side === 0 ? S0 : S1;
+                pushArena(id, mj, side, val[nj], vBase, eStride, s0, s1, rl, nj);
               }
             } else {
               for (let j = 0; j < ne; j++) {
@@ -2345,7 +2950,7 @@ class Solver {
                 const rShooter = side === 0 ? r0 : r1;
 
                 if (rShooter === 0) {
-                  pushArena(treeIds[j], mj, side, V, lOff + rowBase, s0, s1, rl, nj);
+                  pushArena(treeIds[j], mj, side, V, lOff + rowBase, 1, s0, s1, rl, nj);
                 } else {
                   const rtree = shared.getReroll(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0, rShooter);
                   const mOpt = missOpts[j];

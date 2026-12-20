@@ -2,12 +2,12 @@
 //
 // Combines three variance-reduction techniques in pure TypeScript:
 // 1. Stratified first activation: enumerates the exact roll distribution of the first firing
-//    group and stratifies trials across outcomes (eliminating opening-volley variance).
+//    group (including Rift dice openers) and stratifies trials across outcomes.
 // 2. Antithetic variate pairing: pairs every trial (u) with its antithetic twin (1 - u -> face 7 - f)
 //    so hot/cold dice cancel across pair averages, with an exact unbiased stratified 95% CI.
-// 3. Rao-Blackwellized exact endgame table: pre-solves a capped dense exact DP table (~150k states,
-//    ~15-25 ms) and replaces the remainder of each trial with the exact optimal win probability
-//    V(s0, s1, r0, r1, j) as soon as the living fleets shrink within the table's caps.
+// 3. Rao-Blackwellized exact endgame table: pre-solves a capped dense exact DP table (~15-40 ms)
+//    with zero-allocation integer-trie lookups and replaces the remainder of each trial with the
+//    exact optimal win probability V(s0, s1, r0, r1, j) as soon as fleets shrink within table caps.
 
 import { categoryProbabilities, compositions } from './dice';
 import { buildRiftEndgameTable, hasRift, riftDice, type RiftEndgameTable } from './rift';
@@ -24,9 +24,10 @@ import {
 } from './types';
 
 const DEFAULT_MC_SAMPLES = 20_000;
-const ENDGAME_STATE_BUDGET = 250_000;
-const ENDGAME_RIFT_BUDGET = 25_000;
+const ENDGAME_STATE_BUDGET = 400_000;
+const ENDGAME_RIFT_BUDGET = 35_000;
 const MAX_FIRST_STRATA = 128;
+const RIFT_FACE_PROBS = [2 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
 
 const hasCannon = (p: CombatProfile): boolean => hasDice(p.cannons) || riftDice(p) > 0;
 
@@ -36,11 +37,6 @@ interface SimGroup {
   profile: CombatProfile;
   count: number;
   threat: number;
-}
-
-interface SimHit {
-  damage: number;
-  maxShield: number;
 }
 
 function multisetCount(count: number, numDamages: number): number {
@@ -140,6 +136,13 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Remove element at `idx` in-place without allocating a temporary splice array. */
+function removeAt(arr: number[], idx: number) {
+  const last = arr.length - 1;
+  for (let i = idx; i < last; i++) arr[i] = arr[i + 1];
+  arr.pop();
+}
+
 /** Insert `d` into descending-sorted array `arr` in-place. */
 function insertDesc(arr: number[], d: number) {
   let k = arr.length;
@@ -151,38 +154,89 @@ function insertDesc(arr: number[], d: number) {
   arr[k] = d;
 }
 
-/** Assign hits to enemy groups under the neutral targeting rule (rulebook p. 19). */
+/** Sort parallel (hitDmg, hitShield) buffers in-place: damage descending, maxShield ascending. */
+function sortHitsDesc(hitDmg: Int32Array, hitShield: Int32Array, len: number) {
+  for (let i = 1; i < len; i++) {
+    const d = hitDmg[i];
+    const s = hitShield[i];
+    let j = i - 1;
+    while (j >= 0 && (hitDmg[j] < d || (hitDmg[j] === d && hitShield[j] > s))) {
+      hitDmg[j + 1] = hitDmg[j];
+      hitShield[j + 1] = hitShield[j];
+      j--;
+    }
+    hitDmg[j + 1] = d;
+    hitShield[j + 1] = s;
+  }
+}
+
+/** Apply `selfDmg` points of 1-damage Rift self-damage by the fixed rule (zero allocations). */
+function applyRiftSelfDamage(
+  ownRift: SimGroup[],
+  ownRiftDmg: number[][],
+  bySize: Int32Array,
+  selfDmg: number,
+) {
+  let rem = selfDmg;
+  const n = bySize.length;
+  // Pass 1: destroy Rift-armed ships largest to smallest.
+  for (let bi = 0; bi < n && rem > 0; bi++) {
+    const g = bySize[bi];
+    const ships = ownRiftDmg[g];
+    const hull = ownRift[g].profile.hull;
+    while (ships.length > 0) {
+      const need = hull + 1 - ships[0];
+      if (rem >= need) {
+        rem -= need;
+        removeAt(ships, 0);
+      } else {
+        break;
+      }
+    }
+  }
+  // Pass 2: inflict remaining self-damage largest to smallest (cannot kill any living ship since Pass 1 exhausted kills).
+  if (rem > 0) {
+    for (let bi = 0; bi < n; bi++) {
+      const g = bySize[bi];
+      const ships = ownRiftDmg[g];
+      if (ships.length > 0) {
+        ships[0] += rem;
+        return;
+      }
+    }
+  }
+}
+
+/** Assign hits to enemy groups under the neutral targeting rule (rulebook p. 19), zero allocations. */
 function assignNeutralHits(
   enemyGroups: SimGroup[],
   enemyDmg: number[][],
-  hits: SimHit[],
+  bySize: Int32Array,
+  hitDmg: Int32Array,
+  hitShield: Int32Array,
+  hitLen: number,
+  hitUsed: Uint8Array,
 ) {
-  // Sort hits: largest damage first, most constrained shield first.
-  hits.sort((a, b) => b.damage - a.damage || a.maxShield - b.maxShield);
-
-  // Build list of enemy group indices ordered by size descending.
-  const bySize = enemyGroups.map((_, i) => i).sort((a, b) => enemyGroups[b].profile.size - enemyGroups[a].profile.size);
-
-  // Assign hits greedily maximizing kills largest-to-smallest, then damage largest-to-smallest.
-  const used = new Uint8Array(hits.length);
+  sortHitsDesc(hitDmg, hitShield, hitLen);
+  hitUsed.fill(0, 0, hitLen);
 
   // Pass 1: try to kill ships from largest size to smallest.
-  for (const g of bySize) {
+  for (let bi = 0; bi < bySize.length; bi++) {
+    const g = bySize[bi];
     const ships = enemyDmg[g];
     const hull = enemyGroups[g].profile.hull;
     const shield = enemyGroups[g].profile.shield;
     while (ships.length > 0) {
-      // Most damaged ship needs least damage to kill (index 0 since sorted descending).
       const need = hull + 1 - ships[0];
-      // Find smallest subset of available hittable hits summing >= need (prefer exact / minimal waste).
       let singleIdx = -1;
       let singleWaste = Infinity;
       let availSum = 0;
-      for (let i = 0; i < hits.length; i++) {
-        if (used[i] || hits[i].maxShield < shield) continue;
-        availSum += hits[i].damage;
-        if (hits[i].damage >= need) {
-          const w = hits[i].damage - need;
+      for (let i = 0; i < hitLen; i++) {
+        if (hitUsed[i] || hitShield[i] < shield) continue;
+        const hd = hitDmg[i];
+        availSum += hd;
+        if (hd >= need) {
+          const w = hd - need;
           if (w < singleWaste) {
             singleWaste = w;
             singleIdx = i;
@@ -190,74 +244,76 @@ function assignNeutralHits(
         }
       }
       if (singleIdx >= 0) {
-        used[singleIdx] = 1;
-        ships.shift();
+        hitUsed[singleIdx] = 1;
+        removeAt(ships, 0);
         continue;
       }
       if (availSum < need) break;
-      // Combine multiple hits (largest first until >= need).
       let rem = need;
-      for (let i = 0; i < hits.length && rem > 0; i++) {
-        if (used[i] || hits[i].maxShield < shield) continue;
-        used[i] = 1;
-        rem -= hits[i].damage;
+      for (let i = 0; i < hitLen && rem > 0; i++) {
+        if (hitUsed[i] || hitShield[i] < shield) continue;
+        hitUsed[i] = 1;
+        rem -= hitDmg[i];
       }
-      ships.shift();
+      removeAt(ships, 0);
     }
   }
 
   // Pass 2: assign any remaining hits for maximum damage, largest size to smallest.
-  for (let i = 0; i < hits.length; i++) {
-    if (used[i]) continue;
-    const h = hits[i];
-    for (const g of bySize) {
+  for (let i = 0; i < hitLen; i++) {
+    if (hitUsed[i]) continue;
+    const hd = hitDmg[i];
+    const hs = hitShield[i];
+    for (let bi = 0; bi < bySize.length; bi++) {
+      const g = bySize[bi];
       const ships = enemyDmg[g];
-      if (ships.length === 0 || enemyGroups[g].profile.shield > h.maxShield) continue;
+      if (ships.length === 0 || enemyGroups[g].profile.shield > hs) continue;
       const hull = enemyGroups[g].profile.hull;
-      const d = ships.shift()! + h.damage;
+      const d = ships[0] + hd;
+      removeAt(ships, 0);
       if (d <= hull) insertDesc(ships, d);
       break;
     }
   }
 }
 
-/** Assign hits to enemy groups under threat-density focus-fire policy for player shooters. */
+/** Assign hits to enemy groups under threat-density focus-fire policy for player shooters, zero allocations. */
 function assignPlayerHits(
   enemyGroups: SimGroup[],
   enemyDmg: number[][],
-  hits: SimHit[],
+  hitDmg: Int32Array,
+  hitShield: Int32Array,
+  hitLen: number,
 ) {
-  hits.sort((a, b) => b.damage - a.damage || a.maxShield - b.maxShield);
+  sortHitsDesc(hitDmg, hitShield, hitLen);
 
-  for (let i = 0; i < hits.length; i++) {
-    const h = hits[i];
-    // Remaining total damage we could still apply to a target with shield s (for multi-hit kill lookahead).
+  for (let i = 0; i < hitLen; i++) {
+    const hd = hitDmg[i];
+    const hs = hitShield[i];
     let bestG = -1;
     let bestShip = -1;
     let bestScore = -1;
 
     for (let g = 0; g < enemyGroups.length; g++) {
       const ships = enemyDmg[g];
-      if (ships.length === 0) continue;
+      const sLen = ships.length;
+      if (sLen === 0) continue;
       const prof = enemyGroups[g].profile;
-      if (prof.shield > h.maxShield) continue;
+      if (prof.shield > hs) continue;
       const threat = enemyGroups[g].threat;
       const hull = prof.hull;
 
-      // Consider the most damaged ship (index 0) and any ship killed with less overkill.
       let prevDmg = -1;
-      for (let s = 0; s < ships.length; s++) {
+      for (let s = 0; s < sLen; s++) {
         const dmg = ships[s];
         if (dmg === prevDmg) continue;
         prevDmg = dmg;
         const need = hull + 1 - dmg;
         let score: number;
-        if (h.damage >= need) {
-          // Guaranteed kill! Prefer highest threat per damage spent (minimal waste).
-          score = 1000 + (threat * 100) / h.damage - (h.damage - need) * 0.5;
+        if (hd >= need) {
+          score = 1000 + (threat * 100) / hd - (hd - need) * 0.5;
         } else {
-          // Partial damage: prefer focusing most-damaged ship of highest threat/HP group.
-          const afterNeed = need - h.damage;
+          const afterNeed = need - hd;
           score = (threat * 10) / afterNeed + dmg * 0.2;
         }
         if (score > bestScore) {
@@ -271,22 +327,25 @@ function assignPlayerHits(
     if (bestG >= 0) {
       const ships = enemyDmg[bestG];
       const hull = enemyGroups[bestG].profile.hull;
-      const nextD = ships[bestShip] + h.damage;
-      ships.splice(bestShip, 1);
+      const nextD = ships[bestShip] + hd;
+      removeAt(ships, bestShip);
       if (nextD <= hull) insertDesc(ships, nextD);
     }
   }
 }
 
-interface Stratum {
-  weight: number;
-  /** If non-null, fixed hit counts per colour & category for the first activation. */
-  counts: number[][] | null;
-  /** If counts is null, tail outcomes with cumulative weights to sample from. */
-  tailOutcomes?: { counts: number[][]; cumP: number }[];
+interface FirstRollOutcome {
+  counts: number[][];
+  riftCounts: number[] | null;
 }
 
-/** Build exact strata for the very first activation (eliminating opening-volley variance). */
+interface Stratum {
+  weight: number;
+  outcome: FirstRollOutcome | null;
+  tailOutcomes?: { outcome: FirstRollOutcome; cumP: number }[];
+}
+
+/** Build exact strata for the very first activation (regular dice and/or Rift dice). */
 function buildFirstActivationStrata(
   group: SimGroup,
   kind: 'cannons' | 'missiles',
@@ -297,33 +356,58 @@ function buildFirstActivationStrata(
   if (thresholds.length === 0) return null;
   const dice = group.profile[kind];
   const colours = DIE_COLOURS.filter((c) => dice[c] > 0);
-  const probs = categoryProbabilities(group.profile.computer, thresholds);
+  const rCount = kind === 'cannons' ? group.count * riftDice(group.profile) : 0;
+  if (colours.length === 0 && rCount === 0) return null;
 
-  const lists = colours.map((c) => compositions(group.count * dice[c], probs));
-  let totalCombs = 1;
+  const lists: { counts: number[]; p: number }[][] = [];
+  if (colours.length > 0) {
+    const probs = categoryProbabilities(group.profile.computer, thresholds);
+    for (const c of colours) lists.push(compositions(group.count * dice[c], probs));
+  }
+  const riftList = rCount > 0 ? compositions(rCount, RIFT_FACE_PROBS) : null;
+
+  let totalCombs = riftList ? riftList.length : 1;
   for (const l of lists) totalCombs *= l.length;
   if (totalCombs > 2048) return null;
 
-  const raw: { counts: number[][]; p: number }[] = [];
+  const raw: { outcome: FirstRollOutcome; p: number }[] = [];
   const chosen: number[][] = new Array(colours.length);
-  const walk = (ci: number, pAcc: number) => {
-    const list = lists[ci];
-    for (let i = 0; i < list.length; i++) {
-      chosen[ci] = list[i].counts;
-      if (ci === colours.length - 1) raw.push({ counts: chosen.map((r) => r.slice()), p: pAcc * list[i].p });
-      else walk(ci + 1, pAcc * list[i].p);
+  const emit = (pAcc: number) => {
+    const regCopy = chosen.map((r) => r.slice());
+    if (riftList) {
+      for (let ri = 0; ri < riftList.length; ri++) {
+        raw.push({
+          outcome: { counts: regCopy, riftCounts: riftList[ri].counts },
+          p: pAcc * riftList[ri].p,
+        });
+      }
+    } else {
+      raw.push({ outcome: { counts: regCopy, riftCounts: null }, p: pAcc });
     }
   };
-  walk(0, 1);
+
+  if (colours.length === 0) {
+    emit(1);
+  } else {
+    const walk = (ci: number, pAcc: number) => {
+      const list = lists[ci];
+      for (let i = 0; i < list.length; i++) {
+        chosen[ci] = list[i].counts;
+        if (ci === colours.length - 1) emit(pAcc * list[i].p);
+        else walk(ci + 1, pAcc * list[i].p);
+      }
+    };
+    walk(0, 1);
+  }
 
   raw.sort((a, b) => b.p - a.p);
   const strata: Stratum[] = [];
-  const tail: { counts: number[][]; p: number }[] = [];
+  const tail: { outcome: FirstRollOutcome; p: number }[] = [];
   const minP = Math.max(2 / numPairs, 1e-4);
 
   for (const o of raw) {
     if (strata.length < MAX_FIRST_STRATA - 1 && o.p >= minP) {
-      strata.push({ weight: o.p, counts: o.counts });
+      strata.push({ weight: o.p, outcome: o.outcome });
     } else {
       tail.push(o);
     }
@@ -335,10 +419,10 @@ function buildFirstActivationStrata(
       let acc = 0;
       const tailOutcomes = tail.map((t) => {
         acc += t.p / tailW;
-        return { counts: t.counts, cumP: acc };
+        return { outcome: t.outcome, cumP: acc };
       });
       tailOutcomes[tailOutcomes.length - 1].cumP = 1;
-      strata.push({ weight: tailW, counts: null, tailOutcomes });
+      strata.push({ weight: tailW, outcome: null, tailOutcomes });
     }
   }
 
@@ -347,8 +431,8 @@ function buildFirstActivationStrata(
 
 /**
  * Solve an oversized battle via Rao-Blackwellized hybrid Monte Carlo:
- * - Pre-solves a capped exact endgame DP table (~150k states).
- * - Stratifies over the exact distribution of the first activation.
+ * - Pre-solves a capped exact endgame DP table (~15-40 ms) with integer-trie lookups.
+ * - Stratifies over the exact distribution of the first activation (regular or Rift).
  * - Pairs antithetic variates (face f vs 7 - f) for low variance and unbiased 95% CI.
  */
 export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResult {
@@ -401,12 +485,16 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     (i) => (allGroups[i].side === 0 ? 'Attacker: ' : 'Defender: ') + allGroups[i].profile.label,
   );
 
-  // Map allGroups index -> index within its side's dmg array (origIndex).
   const sideGroups: [SimGroup[], SimGroup[]] = [attGroups, defGroups];
   const sideRiftGroups: [SimGroup[], SimGroup[]] = [
     attGroups.filter((g) => riftDice(g.profile) > 0),
     defGroups.filter((g) => riftDice(g.profile) > 0),
   ];
+  const sortBySize = (gs: SimGroup[]) =>
+    Int32Array.from(gs.map((_, i) => i).sort((a, b) => gs[b].profile.size - gs[a].profile.size));
+  const sideBySize: [Int32Array, Int32Array] = [sortBySize(attGroups), sortBySize(defGroups)];
+  const riftBySize: [Int32Array, Int32Array] = [sortBySize(sideRiftGroups[0]), sortBySize(sideRiftGroups[1])];
+
   const sideSplitter: [boolean, boolean] = [!!battle.attacker.antimatterSplitter, !!battle.defender.antimatterSplitter];
   const sideNeutral: [boolean, boolean] = [battle.attacker.isNeutral, battle.defender.isNeutral];
   const initR0 = battle.attacker.rerolls ?? 0;
@@ -424,32 +512,60 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   const exactStates = riftEndgame ? riftEndgame.states : endgame ? endgame.states : 0;
   if (opts.onProgress && exactStates > 0) opts.onProgress(exactStates);
 
-  // Build mapping from SimGroup arrays to full original-length dmg arrays for endgame lookup.
   const nOrig0 = battle.attacker.groups.length;
   const nOrig1 = battle.defender.groups.length;
+  const initCount0 = Int32Array.from(battle.attacker.groups.map((g) => g.count));
+  const initCount1 = Int32Array.from(battle.defender.groups.map((g) => g.count));
+
+  // Reusable per-trial damage arrays and pre-bound group references (zero allocations per trial/activation).
+  const dmg0: number[][] = Array.from({ length: nOrig0 }, (_, i) => new Array(initCount0[i]).fill(0));
+  const dmg1: number[][] = Array.from({ length: nOrig1 }, (_, i) => new Array(initCount1[i]).fill(0));
+  const sideDmgRefs: [number[][], number[][]] = [
+    attGroups.map((g) => dmg0[g.origIndex]),
+    defGroups.map((g) => dmg1[g.origIndex]),
+  ];
+  const riftDmgRefs: [number[][], number[][]] = [
+    sideRiftGroups[0].map((g) => dmg0[g.origIndex]),
+    sideRiftGroups[1].map((g) => dmg1[g.origIndex]),
+  ];
+
+  // Reusable flat typed hit buffers sized to the worst-case single activation.
+  let maxSingleHits = 16;
+  for (const g of allGroups) {
+    const splitter = sideSplitter[g.side];
+    for (const kind of ['cannons', 'missiles'] as const) {
+      const d = g.profile[kind];
+      const reg = g.count * (d.yellow + d.orange + d.blue + d.red * (splitter ? DIE_DAMAGE.red : 1));
+      const r = kind === 'cannons' ? g.count * riftDice(g.profile) : 0;
+      if (reg + r > maxSingleHits) maxSingleHits = reg + r;
+    }
+  }
+  const hitDmg = new Int32Array(maxSingleHits);
+  const hitShield = new Int32Array(maxSingleHits);
+  const hitUsed = new Uint8Array(maxSingleHits);
+  const missedBuf = new Int32Array(maxSingleHits);
 
   const targetSamples = Math.max(400, opts.mcSamples ?? DEFAULT_MC_SAMPLES);
   const totalPairs = Math.max(200, Math.floor(targetSamples / 2));
 
-  // Step 2: Stratify the very first activation (if non-Rift, no rerolls, and manageable outcome count).
+  // Step 2: Stratify the very first activation (regular and/or Rift, no rerolls, <= 2048 outcomes).
   const firstIsMissile = missileOrder.length > 0;
   const firstIdx = firstIsMissile ? missileOrder[0] : engageOrder.length > 0 ? engageOrder[0] : -1;
   const firstKind: 'cannons' | 'missiles' = firstIsMissile ? 'missiles' : 'cannons';
-  const firstShooterRerolls =
-    firstIdx >= 0 ? (allGroups[firstIdx].side === 0 ? initR0 : initR1) : 0;
-  const firstHasRift = firstIdx >= 0 && !firstIsMissile && riftDice(allGroups[firstIdx].profile) > 0;
+  const firstShooterRerolls = firstIdx >= 0 ? (allGroups[firstIdx].side === 0 ? initR0 : initR1) : 0;
   const stratInfo =
-    firstIdx >= 0 && firstShooterRerolls === 0 && !firstHasRift
-      ? buildFirstActivationStrata(
-          allGroups[firstIdx],
-          firstKind,
-          sideGroups[1 - allGroups[firstIdx].side],
-          totalPairs,
-        )
+    firstIdx >= 0 && firstShooterRerolls === 0
+      ? buildFirstActivationStrata(allGroups[firstIdx], firstKind, sideGroups[1 - allGroups[firstIdx].side], totalPairs)
       : null;
 
-  const rollFace = (rng: () => number, anti: boolean): number => {
-    const f = (rng() * 6) | 0;
+  // Inline PRNG state (zero closure allocations per activation).
+  let rngState = 0;
+  const SCALE_6 = 6 / 4294967296;
+  const nextFace = (anti: boolean): number => {
+    rngState = (rngState + 0x6d2b79f5) | 0;
+    let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const f = (((t ^ (t >>> 14)) >>> 0) * SCALE_6) | 0;
     return anti ? 6 - f : 1 + f;
   };
 
@@ -457,22 +573,20 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   const fireGroup = (
     g: SimGroup,
     kind: 'cannons' | 'missiles',
-    dmg0: number[][],
-    dmg1: number[][],
     rerollsLeft: [number, number],
-    rng: () => number,
     anti: boolean,
-    fixedCounts?: { counts: number[][]; thresholds: number[]; colours: typeof DIE_COLOURS },
+    fixedOutcome?: FirstRollOutcome,
+    fixedThresholds?: number[],
+    fixedColours?: typeof DIE_COLOURS,
   ) => {
     const shooter = g.side;
     const enemy = (1 - shooter) as SideIdx;
     const myDmg = shooter === 0 ? dmg0 : dmg1;
-    const enDmg = enemy === 0 ? dmg0 : dmg1;
     const alive = myDmg[g.origIndex].length;
     if (alive === 0) return;
 
     const enGroups = sideGroups[enemy];
-    const enActiveDmg = enGroups.map((eg) => enDmg[eg.origIndex]);
+    const enActiveDmg = sideDmgRefs[enemy];
     let anyEnemy = false;
     let maxEnShield = -Infinity;
     let minEnShield = Infinity;
@@ -486,11 +600,14 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     }
     if (!anyEnemy) return;
 
-    const hits: SimHit[] = [];
+    let hitLen = 0;
+    let selfDmg = 0;
     const splitter = sideSplitter[shooter];
 
-    if (fixedCounts) {
-      const { counts, thresholds, colours } = fixedCounts;
+    if (fixedOutcome) {
+      const counts = fixedOutcome.counts;
+      const thresholds = fixedThresholds!;
+      const colours = fixedColours!;
       for (let c = 0; c < colours.length; c++) {
         const col = colours[c];
         const row = counts[c];
@@ -499,17 +616,46 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
           if (cnt === 0) continue;
           const ms = thresholds[k - 1];
           if (col === 'red' && splitter) {
-            for (let q = 0; q < cnt * DIE_DAMAGE.red; q++) hits.push({ damage: 1, maxShield: ms });
+            const total = cnt * DIE_DAMAGE.red;
+            for (let q = 0; q < total; q++) {
+              hitDmg[hitLen] = 1;
+              hitShield[hitLen] = ms;
+              hitLen++;
+            }
           } else {
             const d = DIE_DAMAGE[col];
-            for (let q = 0; q < cnt; q++) hits.push({ damage: d, maxShield: ms });
+            for (let q = 0; q < cnt; q++) {
+              hitDmg[hitLen] = d;
+              hitShield[hitLen] = ms;
+              hitLen++;
+            }
           }
+        }
+      }
+      const rc = fixedOutcome.riftCounts;
+      if (rc) {
+        selfDmg = rc[1] + rc[4];
+        for (let q = 0; q < rc[2]; q++) {
+          hitDmg[hitLen] = 1;
+          hitShield[hitLen] = maxEnShield;
+          hitLen++;
+        }
+        for (let q = 0; q < rc[3]; q++) {
+          hitDmg[hitLen] = 2;
+          hitShield[hitLen] = maxEnShield;
+          hitLen++;
+        }
+        for (let q = 0; q < rc[4]; q++) {
+          hitDmg[hitLen] = 3;
+          hitShield[hitLen] = maxEnShield;
+          hitLen++;
         }
       }
     } else {
       const dice: DiceCounts = g.profile[kind];
       const comp = g.profile.computer;
-      const missedColours: number[] = [];
+      const hasReroll = rerollsLeft[shooter] > 0;
+      let missedLen = 0;
 
       // Roll largest damage colours first so Lyra rerolls prioritize higher-damage misses.
       for (let ci = DIE_COLOURS.length - 1; ci >= 0; ci--) {
@@ -517,70 +663,87 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
         const n = alive * dice[col];
         if (n === 0) continue;
         const d = DIE_DAMAGE[col];
+        const isSplitRed = col === 'red' && splitter;
         for (let i = 0; i < n; i++) {
-          const face = rollFace(rng, anti);
+          const face = nextFace(anti);
           if (face === 1) {
-            if (rerollsLeft[shooter] > 0) missedColours.push(ci);
+            if (hasReroll) missedBuf[missedLen++] = ci;
             continue;
           }
           const maxShield = face === 6 ? maxEnShield : face + comp - 6;
           if (maxShield < minEnShield) {
-            if (rerollsLeft[shooter] > 0) missedColours.push(ci);
+            if (hasReroll) missedBuf[missedLen++] = ci;
             continue;
           }
-          if (col === 'red' && splitter) {
-            for (let q = 0; q < DIE_DAMAGE.red; q++) hits.push({ damage: 1, maxShield });
+          if (isSplitRed) {
+            for (let q = 0; q < DIE_DAMAGE.red; q++) {
+              hitDmg[hitLen] = 1;
+              hitShield[hitLen] = maxShield;
+              hitLen++;
+            }
           } else {
-            hits.push({ damage: d, maxShield });
+            hitDmg[hitLen] = d;
+            hitShield[hitLen] = maxShield;
+            hitLen++;
           }
         }
       }
 
-      // Lyra rerolls in opening rounds: reroll highest-damage misses while rerolls remain.
-      if (rerollsLeft[shooter] > 0 && missedColours.length > 0) {
-        const toReroll = Math.min(rerollsLeft[shooter], missedColours.length);
+      if (hasReroll && missedLen > 0) {
+        const toReroll = Math.min(rerollsLeft[shooter], missedLen);
         rerollsLeft[shooter] -= toReroll;
         for (let i = 0; i < toReroll; i++) {
-          const col = DIE_COLOURS[missedColours[i]];
-          const face = rollFace(rng, anti);
+          const col = DIE_COLOURS[missedBuf[i]];
+          const face = nextFace(anti);
           if (face === 1) continue;
           const maxShield = face === 6 ? maxEnShield : face + comp - 6;
           if (maxShield < minEnShield) continue;
           if (col === 'red' && splitter) {
-            for (let q = 0; q < DIE_DAMAGE.red; q++) hits.push({ damage: 1, maxShield });
+            for (let q = 0; q < DIE_DAMAGE.red; q++) {
+              hitDmg[hitLen] = 1;
+              hitShield[hitLen] = maxShield;
+              hitLen++;
+            }
           } else {
-            hits.push({ damage: DIE_DAMAGE[col], maxShield });
+            hitDmg[hitLen] = DIE_DAMAGE[col];
+            hitShield[hitLen] = maxShield;
+            hitLen++;
           }
         }
       }
+
       // Roll Rift dice (if firing cannons): face 1 = self 1; 2-3 = miss; 4 = dmg 1; 5 = dmg 2; 6 = dmg 3 + self 1.
-      let selfDmg = 0;
       const nRift = kind === 'cannons' ? alive * riftDice(g.profile) : 0;
       for (let i = 0; i < nRift; i++) {
-        const face = rollFace(rng, anti);
-        if (face === 1) selfDmg++;
-        else if (face === 4) hits.push({ damage: 1, maxShield: maxEnShield });
-        else if (face === 5) hits.push({ damage: 2, maxShield: maxEnShield });
-        else if (face === 6) {
-          hits.push({ damage: 3, maxShield: maxEnShield });
+        const face = nextFace(anti);
+        if (face === 1) {
           selfDmg++;
-        }
-      }
-
-      if (selfDmg > 0) {
-        const ownRift = sideRiftGroups[shooter];
-        if (ownRift.length > 0) {
-          const ownRiftDmg = ownRift.map((rg) => myDmg[rg.origIndex]);
-          const selfHits: SimHit[] = new Array(selfDmg);
-          for (let i = 0; i < selfDmg; i++) selfHits[i] = { damage: 1, maxShield: 1e9 };
-          assignNeutralHits(ownRift, ownRiftDmg, selfHits);
+        } else if (face === 4) {
+          hitDmg[hitLen] = 1;
+          hitShield[hitLen] = maxEnShield;
+          hitLen++;
+        } else if (face === 5) {
+          hitDmg[hitLen] = 2;
+          hitShield[hitLen] = maxEnShield;
+          hitLen++;
+        } else if (face === 6) {
+          hitDmg[hitLen] = 3;
+          hitShield[hitLen] = maxEnShield;
+          hitLen++;
+          selfDmg++;
         }
       }
     }
 
-    if (hits.length === 0) return;
-    if (sideNeutral[shooter]) assignNeutralHits(enGroups, enActiveDmg, hits);
-    else assignPlayerHits(enGroups, enActiveDmg, hits);
+    if (selfDmg > 0 && sideRiftGroups[shooter].length > 0) {
+      applyRiftSelfDamage(sideRiftGroups[shooter], riftDmgRefs[shooter], riftBySize[shooter], selfDmg);
+    }
+    if (hitLen === 0) return;
+    if (sideNeutral[shooter]) {
+      assignNeutralHits(enGroups, enActiveDmg, sideBySize[enemy], hitDmg, hitShield, hitLen, hitUsed);
+    } else {
+      assignPlayerHits(enGroups, enActiveDmg, hitDmg, hitShield, hitLen);
+    }
   };
 
   const sideAlive = (dmg: number[][]): boolean => {
@@ -588,7 +751,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     return false;
   };
 
-  const hasLivingCannons = (dmg0: number[][], dmg1: number[][]): boolean => {
+  const hasLivingCannons = (): boolean => {
     for (let j = 0; j < engageOrder.length; j++) {
       const g = allGroups[engageOrder[j]];
       const d = g.side === 0 ? dmg0 : dmg1;
@@ -597,12 +760,14 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     return false;
   };
 
+  const oddsOnly = !!opts.oddsOnly;
   const attSurvivors = new Map<string, { survivors: number[]; w: number }>();
   const defSurvivors = new Map<string, { survivors: number[]; w: number }>();
   let totalAttSurvW = 0;
   let totalDefSurvW = 0;
 
   const recordOutcome = (winner: SideIdx, dmg: number[][], weight: number) => {
+    if (oddsOnly) return;
     const survivors = dmg.map((ships) => ships.length);
     const key = survivors.join(',');
     const map = winner === 0 ? attSurvivors : defSurvivors;
@@ -613,131 +778,184 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     else totalDefSurvW += weight;
   };
 
-  /** Run a single trial; returns Rao-Blackwellized [attackerWin, defenderWin] pair. */
+  const rerolls: [number, number] = [0, 0];
+  let trialAtt = 0;
+  let trialDef = 0;
+
+  /** Run a single trial; writes Rao-Blackwellized win probabilities into (trialAtt, trialDef). */
   const runTrial = (
     pairSeed: number,
     anti: boolean,
     stratumWeight: number,
-    firstCounts?: { counts: number[][]; thresholds: number[]; colours: typeof DIE_COLOURS },
-  ): [number, number] => {
-    const dmg0: number[][] = new Array(nOrig0);
-    for (let i = 0; i < nOrig0; i++) dmg0[i] = new Array(battle.attacker.groups[i].count).fill(0);
-    const dmg1: number[][] = new Array(nOrig1);
-    for (let i = 0; i < nOrig1; i++) dmg1[i] = new Array(battle.defender.groups[i].count).fill(0);
-    const rerolls: [number, number] = [initR0, initR1];
-
-    // Synchronized per-(round, group) RNG stream so antithetic twins (face f vs 7 - f)
-    // stay lockstep-coupled across rounds even after casualties diverge.
-    const actRng = (roundTag: number, gIdx: number) =>
-      mulberry32((pairSeed ^ Math.imul(roundTag, 0x9e3779b1) ^ Math.imul(gIdx + 1, 0x85ebca6b)) | 0);
+    firstOutcome?: FirstRollOutcome,
+    firstThresholds?: number[],
+    firstColours?: typeof DIE_COLOURS,
+  ) => {
+    for (let i = 0; i < nOrig0; i++) {
+      const arr = dmg0[i];
+      const cnt = initCount0[i];
+      arr.length = cnt;
+      for (let k = 0; k < cnt; k++) arr[k] = 0;
+    }
+    for (let i = 0; i < nOrig1; i++) {
+      const arr = dmg1[i];
+      const cnt = initCount1[i];
+      arr.length = cnt;
+      for (let k = 0; k < cnt; k++) arr[k] = 0;
+    }
+    rerolls[0] = initR0;
+    rerolls[1] = initR1;
 
     // Missile phase (roundTag = 0)
     for (let k = 0; k < missileOrder.length; k++) {
       const a0 = sideAlive(dmg0);
       const a1 = sideAlive(dmg1);
-      if (!a0 && !a1) return [0, 0];
+      if (!a0 && !a1) {
+        trialAtt = 0;
+        trialDef = 0;
+        return;
+      }
       if (!a0) {
         recordOutcome(1, dmg1, stratumWeight);
-        return [0, 1];
+        trialAtt = 0;
+        trialDef = 1;
+        return;
       }
       if (!a1) {
         recordOutcome(0, dmg0, stratumWeight);
-        return [1, 0];
+        trialAtt = 1;
+        trialDef = 0;
+        return;
       }
       const gIdx = missileOrder[k];
-      const g = allGroups[gIdx];
-      fireGroup(
-        g,
-        'missiles',
-        dmg0,
-        dmg1,
-        rerolls,
-        actRng(0, gIdx),
-        anti,
-        firstIsMissile && k === 0 ? firstCounts : undefined,
-      );
+      rngState = (pairSeed ^ Math.imul(gIdx + 1, 0x85ebca6b)) | 0;
+      const useFixed = firstIsMissile && k === 0 ? firstOutcome : undefined;
+      fireGroup(allGroups[gIdx], 'missiles', rerolls, anti, useFixed, firstThresholds, firstColours);
     }
 
     const postA0 = sideAlive(dmg0);
     const postA1 = sideAlive(dmg1);
-    if (!postA0 && !postA1) return [0, 0];
+    if (!postA0 && !postA1) {
+      trialAtt = 0;
+      trialDef = 0;
+      return;
+    }
     if (!postA0) {
       recordOutcome(1, dmg1, stratumWeight);
-      return [0, 1];
+      trialAtt = 0;
+      trialDef = 1;
+      return;
     }
     if (!postA1) {
       recordOutcome(0, dmg0, stratumWeight);
-      return [1, 0];
+      trialAtt = 1;
+      trialDef = 0;
+      return;
     }
-    if (engageOrder.length === 0 || !hasLivingCannons(dmg0, dmg1)) {
+    if (engageOrder.length === 0 || !hasLivingCannons()) {
       recordOutcome(1, dmg1, stratumWeight);
-      return [0, 1];
+      trialAtt = 0;
+      trialDef = 1;
+      return;
     }
 
-    let rbPair: [number, number] | null = null;
-    let firstEngageShot = !firstIsMissile && firstCounts !== undefined;
+    let hasRb = false;
+    let rbAtt = 0;
+    let rbDef = 0;
+    let firstEngageShot = !firstIsMissile && firstOutcome !== undefined;
 
     for (let round = 0; round < 10_000; round++) {
-      const roundTag = round + 1;
+      const roundHash = pairSeed ^ Math.imul(round + 1, 0x9e3779b1);
       for (let j = 0; j < engageOrder.length; j++) {
         const a0 = sideAlive(dmg0);
         const a1 = sideAlive(dmg1);
-        if (!a0 && !a1) return rbPair ?? [0, 0];
+        if (!a0 && !a1) {
+          trialAtt = hasRb ? rbAtt : 0;
+          trialDef = hasRb ? rbDef : 0;
+          return;
+        }
         if (!a0) {
           recordOutcome(1, dmg1, stratumWeight);
-          return rbPair ?? [0, 1];
+          trialAtt = hasRb ? rbAtt : 0;
+          trialDef = hasRb ? rbDef : 1;
+          return;
         }
         if (!a1) {
           recordOutcome(0, dmg0, stratumWeight);
-          return rbPair ?? [1, 0];
+          trialAtt = hasRb ? rbAtt : 1;
+          trialDef = hasRb ? rbDef : 0;
+          return;
         }
-        if (!hasLivingCannons(dmg0, dmg1)) {
+        if (!hasLivingCannons()) {
           recordOutcome(1, dmg1, stratumWeight);
-          return rbPair ?? [0, 1];
+          trialAtt = hasRb ? rbAtt : 0;
+          trialDef = hasRb ? rbDef : 1;
+          return;
         }
 
         // Rao-Blackwellization: capture exact optimal win probabilities the instant fleets shrink into the endgame table.
-        if (rbPair === null) {
+        if (!hasRb) {
           if (endgame !== null) {
             const exact = endgame.lookup(dmg0, dmg1, rerolls[0], rerolls[1], j);
             if (exact !== null) {
-              rbPair = [exact, 1 - exact];
+              hasRb = true;
+              rbAtt = exact;
+              rbDef = 1 - exact;
+              if (oddsOnly) {
+                trialAtt = rbAtt;
+                trialDef = rbDef;
+                return;
+              }
               if (exact === 0) {
                 recordOutcome(1, dmg1, stratumWeight);
-                return [0, 1];
+                trialAtt = 0;
+                trialDef = 1;
+                return;
               }
               if (exact === 1) {
                 recordOutcome(0, dmg0, stratumWeight);
-                return [1, 0];
+                trialAtt = 1;
+                trialDef = 0;
+                return;
               }
             }
           } else if (riftEndgame !== null) {
             const exact = riftEndgame.lookup(dmg0, dmg1, j);
             if (exact !== null) {
-              rbPair = exact;
-              if (exact[0] === 0 && exact[1] === 1) {
-                recordOutcome(1, dmg1, stratumWeight);
-                return [0, 1];
+              hasRb = true;
+              rbAtt = exact[0];
+              rbDef = exact[1];
+              if (oddsOnly) {
+                trialAtt = rbAtt;
+                trialDef = rbDef;
+                return;
               }
-              if (exact[0] === 1 && exact[1] === 0) {
+              if (rbAtt === 0 && rbDef === 1) {
+                recordOutcome(1, dmg1, stratumWeight);
+                trialAtt = 0;
+                trialDef = 1;
+                return;
+              }
+              if (rbAtt === 1 && rbDef === 0) {
                 recordOutcome(0, dmg0, stratumWeight);
-                return [1, 0];
+                trialAtt = 1;
+                trialDef = 0;
+                return;
               }
             }
           }
         }
 
         const gIdx = engageOrder[j];
-        const g = allGroups[gIdx];
+        rngState = (roundHash ^ Math.imul(gIdx + 1, 0x85ebca6b)) | 0;
         fireGroup(
-          g,
+          allGroups[gIdx],
           'cannons',
-          dmg0,
-          dmg1,
           rerolls,
-          actRng(roundTag, gIdx),
           anti,
-          firstEngageShot ? firstCounts : undefined,
+          firstEngageShot ? firstOutcome : undefined,
+          firstThresholds,
+          firstColours,
         );
         firstEngageShot = false;
       }
@@ -745,10 +963,15 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
 
     const a0 = sideAlive(dmg0);
     const a1 = sideAlive(dmg1);
-    if (!a0 && !a1) return rbPair ?? [0, 0];
+    if (!a0 && !a1) {
+      trialAtt = hasRb ? rbAtt : 0;
+      trialDef = hasRb ? rbDef : 0;
+      return;
+    }
     const attWon = a0 && !a1;
     recordOutcome(attWon ? 0 : 1, attWon ? dmg0 : dmg1, stratumWeight);
-    return rbPair ?? (attWon ? [1, 0] : [0, 1]);
+    trialAtt = hasRb ? rbAtt : attWon ? 1 : 0;
+    trialDef = hasRb ? rbDef : attWon ? 0 : 1;
   };
 
   // Step 3: Execute stratified + antithetic trials.
@@ -771,8 +994,8 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       let sumD = 0;
 
       for (let i = 0; i < m; i++) {
-        let counts = st.counts;
-        if (!counts && st.tailOutcomes) {
+        let outcome = st.outcome;
+        if (!outcome && st.tailOutcomes) {
           const u = masterRng();
           const to = st.tailOutcomes;
           let lo = 0;
@@ -782,16 +1005,17 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
             if (to[mid].cumP < u) lo = mid + 1;
             else hi = mid;
           }
-          counts = to[lo].counts;
+          outcome = to[lo].outcome;
         }
-        const fixed = { counts: counts!, thresholds, colours };
         const pairSeed = (seed = (seed + 0x9e3779b9) | 0);
-        const yA = runTrial(pairSeed, false, sampleW, fixed);
-        const yB = runTrial(pairSeed, true, sampleW, fixed);
-        const z = 0.5 * (yA[0] + yB[0]);
+        runTrial(pairSeed, false, sampleW, outcome!, thresholds, colours);
+        const aA = trialAtt;
+        const dA = trialDef;
+        runTrial(pairSeed, true, sampleW, outcome!, thresholds, colours);
+        const z = 0.5 * (aA + trialAtt);
         sumZ += z;
         sumZ2 += z * z;
-        sumD += 0.5 * (yA[1] + yB[1]);
+        sumD += 0.5 * (dA + trialDef);
       }
       actualSamples += 2 * m;
       const mean = sumZ / m;
@@ -801,7 +1025,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       totalVar += st.weight * st.weight * (varZ / m);
     }
   } else {
-    // Unstratified antithetic fallback (when first activation has Rift, >2048 outcomes, or Lyra rerolls).
+    // Unstratified antithetic fallback (when first activation has >2048 outcomes or Lyra rerolls).
     const m = totalPairs;
     const sampleW = 1 / (2 * m);
     let sumZ = 0;
@@ -809,12 +1033,14 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     let sumD = 0;
     for (let i = 0; i < m; i++) {
       const pairSeed = (seed = (seed + 0x9e3779b9) | 0);
-      const yA = runTrial(pairSeed, false, sampleW);
-      const yB = runTrial(pairSeed, true, sampleW);
-      const z = 0.5 * (yA[0] + yB[0]);
+      runTrial(pairSeed, false, sampleW);
+      const aA = trialAtt;
+      const dA = trialDef;
+      runTrial(pairSeed, true, sampleW);
+      const z = 0.5 * (aA + trialAtt);
       sumZ += z;
       sumZ2 += z * z;
-      sumD += 0.5 * (yA[1] + yB[1]);
+      sumD += 0.5 * (dA + trialDef);
     }
     actualSamples = 2 * m;
     const mean = sumZ / m;
@@ -831,22 +1057,24 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
 
   // Conditionally scale survivor distributions to match the Rao-Blackwellized win probabilities.
   const outcomes: SurvivorOutcome[] = [];
-  if (totalAttSurvW > 0 && attackerWin > 0) {
-    const scale = attackerWin / totalAttSurvW;
-    for (const { survivors, w } of attSurvivors.values()) {
-      outcomes.push({ winner: 'attacker', survivors, probability: w * scale });
+  if (!oddsOnly) {
+    if (totalAttSurvW > 0 && attackerWin > 0) {
+      const scale = attackerWin / totalAttSurvW;
+      for (const { survivors, w } of attSurvivors.values()) {
+        outcomes.push({ winner: 'attacker', survivors, probability: w * scale });
+      }
     }
-  }
-  if (totalDefSurvW > 0 && defenderWin > 0) {
-    const scale = defenderWin / totalDefSurvW;
-    for (const { survivors, w } of defSurvivors.values()) {
-      outcomes.push({ winner: 'defender', survivors, probability: w * scale });
+    if (totalDefSurvW > 0 && defenderWin > 0) {
+      const scale = defenderWin / totalDefSurvW;
+      for (const { survivors, w } of defSurvivors.values()) {
+        outcomes.push({ winner: 'defender', survivors, probability: w * scale });
+      }
     }
+    if (drawProb > 1e-12) {
+      outcomes.push({ winner: 'draw', survivors: [], probability: drawProb });
+    }
+    outcomes.sort((a, b) => b.probability - a.probability);
   }
-  if (drawProb > 1e-12) {
-    outcomes.push({ winner: 'draw', survivors: [], probability: drawProb });
-  }
-  outcomes.sort((a, b) => b.probability - a.probability);
 
   return {
     attackerWin,

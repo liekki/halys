@@ -19,14 +19,20 @@
 import { enumerateAssignments, neutralBest, type GroupDamage, type Hit, type TargetGroup } from './assign';
 import { categoryProbabilities, compositions } from './dice';
 import {
+  binomialHitProbs,
   buildFlatGroup,
+  buildGroupRankTrie,
+  buildOneHitGraph,
   hasDice,
   HitEngine,
+  lookupGroupRank,
   reachableDamages,
   SideCodec,
   sideHitDamages,
   type FlatGroup,
+  type GroupRankTrie,
   type HitType,
+  type OneHitGraph,
   type SideIdx,
 } from './state';
 import {
@@ -43,6 +49,13 @@ import {
 export const RIFT_STATE_LIMIT = 2_000_000;
 /** Max dense engagement activation slots (each slot is 2 doubles = 16 bytes -> 12M slots = 192 MB). */
 const DENSE_MAX_SLOTS = 12_000_000;
+/** Max total doubles allocated across push-based 1-hit preAcc buffers (~80 MB). */
+const PREACC_MAX_DOUBLES = 10_000_000;
+/** Max total doubles allocated across opposing-side single-damage 1-hit DP tables (~112 MB). */
+const FOE_OH_MAX_DOUBLES = 14_000_000;
+/** Max nodes in a 1-hit multi-damage DAG and max scratch doubles per group. */
+const ONEHIT_MAX_NODES = 256;
+const ONEHIT_MAX_SCRATCH = 1_500_000;
 /** Shield value no hit can beat / every Rift hit beats. */
 const UNHITTABLE = 1e9;
 const ALWAYS = UNHITTABLE - 1;
@@ -468,6 +481,7 @@ class RiftTreeStore {
   private missileRows: ((Int32Array | Map<number, number> | null)[] | null)[];
   private bySig = new Map<string, Int32Array | Map<number, number>>();
   private rollCache = new Map<string, CompiledRollSet>();
+  private oneHitGraphs: [(OneHitGraph | undefined)[], (OneHitGraph | undefined)[]] = [[], []];
 
   constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side]) {
     this.groups = groups;
@@ -722,6 +736,155 @@ class RiftTreeStore {
     }
     return id;
   }
+
+  getOneHitGraph(enemySide: SideIdx, dmg: number): OneHitGraph {
+    let g = this.oneHitGraphs[enemySide][dmg];
+    if (!g) {
+      g = buildOneHitGraph(this.codecs[enemySide], dmg);
+      // Sort each state's 1-hit neighbors ascending so state 0 (all dead) and lowest-HP targets are checked first.
+      const { nbrOff, nbrIdx } = g;
+      for (let e = 1; e < nbrOff.length - 1; e++) {
+        const s = nbrOff[e];
+        const end = nbrOff[e + 1];
+        if (end - s > 1) nbrIdx.subarray(s, end).sort();
+      }
+      this.oneHitGraphs[enemySide][dmg] = g;
+    }
+    return g;
+  }
+}
+
+// ---------- Push-Based Multi-Damage 1-Hit Incremental DP Plan ----------
+
+interface HitDag {
+  numNodes: number;
+  parent: Int32Array;
+  stepDmg: Uint8Array;
+  nodeHits: Uint16Array;
+  keyToIdx: Map<number, number>;
+}
+
+interface WeightedTerms {
+  termT: Int32Array;
+  termP: Float64Array;
+}
+
+interface S0DmgGroup {
+  dmg: number;
+  /** Nodes sorted by `hits` ascending so `hits >= hpF` is a contiguous suffix [cut..len). */
+  nodeT: Int32Array;
+  parentT: Int32Array;
+  hits: Uint16Array;
+}
+
+interface S0AlivePlan {
+  groups: S0DmgGroup[];
+  termT: Int32Array;
+  termP: Float64Array;
+}
+
+interface PushBucket {
+  termT: Int32Array;
+  termP: Float64Array;
+  targets: Int32Array;
+}
+
+interface RiftOneHitPlan {
+  hasSelf: boolean;
+  pStay: Float64Array;
+  s0Dag: HitDag;
+  s0Alive: (S0AlivePlan | null)[];
+  posDag: HitDag | null;
+  /** pushByOwn[own] = push buckets targeting dst > own when selfTable[dst, self] === own. */
+  pushByOwn: (PushBucket[] | null)[] | null;
+  /** Distinct damage values (1..4) used by s0Dag and posDag. */
+  usedDamages: number[];
+}
+
+interface FoeOneHitPlan {
+  dmg: number;
+  maxHits: number;
+  pStay: Float64Array;
+  /** hitProb[al][h] = P(h hits | al) for 1 <= h <= al * hitsPerShip. */
+  hitProb: (Float64Array | null)[];
+  /** Foe states with al > 0 sorted by al descending so al * hitsPerShip > h is a prefix [0..lenByH[h]). */
+  perm: Int32Array;
+  permAl: Uint8Array;
+  lenByH: Int32Array;
+}
+
+const packHitTuple = (c4: number, c3: number, c2: number, c1: number) =>
+  c4 * 16_777_216 + c3 * 65_536 + c2 * 256 + c1;
+
+function buildHitDag(tuples: [number, number, number, number][], groupByDmg = false): HitDag | null {
+  const byKey = new Map<number, [number, number, number, number]>();
+  byKey.set(0, [0, 0, 0, 0]);
+  for (let i = 0; i < tuples.length; i++) {
+    let [a4, a3, a2, a1] = tuples[i];
+    if (a4 >= 256 || a3 >= 256 || a2 >= 256 || a1 >= 256) return null;
+    while (a4 + a3 + a2 + a1 > 0) {
+      const k = packHitTuple(a4, a3, a2, a1);
+      if (byKey.has(k)) break;
+      byKey.set(k, [a4, a3, a2, a1]);
+      if (byKey.size > ONEHIT_MAX_NODES) return null;
+      if (a4 > 0) a4--;
+      else if (a3 > 0) a3--;
+      else if (a2 > 0) a2--;
+      else a1--;
+    }
+  }
+  const dmgOf = (t: [number, number, number, number]) =>
+    t[0] > 0 ? 4 : t[1] > 0 ? 3 : t[2] > 0 ? 2 : t[3] > 0 ? 1 : 0;
+  const nodes = [...byKey.values()];
+  if (groupByDmg) {
+    // Grouping by stepDmg ascending, then total hits ascending, keeps every damage group
+    // contiguous in memory AND remains a valid topological order (parent always has <= stepDmg and fewer hits).
+    nodes.sort(
+      (a, b) =>
+        dmgOf(a) - dmgOf(b) ||
+        a[0] + a[1] + a[2] + a[3] - (b[0] + b[1] + b[2] + b[3]) ||
+        a[0] - b[0] ||
+        a[1] - b[1] ||
+        a[2] - b[2] ||
+        a[3] - b[3],
+    );
+  } else {
+    nodes.sort(
+      (a, b) =>
+        a[0] + a[1] + a[2] + a[3] - (b[0] + b[1] + b[2] + b[3]) ||
+        a[0] - b[0] ||
+        a[1] - b[1] ||
+        a[2] - b[2] ||
+        a[3] - b[3],
+    );
+  }
+  const N = nodes.length;
+  const keyToIdx = new Map<number, number>();
+  for (let i = 0; i < N; i++) {
+    const [c4, c3, c2, c1] = nodes[i];
+    keyToIdx.set(packHitTuple(c4, c3, c2, c1), i);
+  }
+  const parent = new Int32Array(N);
+  const stepDmg = new Uint8Array(N);
+  const nodeHits = new Uint16Array(N);
+  for (let i = 1; i < N; i++) {
+    const [c4, c3, c2, c1] = nodes[i];
+    nodeHits[i] = c4 + c3 + c2 + c1;
+    if (c4 > 0) {
+      stepDmg[i] = 4;
+      parent[i] = keyToIdx.get(packHitTuple(c4 - 1, c3, c2, c1))!;
+    } else if (c3 > 0) {
+      stepDmg[i] = 3;
+      parent[i] = keyToIdx.get(packHitTuple(0, c3 - 1, c2, c1))!;
+    } else if (c2 > 0) {
+      stepDmg[i] = 2;
+      parent[i] = keyToIdx.get(packHitTuple(0, 0, c2 - 1, c1))!;
+    } else {
+      stepDmg[i] = 1;
+      parent[i] = keyToIdx.get(packHitTuple(0, 0, 0, c1 - 1))!;
+    }
+  }
+  return { numNodes: N, parent, stepDmg, nodeHits, keyToIdx };
 }
 
 // ---------- Core Rift Solver ----------
@@ -740,10 +903,13 @@ class FastRiftSolver {
   private engageHasRift: Uint8Array;
   private nextIdx: Int32Array;
   private prevShooter: Int8Array;
+  /** Layout major side (0 = s0*S1+s1, 1 = s1*S0+s0) for denseVal0/1[j]. Defaults to prevShooter[j]. */
+  private layoutMajor: Int8Array;
   private S0: number;
   private S1: number;
   private useDense: boolean;
   private limit: number;
+  private oddsOnly: boolean;
   private onProgress?: (states: number) => void;
 
   private denseVal0: Float64Array[] | null = null;
@@ -764,6 +930,7 @@ class FastRiftSolver {
     engageOrder: number[],
     cannonGeneratesAll: boolean,
     limit: number,
+    oddsOnly = false,
     onProgress?: (states: number) => void,
   ) {
     this.groups = groups;
@@ -793,9 +960,11 @@ class FastRiftSolver {
     for (let j = 0; j < ne; j++) {
       this.prevShooter[j] = this.engageSide[(j - 1 + ne) % ne];
     }
+    this.layoutMajor = Int8Array.from(this.prevShooter);
     this.S0 = codecs[0].size;
     this.S1 = codecs[1].size;
     this.limit = limit;
+    this.oddsOnly = oddsOnly;
     this.onProgress = onProgress;
 
     const maxAct = Math.max(ne, missileOrder.length, 1);
@@ -822,7 +991,7 @@ class FastRiftSolver {
   solveEngagementOnly(): { val0: Float64Array[]; val1: Float64Array[]; prevShooter: Int8Array; states: number } | null {
     if (!this.useDense) return null;
     this.solveEngagementDense();
-    return { val0: this.denseVal0!, val1: this.denseVal1!, prevShooter: this.prevShooter, states: this.states };
+    return { val0: this.denseVal0!, val1: this.denseVal1!, prevShooter: this.layoutMajor, states: this.states };
   }
 
   run(): BattleResult {
@@ -836,7 +1005,11 @@ class FastRiftSolver {
         ? this.missileValue(fresh0, fresh1, 0)
         : this.engageValue(fresh0, fresh1, 0);
 
-    const outcomes = this.useDense ? this.forwardDense(fresh0, fresh1) : this.forwardSparse(fresh0, fresh1);
+    const outcomes = this.oddsOnly
+      ? []
+      : this.useDense
+        ? this.forwardDense(fresh0, fresh1)
+        : this.forwardSparse(fresh0, fresh1);
 
     return {
       attackerWin: v[0],
@@ -870,13 +1043,39 @@ class FastRiftSolver {
     const ne = this.engageOrder.length;
     const S0 = this.S0;
     const S1 = this.S1;
+
+    // Dynamically choose which side (if any) uses push-based multi-damage 1-hit incremental DP,
+    // and whether opposing-side single-damage groups also qualify for compact 1-hit DP.
+    const cand0 = this.buildSideOneHitPlans(0);
+    const cand1 = this.buildSideOneHitPlans(1);
+    let ohSide: SideIdx | -1 = -1;
+    let ohPlans: (RiftOneHitPlan | null)[] | null = null;
+    let foePlans: (FoeOneHitPlan | null)[] | null = null;
+    if (cand1.score > cand0.score && cand1.score > 0) {
+      ohSide = 1;
+      ohPlans = cand1.plans;
+      foePlans = this.buildFoeOneHitPlans(0);
+    } else if (cand0.score > 0) {
+      ohSide = 0;
+      ohPlans = cand0.plans;
+      foePlans = this.buildFoeOneHitPlans(1);
+    }
+
+    // Flip layoutMajor[nextIdx[j]] to ohSide for foeOH groups so layer h=1 reads VA/VB sequentially.
+    const layoutMajor = this.layoutMajor;
+    if (ohSide !== -1 && foePlans) {
+      for (let j = 0; j < ne; j++) {
+        if (foePlans[j]) layoutMajor[this.nextIdx[j]] = ohSide;
+      }
+    }
+
     const val0: Float64Array[] = new Array(ne);
     const val1: Float64Array[] = new Array(ne);
     for (let j = 0; j < ne; j++) {
       const a0 = new Float64Array(S0 * S1);
       const a1 = new Float64Array(S0 * S1);
       // Terminal (0, 0) = (0, 0) draw; (0, s1 > 0) = (0, 1) def wins; (s0 > 0, 0) = (1, 0) att wins.
-      if (this.prevShooter[j] === 0) {
+      if (layoutMajor[j] === 0) {
         // Row-major (s0, s1): idx = s0 * S1 + s1
         a1.fill(1, 1, S1); // s0 = 0, s1 > 0 -> def wins
         for (let s0 = 1; s0 < S0; s0++) a0[s0 * S1] = 1; // s0 > 0, s1 = 0 -> att wins
@@ -890,6 +1089,1500 @@ class FastRiftSolver {
     }
     this.denseVal0 = val0;
     this.denseVal1 = val1;
+
+    if (ohSide !== -1 && ohPlans) {
+      this.solveDensePush(val0, val1, ohSide, ohPlans, foePlans!);
+    } else {
+      this.solveDenseArenaOnly(val0, val1);
+    }
+  }
+
+  private buildSideOneHitPlans(side: SideIdx): { plans: (RiftOneHitPlan | null)[]; score: number } {
+    const ne = this.engageOrder.length;
+    const plans: (RiftOneHitPlan | null)[] = new Array(ne).fill(null);
+    if (this.sides[side].isNeutral) return { plans, score: 0 };
+    if (this.selfTables[side].multi.length > 0) return { plans, score: 0 };
+
+    const enemySide = (1 - side) as SideIdx;
+    const enemyCodec = this.codecs[enemySide];
+    const ownCodec = this.codecs[side];
+    if (enemyCodec.nGroups === 0 || ownCodec.nGroups === 0) return { plans, score: 0 };
+
+    const S_own = ownCodec.size;
+    const S_foe = enemyCodec.size;
+    const splitter = !!this.sides[side].antimatterSplitter;
+    const selfTable = this.selfTables[side];
+    const selfS = selfTable.single;
+    const selfStr = selfTable.stride;
+    const aliveOwn = ownCodec.aliveAt;
+    const ngOwn = ownCodec.nGroups;
+
+    // First score candidate groups so if preAcc memory is tight we prioritize the heaviest Rift groups.
+    const candidates: { j: number; hasSelf: boolean; weight: number; hf: number }[] = [];
+    for (let j = 0; j < ne; j++) {
+      if (this.engageSide[j] !== side) continue;
+      const grp = this.groups[this.engageOrder[j]];
+      const cannons = grp.profile.cannons;
+      const rDice = riftDice(grp.profile);
+      let hf = 0;
+      if (hasDice(cannons)) {
+        const comp = grp.profile.computer;
+        hf = Math.min(5, Math.max(1, 1 + comp - enemyCodec.shields[0]));
+        let uniform = true;
+        for (let k = 1; k < enemyCodec.nGroups; k++) {
+          if (Math.min(5, Math.max(1, 1 + comp - enemyCodec.shields[k])) !== hf) {
+            uniform = false;
+            break;
+          }
+        }
+        if (!uniform) continue;
+      }
+      const maxRegHits =
+        grp.count *
+        (cannons.yellow + cannons.orange + cannons.blue + cannons.red * (splitter ? DIE_DAMAGE.red : 1));
+      const maxHits = maxRegHits + grp.count * rDice;
+      if (maxHits === 0 || maxHits >= 256) continue;
+      const hasSelf = rDice > 0;
+      const weight = hasSelf ? maxHits * maxHits * 4 : maxHits * maxHits;
+      candidates.push({ j, hasSelf, weight, hf });
+    }
+    if (candidates.length === 0) return { plans, score: 0 };
+
+    // Sort heaviest first so preAcc budget goes to the biggest Rift groups.
+    candidates.sort((a, b) => b.weight - a.weight);
+
+    const perRiftDoubles = 2 * S_own * S_foe;
+    let usedPreAccDoubles = 0;
+    let totalScore = 0;
+
+    // Exact pigeonhole hit-count bounds: across the enemy fleet, at most sum_g(count_g * floor(HP_g / d))
+    // hits of damage d can ever strike a ship with >= d HP remaining; excess d-damage hits are identical to (d-1).
+    let maxEnemyHP = 1;
+    let maxU4 = 0;
+    let maxU3 = 0;
+    let maxU2 = 0;
+    for (let k = 0; k < enemyCodec.nGroups; k++) {
+      const fg = enemyCodec.groups[k];
+      const hp = fg.profile.hull + 1;
+      if (hp > maxEnemyHP) maxEnemyHP = hp;
+      maxU4 += fg.count * Math.floor(hp / 4);
+      maxU3 += fg.count * Math.floor(hp / 3);
+      maxU2 += fg.count * Math.floor(hp / 2);
+    }
+    const hasHT = (d: number) => d >= 1 && d <= 4 && enemyCodec.groups[0].hitTargets[d]?.length > 0;
+    const clampDmg = (d: number) => (d > maxEnemyHP && hasHT(maxEnemyHP) ? maxEnemyHP : d);
+    const hasHT3 = hasHT(3);
+    const hasHT2 = hasHT(2);
+    const hasHT1 = hasHT(1);
+
+    for (const { j, hasSelf, weight, hf } of candidates) {
+      if (hasSelf && usedPreAccDoubles + perRiftDoubles > PREACC_MAX_DOUBLES) continue;
+
+      const grp = this.groups[this.engageOrder[j]];
+      const cannons = grp.profile.cannons;
+      const rDice = riftDice(grp.profile);
+      const count = grp.count;
+      const pStay = new Float64Array(count + 1);
+      pStay[0] = 1;
+
+      const s0Tuples: [number, number, number, number][] = [];
+      const posTuples: [number, number, number, number][] = [];
+      const s0Raw: ({ p: number; c4: number; c3: number; c2: number; c1: number }[] | null)[] = new Array(count + 1).fill(null);
+      const posRaw: (Map<number, { p: number; c4: number; c3: number; c2: number; c1: number }[]> | null)[] = new Array(
+        count + 1,
+      ).fill(null);
+      const usedDmgSet = new Set<number>();
+
+      interface DistEntry {
+        p: number;
+        self: number;
+        c4: number;
+        c3: number;
+        c2: number;
+        c1: number;
+      }
+
+      const rd1 = clampDmg(1);
+      const rd2 = clampDmg(2);
+      const rd3 = clampDmg(3);
+
+      for (let alive = 1; alive <= count; alive++) {
+        let dist = new Map<string, DistEntry>([['0:0,0,0,0', { p: 1, self: 0, c4: 0, c3: 0, c2: 0, c1: 0 }]]);
+
+        for (const col of DIE_COLOURS) {
+          const n = alive * cannons[col];
+          if (n <= 0) continue;
+          const probs = binomialHitProbs(n, hf);
+          const split = col === 'red' && splitter;
+          const dmg = clampDmg(split ? 1 : DIE_DAMAGE[col]);
+          const mult = split ? DIE_DAMAGE.red : 1;
+          usedDmgSet.add(dmg);
+          const next = new Map<string, DistEntry>();
+          for (const a of dist.values()) {
+            for (let h = 0; h <= n; h++) {
+              const ph = probs[h];
+              if (ph === 0) continue;
+              const dh = h * mult;
+              const c4 = a.c4 + (dmg === 4 ? dh : 0);
+              const c3 = a.c3 + (dmg === 3 ? dh : 0);
+              const c2 = a.c2 + (dmg === 2 ? dh : 0);
+              const c1 = a.c1 + (dmg === 1 ? dh : 0);
+              const k = `${a.self}:${c4},${c3},${c2},${c1}`;
+              const pp = a.p * ph;
+              const ex = next.get(k);
+              if (ex) ex.p += pp;
+              else next.set(k, { p: pp, self: a.self, c4, c3, c2, c1 });
+            }
+          }
+          dist = next;
+        }
+
+        const rCount = alive * rDice;
+        if (rCount > 0) {
+          usedDmgSet.add(rd1);
+          usedDmgSet.add(rd2);
+          usedDmgSet.add(rd3);
+          const comps = compositions(rCount, RIFT_FACE_PROBS);
+          const next = new Map<string, DistEntry>();
+          for (const a of dist.values()) {
+            for (let ci = 0; ci < comps.length; ci++) {
+              const { counts, p: cp } = comps[ci];
+              const rc1 = counts[2];
+              const rc2 = counts[3];
+              const rc3 = counts[4];
+              const self = a.self + counts[1] + rc3;
+              const c4 = a.c4;
+              const c3 = a.c3 + (rd3 === 3 ? rc3 : 0);
+              const c2 = a.c2 + (rd3 === 2 ? rc3 : 0) + (rd2 === 2 ? rc2 : 0);
+              const c1 = a.c1 + (rd3 === 1 ? rc3 : 0) + (rd2 === 1 ? rc2 : 0) + rc1;
+              const k = `${self}:${c4},${c3},${c2},${c1}`;
+              const pp = a.p * cp;
+              const ex = next.get(k);
+              if (ex) ex.p += pp;
+              else next.set(k, { p: pp, self, c4, c3, c2, c1 });
+            }
+          }
+          dist = next;
+        }
+
+        // Apply exact pigeonhole clamping (c4 <= maxU4, c3 <= maxU3, c2 <= maxU2) and merge duplicates.
+        const clampedDist = new Map<string, DistEntry>();
+        for (const e of dist.values()) {
+          let c4 = e.c4;
+          let c3 = e.c3;
+          let c2 = e.c2;
+          let c1 = e.c1;
+          if (c4 > maxU4 && hasHT3) {
+            c3 += c4 - maxU4;
+            c4 = maxU4;
+            usedDmgSet.add(3);
+          }
+          if (c3 > maxU3 && hasHT2) {
+            c2 += c3 - maxU3;
+            c3 = maxU3;
+            usedDmgSet.add(2);
+          }
+          if (c2 > maxU2 && hasHT1) {
+            c1 += c2 - maxU2;
+            c2 = maxU2;
+            usedDmgSet.add(1);
+          }
+          const k = `${e.self}:${c4},${c3},${c2},${c1}`;
+          const ex = clampedDist.get(k);
+          if (ex) ex.p += e.p;
+          else clampedDist.set(k, { p: e.p, self: e.self, c4, c3, c2, c1 });
+        }
+
+        const s0List: { p: number; c4: number; c3: number; c2: number; c1: number }[] = [];
+        const posBySelf = hasSelf ? new Map<number, { p: number; c4: number; c3: number; c2: number; c1: number }[]>() : null;
+        for (const e of clampedDist.values()) {
+          if (e.self === 0) {
+            if (e.c4 + e.c3 + e.c2 + e.c1 === 0) {
+              pStay[alive] += e.p;
+            } else {
+              s0List.push({ p: e.p, c4: e.c4, c3: e.c3, c2: e.c2, c1: e.c1 });
+              s0Tuples.push([e.c4, e.c3, e.c2, e.c1]);
+            }
+          } else if (posBySelf) {
+            let bucket = posBySelf.get(e.self);
+            if (!bucket) {
+              bucket = [];
+              posBySelf.set(e.self, bucket);
+            }
+            bucket.push({ p: e.p, c4: e.c4, c3: e.c3, c2: e.c2, c1: e.c1 });
+            posTuples.push([e.c4, e.c3, e.c2, e.c1]);
+          }
+        }
+        s0Raw[alive] = s0List;
+        posRaw[alive] = posBySelf;
+      }
+
+      const s0Dag = buildHitDag(s0Tuples, true);
+      if (!s0Dag || (s0Dag.numNodes - 1) * S_foe > ONEHIT_MAX_SCRATCH) continue;
+      let posDag: HitDag | null = null;
+      if (hasSelf) {
+        posDag = buildHitDag(posTuples, false);
+        if (!posDag || posDag.numNodes * S_foe > ONEHIT_MAX_SCRATCH) continue;
+      }
+
+      const s0Alive: (S0AlivePlan | null)[] = new Array(count + 1).fill(null);
+      for (let alive = 1; alive <= count; alive++) {
+        const list = s0Raw[alive]!;
+        const termT = new Int32Array(list.length);
+        const termP = new Float64Array(list.length);
+        const needSet = new Set<number>();
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          const t = s0Dag.keyToIdx.get(packHitTuple(e.c4, e.c3, e.c2, e.c1))!;
+          termT[i] = t;
+          termP[i] = e.p;
+          let cur = t;
+          while (cur > 0 && !needSet.has(cur)) {
+            needSet.add(cur);
+            cur = s0Dag.parent[cur];
+          }
+        }
+        const needSorted = [...needSet].sort((a, b) => a - b);
+        const byDmg = new Map<number, number[]>();
+        for (let i = 0; i < needSorted.length; i++) {
+          const t = needSorted[i];
+          const d = s0Dag.stepDmg[t];
+          let arr = byDmg.get(d);
+          if (!arr) {
+            arr = [];
+            byDmg.set(d, arr);
+          }
+          arr.push(t);
+        }
+        const groups: S0DmgGroup[] = [];
+        for (const [d, arr] of byDmg) {
+          arr.sort((a, b) => s0Dag.nodeHits[a] - s0Dag.nodeHits[b] || a - b);
+          const nLen = arr.length;
+          const nodeT = new Int32Array(nLen);
+          const parentT = new Int32Array(nLen);
+          const hits = new Uint16Array(nLen);
+          for (let i = 0; i < nLen; i++) {
+            const t = arr[i];
+            nodeT[i] = t;
+            parentT[i] = s0Dag.parent[t];
+            hits[i] = s0Dag.nodeHits[t];
+          }
+          groups.push({ dmg: d, nodeT, parentT, hits });
+        }
+        s0Alive[alive] = { groups, termT, termP };
+      }
+
+      let pushByOwn: (PushBucket[] | null)[] | null = null;
+      if (hasSelf && posDag) {
+        const posTerms: (Map<number, WeightedTerms> | null)[] = new Array(count + 1).fill(null);
+        for (let alive = 1; alive <= count; alive++) {
+          const bySelf = posRaw[alive]!;
+          const m = new Map<number, WeightedTerms>();
+          for (const [self, list] of bySelf) {
+            const termT = new Int32Array(list.length);
+            const termP = new Float64Array(list.length);
+            for (let i = 0; i < list.length; i++) {
+              const e = list[i];
+              termT[i] = posDag.keyToIdx.get(packHitTuple(e.c4, e.c3, e.c2, e.c1))!;
+              termP[i] = e.p;
+            }
+            m.set(self, { termT, termP });
+          }
+          posTerms[alive] = m;
+        }
+
+        // Group all (dst, self) transitions by own = selfTable[dst, self] (< dst strictly).
+        const loc = this.engageLocal[j];
+        const byOwnMap: (Map<number, { terms: WeightedTerms; targets: number[] }> | null)[] = new Array(S_own).fill(null);
+        for (let dst = 1; dst < S_own; dst++) {
+          const al = aliveOwn[dst * ngOwn + loc];
+          if (al === 0) continue;
+          const termsForAl = posTerms[al]!;
+          const dstSelfOff = dst * selfStr;
+          const maxS = al * rDice;
+          for (let self = 1; self <= maxS; self++) {
+            const terms = termsForAl.get(self);
+            if (!terms) continue;
+            const own = selfS[dstSelfOff + self];
+            let om = byOwnMap[own];
+            if (!om) {
+              om = new Map();
+              byOwnMap[own] = om;
+            }
+            const bKey = (al << 10) | self;
+            let b = om.get(bKey);
+            if (!b) {
+              b = { terms, targets: [] };
+              om.set(bKey, b);
+            }
+            b.targets.push(dst);
+          }
+        }
+
+        pushByOwn = new Array(S_own).fill(null);
+        for (let own = 0; own < S_own; own++) {
+          const om = byOwnMap[own];
+          if (!om) continue;
+          const list: PushBucket[] = [];
+          for (const { terms, targets } of om.values()) {
+            list.push({ termT: terms.termT, termP: terms.termP, targets: Int32Array.from(targets) });
+          }
+          pushByOwn[own] = list;
+        }
+        usedPreAccDoubles += perRiftDoubles;
+      }
+
+      plans[j] = {
+        hasSelf,
+        pStay,
+        s0Dag,
+        s0Alive,
+        posDag,
+        pushByOwn,
+        usedDamages: [...usedDmgSet],
+      };
+      totalScore += weight;
+    }
+
+    return { plans, score: totalScore };
+  }
+
+  /**
+   * Builds compact prefix-sorted single-damage 1-hit DP plans for eligible non-Rift groups on `foeSide`.
+   * Runs sequentially per `sOwn` row before the `sFoe` loop so `foeSide` evaluation becomes a single array read.
+   */
+  private buildFoeOneHitPlans(foeSide: SideIdx): (FoeOneHitPlan | null)[] {
+    const ne = this.engageOrder.length;
+    const plans: (FoeOneHitPlan | null)[] = new Array(ne).fill(null);
+    if (this.sides[foeSide].isNeutral) return plans;
+
+    const ohSide = (1 - foeSide) as SideIdx;
+    const cOwn = this.codecs[ohSide];
+    const cFoe = this.codecs[foeSide];
+    if (cOwn.nGroups === 0 || cFoe.nGroups === 0) return plans;
+
+    const S_own = cOwn.size;
+    const S_foe = cFoe.size;
+    const splitter = !!this.sides[foeSide].antimatterSplitter;
+    const aliveFoe = cFoe.aliveAt;
+    const ngFoe = cFoe.nGroups;
+
+    let maxOwnHP = 1;
+    for (let k = 0; k < cOwn.nGroups; k++) {
+      const hp = cOwn.groups[k].profile.hull + 1;
+      if (hp > maxOwnHP) maxOwnHP = hp;
+    }
+    const clampDmg = (d: number) =>
+      d > maxOwnHP && maxOwnHP <= 4 && cOwn.groups[0].hitTargets[maxOwnHP]?.length > 0 ? maxOwnHP : d;
+
+    interface FoeCand {
+      j: number;
+      dmg: number;
+      hf: number;
+      dicePerShip: number;
+      mult: number;
+      maxHits: number;
+      weight: number;
+    }
+    const cands: FoeCand[] = [];
+    for (let j = 0; j < ne; j++) {
+      if (this.engageSide[j] !== foeSide) continue;
+      const grp = this.groups[this.engageOrder[j]];
+      if (riftDice(grp.profile) > 0) continue;
+      const cannons = grp.profile.cannons;
+      const cols = DIE_COLOURS.filter((c) => cannons[c] > 0);
+      if (cols.length !== 1) continue;
+      const col = cols[0];
+      const comp = grp.profile.computer;
+      const hf = Math.min(5, Math.max(1, 1 + comp - cOwn.shields[0]));
+      let uniform = true;
+      for (let k = 1; k < cOwn.nGroups; k++) {
+        if (Math.min(5, Math.max(1, 1 + comp - cOwn.shields[k])) !== hf) {
+          uniform = false;
+          break;
+        }
+      }
+      if (!uniform) continue;
+      const split = col === 'red' && splitter;
+      const dmg = clampDmg(split ? 1 : DIE_DAMAGE[col]);
+      const mult = split ? DIE_DAMAGE.red : 1;
+      const dicePerShip = cannons[col];
+      const maxHits = grp.count * dicePerShip * mult;
+      if (maxHits < 2) continue;
+      cands.push({ j, dmg, hf, dicePerShip, mult, maxHits, weight: maxHits * maxHits });
+    }
+    if (cands.length === 0) return plans;
+
+    cands.sort((a, b) => b.weight - a.weight);
+    let usedDoubles = 0;
+
+    for (const { j, dmg, hf, dicePerShip, mult, maxHits } of cands) {
+      const grp = this.groups[this.engageOrder[j]];
+      const count = grp.count;
+      const loc = this.engageLocal[j];
+      const hitsPerShip = dicePerShip * mult;
+
+      // Count how many foe states have each alive count (1..count) to build prefix-sorted `perm`.
+      const byAlCount = new Int32Array(count + 1);
+      for (let e = 1; e < S_foe; e++) {
+        const al = aliveFoe[e * ngFoe + loc];
+        if (al > 0) byAlCount[al]++;
+      }
+      const lenByH = new Int32Array(maxHits + 1);
+      for (let h = 0; h < maxHits; h++) {
+        let cnt = 0;
+        for (let al = 1; al <= count; al++) {
+          if (al * hitsPerShip > h) cnt += byAlCount[al];
+        }
+        lenByH[h] = cnt;
+      }
+      let needDoubles = 0;
+      for (let h = 1; h < maxHits; h++) needDoubles += 2 * S_own * lenByH[h];
+      if (usedDoubles + needDoubles > FOE_OH_MAX_DOUBLES) continue;
+      usedDoubles += needDoubles;
+
+      const len0 = lenByH[0];
+      const perm = new Int32Array(len0);
+      const permAl = new Uint8Array(len0);
+      // Place higher `al` first so every `al * hitsPerShip > h` is a contiguous prefix [0..lenByH[h]).
+      const offByAl = new Int32Array(count + 1);
+      let cursor = 0;
+      for (let al = count; al >= 1; al--) {
+        offByAl[al] = cursor;
+        cursor += byAlCount[al];
+      }
+      for (let e = 1; e < S_foe; e++) {
+        const al = aliveFoe[e * ngFoe + loc];
+        if (al === 0) continue;
+        const pos = offByAl[al]++;
+        perm[pos] = e;
+        permAl[pos] = al;
+      }
+
+      const pStay = new Float64Array(count + 1);
+      pStay[0] = 1;
+      const hitProb: (Float64Array | null)[] = new Array(count + 1).fill(null);
+      for (let al = 1; al <= count; al++) {
+        const n = al * dicePerShip;
+        const probs = binomialHitProbs(n, hf);
+        pStay[al] = probs[0];
+        const hp = new Float64Array(n * mult + 1);
+        for (let k = 1; k <= n; k++) hp[k * mult] = probs[k];
+        hitProb[al] = hp;
+      }
+
+      plans[j] = { dmg, maxHits, pStay, hitProb, perm, permAl, lenByH };
+    }
+
+    return plans;
+  }
+
+  /**
+   * Push-based multi-damage 1-hit incremental DP along `ohSide` (0 = attacker, 1 = defender),
+   * paired with compact prefix-sorted 1-hit DP for eligible opposing-side single-damage groups.
+   * Coordinates `(valA, valB)` are oriented so `ohSide` maximizes `A` (tie-break minimize `B`)
+   * and `1 - ohSide` maximizes `B` (tie-break minimize `A`).
+   */
+  private solveDensePush(
+    val0: Float64Array[],
+    val1: Float64Array[],
+    ohSide: SideIdx,
+    ohPlans: (RiftOneHitPlan | null)[],
+    foePlans: (FoeOneHitPlan | null)[],
+  ) {
+    const ne = this.engageOrder.length;
+    const foeSide = (1 - ohSide) as SideIdx;
+    const valA = ohSide === 0 ? val0 : val1;
+    const valB = ohSide === 0 ? val1 : val0;
+    // Stalemates and zero-progress cycles ALWAYS award victory to Defender (side 1).
+    const staleA = ohSide === 0 ? 0 : 1;
+    const staleB = ohSide === 0 ? 1 : 0;
+
+    const cOwn = this.codecs[ohSide];
+    const cFoe = this.codecs[foeSide];
+    const S_own = cOwn.size;
+    const S_foe = cFoe.size;
+    const hasCOwn = cOwn.hasCannon;
+    const hasCFoe = cFoe.hasCannon;
+    const aliveOwn = cOwn.aliveAt;
+    const aliveFoe = cFoe.aliveAt;
+    const ngOwn = cOwn.nGroups;
+    const ngFoe = cFoe.nGroups;
+
+    const selfOwnS = this.selfTables[ohSide].single;
+    const selfOwnM = this.selfTables[ohSide].multi;
+    const selfOwnStr = this.selfTables[ohSide].stride;
+    const selfFoeS = this.selfTables[foeSide].single;
+    const selfFoeM = this.selfTables[foeSide].multi;
+    const selfFoeStr = this.selfTables[foeSide].stride;
+
+    // Pre-build RiftArena plans ONLY for groups not using 1-hit DP on either side.
+    const arenaRows: ((Int32Array | null)[] | null)[] = new Array(ne).fill(null);
+    let maxFoeCount = 0;
+    const ohOff: (Int32Array | null)[] = [null, null, null, null, null];
+    const ohIdx: (Int32Array | null)[] = [null, null, null, null, null];
+    const ownOhOff: (Int32Array | null)[] = [null, null, null, null, null];
+    const ownOhIdx: (Int32Array | null)[] = [null, null, null, null, null];
+
+    const s0BufA: (Float64Array | null)[] = new Array(ne).fill(null);
+    const s0BufB: (Float64Array | null)[] = new Array(ne).fill(null);
+    const s0Strides = new Int32Array(ne);
+    const ohActiveIndices: number[] = [];
+    const preAccA: (Float64Array | null)[] = new Array(ne).fill(null);
+    const preAccB: (Float64Array | null)[] = new Array(ne).fill(null);
+    const riftOHIndices: number[] = [];
+    let maxPosNodes = 0;
+
+    // Opposing-side compact single-damage 1-hit DP state.
+    const foeOHIndices: number[] = [];
+    const foeLayerA: (Float64Array[] | null)[] = new Array(ne).fill(null);
+    const foeLayerB: (Float64Array[] | null)[] = new Array(ne).fill(null);
+    const foeOutA: (Float64Array | null)[] = new Array(ne).fill(null);
+    const foeOutB: (Float64Array | null)[] = new Array(ne).fill(null);
+
+    for (let j = 0; j < ne; j++) {
+      const g = this.engageOrder[j];
+      const plan = ohPlans[j];
+      const fPlan = foePlans[j];
+      if (plan) {
+        for (const dmg of plan.usedDamages) {
+          if (!ohOff[dmg]) {
+            const gr = this.shared.getOneHitGraph(foeSide, dmg);
+            ohOff[dmg] = gr.nbrOff;
+            ohIdx[dmg] = gr.nbrIdx;
+          }
+        }
+        // Transposed sFoe-major layout: S_foe * numNodes so all DAG nodes for a state sit in 1-4 cache lines.
+        const T = plan.s0Dag.numNodes;
+        s0BufA[j] = new Float64Array(S_foe * T);
+        s0BufB[j] = new Float64Array(S_foe * T);
+        s0Strides[j] = T;
+        ohActiveIndices.push(j);
+        if (plan.hasSelf && plan.posDag) {
+          preAccA[j] = new Float64Array(S_own * S_foe);
+          preAccB[j] = new Float64Array(S_own * S_foe);
+          riftOHIndices.push(j);
+          if (plan.posDag.numNodes > maxPosNodes) maxPosNodes = plan.posDag.numNodes;
+        }
+      } else if (fPlan) {
+        if (!ownOhOff[fPlan.dmg]) {
+          const gr = this.shared.getOneHitGraph(ohSide, fPlan.dmg);
+          ownOhOff[fPlan.dmg] = gr.nbrOff;
+          ownOhIdx[fPlan.dmg] = gr.nbrIdx;
+        }
+        const H = fPlan.maxHits;
+        const lA: Float64Array[] = new Array(H);
+        const lB: Float64Array[] = new Array(H);
+        for (let h = 1; h < H; h++) {
+          const len = fPlan.lenByH[h];
+          lA[h] = new Float64Array(S_own * len);
+          const b = new Float64Array(S_own * len);
+          // Boundary sOwn === 0 (ohSide all dead): foeSide wins (A = 0, B = 1).
+          b.fill(1, 0, len);
+          lB[h] = b;
+        }
+        foeLayerA[j] = lA;
+        foeLayerB[j] = lB;
+        foeOutA[j] = new Float64Array(S_foe);
+        foeOutB[j] = new Float64Array(S_foe);
+        foeOHIndices.push(j);
+      } else {
+        arenaRows[j] = this.shared.ensureCannonGroup(g);
+        if (this.engageSide[j] === foeSide && this.groups[g].count > maxFoeCount) {
+          maxFoeCount = this.groups[g].count;
+        }
+      }
+    }
+
+    const arena = this.shared.arena;
+    const arPStay = arena.pStay;
+    const arFStart = arena.fStart;
+    const arFEnd = arena.fEnd;
+    const arFP = arena.forcedProb;
+    const arFSelf = arena.forcedSelf;
+    const arFFoe = arena.forcedFoe;
+    const arCgStart = arena.cgStart;
+    const arCgEnd = arena.cgEnd;
+    const arCgFoeS = arena.cgFoeStart;
+    const arCgFoeE = arena.cgFoeEnd;
+    const arCgSpS = arena.cgSpStart;
+    const arCgSpE = arena.cgSpEnd;
+    const arSpSelf = arena.spSelf;
+    const arSpProb = arena.spProb;
+    const arCFoe = arena.choiceFoe;
+
+    const engageSide = this.engageSide;
+    const engageLocal = this.engageLocal;
+    const engageHasRift = this.engageHasRift;
+    const nextIdx = this.nextIdx;
+    const layoutMajor = this.layoutMajor;
+    const onProgress = this.onProgress;
+
+    const aaA = new Float64Array(ne);
+    const aaB = new Float64Array(ne);
+    const bb = new Float64Array(ne);
+    const rowAl = new Int32Array(ne);
+    const ownArenaRow: (Int32Array | null)[] = new Array(ne).fill(null);
+    const foeStride = maxFoeCount + 1;
+    const foePlanIds = new Int32Array(ne * foeStride);
+    const foeTmpA = foeOHIndices.length > 0 ? new Float64Array(S_foe) : null;
+    const foeTmpB = foeOHIndices.length > 0 ? new Float64Array(S_foe) : null;
+
+    // Precompute total remaining HP per foe state and own state for guaranteed-kill short-circuits.
+    const hpFoe = new Int32Array(S_foe);
+    const foeRanks = cFoe.ranks;
+    const foeGroups = cFoe.groups;
+    for (let e = 1; e < S_foe; e++) {
+      let hp = 0;
+      const rBase = e * ngFoe;
+      for (let g = 0; g < ngFoe; g++) {
+        const r = foeRanks[rBase + g];
+        if (r === 0) continue;
+        const fg = foeGroups[g];
+        hp += fg.rankAlive[r] * (fg.profile.hull + 1) - fg.rankDmgSum[r];
+      }
+      hpFoe[e] = hp;
+    }
+    const hpOwn = new Int32Array(S_own);
+    const ownRanks = cOwn.ranks;
+    const ownGroups = cOwn.groups;
+    for (let s = 1; s < S_own; s++) {
+      let hp = 0;
+      const rBase = s * ngOwn;
+      for (let g = 0; g < ngOwn; g++) {
+        const r = ownRanks[rBase + g];
+        if (r === 0) continue;
+        const og = ownGroups[g];
+        hp += og.rankAlive[r] * (og.profile.hull + 1) - og.rankDmgSum[r];
+      }
+      hpOwn[s] = hp;
+    }
+
+    // Shared Phase-B push buffers (reused across all Rift 1-hit groups and own rows).
+    const pushGA = maxPosNodes > 0 ? new Float64Array(maxPosNodes * S_foe) : null;
+    const pushGB = maxPosNodes > 0 ? new Float64Array(maxPosNodes * S_foe) : null;
+    const pushDA = maxPosNodes > 0 ? new Float64Array(S_foe) : null;
+    const pushDB = maxPosNodes > 0 ? new Float64Array(S_foe) : null;
+    const needStamp = maxPosNodes > 0 ? new Int32Array(maxPosNodes) : null;
+    let curStamp = 0;
+
+    // Phase B helper: once row `own` is finalized, push all `self > 0` contributions into `preAcc[dst]` for `dst > own`.
+    const pushFromOwn = (own: number) => {
+      if (riftOHIndices.length === 0) return;
+      const gA = pushGA!;
+      const gB = pushGB!;
+      const dA = pushDA!;
+      const dB = pushDB!;
+      const nStamp = needStamp!;
+      const vBase = own * S_foe;
+
+      for (let ri = 0; ri < riftOHIndices.length; ri++) {
+        const j = riftOHIndices[ri];
+        const plan = ohPlans[j]!;
+        const buckets = plan.pushByOwn![own];
+        if (!buckets) continue;
+
+        const posDag = plan.posDag!;
+        const parent = posDag.parent;
+        const stepDmg = posDag.stepDmg;
+        const nodeHits = posDag.nodeHits;
+
+        // Mark only the DAG nodes actually needed by buckets at this `own` row.
+        let st = ++curStamp;
+        if (st === 0x7fffffff) {
+          nStamp.fill(0);
+          st = curStamp = 1;
+        }
+        let maxT = 0;
+        for (let bi = 0; bi < buckets.length; bi++) {
+          const termT = buckets[bi].termT;
+          for (let ti = 0; ti < termT.length; ti++) {
+            let cur = termT[ti];
+            if (cur > maxT) maxT = cur;
+            while (cur > 0 && nStamp[cur] !== st) {
+              nStamp[cur] = st;
+              cur = parent[cur];
+            }
+          }
+        }
+
+        const nj = nextIdx[j];
+        const VA = valA[nj];
+        const VB = valB[nj];
+
+        if (own === 0) {
+          // Special fast path when own === 0: VA is identically 0; minimize VB (0 = draw beats 1 = loss).
+          gB[0] = 0;
+          for (let e = 1; e < S_foe; e++) gB[e] = VB[vBase + e];
+          for (let t = 1; t <= maxT; t++) {
+            if (nStamp[t] !== st) continue;
+            const pOff = parent[t] * S_foe;
+            const tOff = t * S_foe;
+            const nHits = nodeHits[t];
+            const dmg = stepDmg[t];
+            const gOff = ohOff[dmg]!;
+            const gIdx = ohIdx[dmg]!;
+            gB[tOff] = 0;
+            for (let e = 1; e < S_foe; e++) {
+              if (hpFoe[e] <= nHits) {
+                gB[tOff + e] = 0;
+                continue;
+              }
+              let k = gOff[e];
+              const kEnd = gOff[e + 1];
+              let bestB = gB[pOff + gIdx[k]];
+              if (bestB > 0) {
+                for (k++; k < kEnd; k++) {
+                  const vb = gB[pOff + gIdx[k]];
+                  if (vb < bestB) {
+                    bestB = vb;
+                    if (bestB === 0) break;
+                  }
+                }
+              }
+              gB[tOff + e] = bestB;
+            }
+          }
+          const pB = preAccB[j]!;
+          for (let bi = 0; bi < buckets.length; bi++) {
+            const { termT, termP, targets } = buckets[bi];
+            const tLen = termT.length;
+            const p0 = termP[0];
+            const gOff0 = termT[0] * S_foe;
+            for (let e = 1; e < S_foe; e++) dB[e] = p0 * gB[gOff0 + e];
+            for (let ti = 1; ti < tLen; ti++) {
+              const p = termP[ti];
+              const gOff = termT[ti] * S_foe;
+              for (let e = 1; e < S_foe; e++) dB[e] += p * gB[gOff + e];
+            }
+            for (let di = 0; di < targets.length; di++) {
+              const dstOff = targets[di] * S_foe;
+              for (let e = 1; e < S_foe; e++) pB[dstOff + e] += dB[e];
+            }
+          }
+          continue;
+        }
+
+        // Layer 0: finalized values for (own > 0, e = 0..S_foe-1).
+        for (let e = 0; e < S_foe; e++) {
+          gA[e] = VA[vBase + e];
+          gB[e] = VB[vBase + e];
+        }
+
+        // Compute needed layers t = 1..maxT in topological order.
+        for (let t = 1; t <= maxT; t++) {
+          if (nStamp[t] !== st) continue;
+          const pOff = parent[t] * S_foe;
+          const tOff = t * S_foe;
+          const nHits = nodeHits[t];
+          const dmg = stepDmg[t];
+          const gOff = ohOff[dmg]!;
+          const gIdx = ohIdx[dmg]!;
+          gA[tOff] = 1;
+          gB[tOff] = 0;
+          for (let e = 1; e < S_foe; e++) {
+            if (hpFoe[e] <= nHits) {
+              gA[tOff + e] = 1;
+              gB[tOff + e] = 0;
+              continue;
+            }
+            let k = gOff[e];
+            const kEnd = gOff[e + 1];
+            let idx = pOff + gIdx[k];
+            let bestA = gA[idx];
+            let bestB = gB[idx];
+            if (bestA < 1 || bestB > 0) {
+              let bALim = bestA - 1e-15;
+              let bAHi = bestA + 1e-15;
+              let bBLo = bestB - 1e-15;
+              for (k++; k < kEnd; k++) {
+                idx = pOff + gIdx[k];
+                const va = gA[idx];
+                if (va >= bALim) {
+                  const vb = gB[idx];
+                  if (va > bAHi || vb < bBLo) {
+                    bestA = va;
+                    bestB = vb;
+                    if (bestA === 1 && bestB === 0) break;
+                    bALim = va - 1e-15;
+                    bAHi = va + 1e-15;
+                    bBLo = vb - 1e-15;
+                  }
+                }
+              }
+            }
+            gA[tOff + e] = bestA;
+            gB[tOff + e] = bestB;
+          }
+        }
+
+        // Accumulate weighted sums into L1-resident dA/dB first, then scatter ONCE per target dst > own.
+        const pA = preAccA[j]!;
+        const pB = preAccB[j]!;
+        for (let bi = 0; bi < buckets.length; bi++) {
+          const { termT, termP, targets } = buckets[bi];
+          const tLen = termT.length;
+          if (tLen === 1 && targets.length === 1) {
+            const p0 = termP[0];
+            const gOff0 = termT[0] * S_foe;
+            const dstOff = targets[0] * S_foe;
+            for (let e = 1; e < S_foe; e++) {
+              pA[dstOff + e] += p0 * gA[gOff0 + e];
+              pB[dstOff + e] += p0 * gB[gOff0 + e];
+            }
+          } else {
+            const p0 = termP[0];
+            const gOff0 = termT[0] * S_foe;
+            for (let e = 1; e < S_foe; e++) {
+              dA[e] = p0 * gA[gOff0 + e];
+              dB[e] = p0 * gB[gOff0 + e];
+            }
+            for (let ti = 1; ti < tLen; ti++) {
+              const p = termP[ti];
+              const gOff = termT[ti] * S_foe;
+              for (let e = 1; e < S_foe; e++) {
+                dA[e] += p * gA[gOff + e];
+                dB[e] += p * gB[gOff + e];
+              }
+            }
+            for (let di = 0; di < targets.length; di++) {
+              const dstOff = targets[di] * S_foe;
+              for (let e = 1; e < S_foe; e++) {
+                pA[dstOff + e] += dA[e];
+                pB[dstOff + e] += dB[e];
+              }
+            }
+          }
+        }
+      }
+    };
+
+    // Push self-destruction outcomes from own = 0 before row 1 starts.
+    pushFromOwn(0);
+
+    for (let sOwn = 1; sOwn < S_own; sOwn++) {
+      const hcOwn = hasCOwn[sOwn];
+      const ownBase = sOwn * S_foe;
+      const ownSelfOff = sOwn * selfOwnStr;
+      const aBaseOwn = sOwn * ngOwn;
+      let rowSolved = 0;
+
+      // Row setup: cache alive counts, initialize s0Buf boundary e = 0, preload foe plan IDs for fixed sOwn.
+      for (let j = 0; j < ne; j++) {
+        if (engageSide[j] === ohSide) {
+          const al = aliveOwn[aBaseOwn + engageLocal[j]];
+          rowAl[j] = al;
+          const plan = ohPlans[j];
+          if (plan) {
+            if (al > 0) {
+              const sbA = s0BufA[j]!;
+              const sbB = s0BufB[j]!;
+              const T = s0Strides[j];
+              sbA.fill(1, 0, T);
+              sbB.fill(0, 0, T);
+            }
+          } else {
+            ownArenaRow[j] = al > 0 ? arenaRows[j]![al] : null;
+          }
+        } else if (!foePlans[j]) {
+          const rows = arenaRows[j]!;
+          const cnt = this.groups[this.engageOrder[j]].count;
+          const fOff = j * foeStride;
+          foePlanIds[fOff] = 0;
+          for (let a = 1; a <= cnt; a++) foePlanIds[fOff + a] = rows[a]![sOwn];
+        }
+      }
+
+      // Compute all foeOH single-damage 1-hit groups sequentially for the entire row `sOwn` before the `sFoe` loop.
+      if (foeOHIndices.length > 0) {
+        const tmpA = foeTmpA!;
+        const tmpB = foeTmpB!;
+        const hpO = hpOwn[sOwn];
+        for (let fi = 0; fi < foeOHIndices.length; fi++) {
+          const j = foeOHIndices[fi];
+          const fPlan = foePlans[j]!;
+          const outA = foeOutA[j]!;
+          const outB = foeOutB[j]!;
+          outA.fill(0);
+          outB.fill(0);
+
+          const gOff = ownOhOff[fPlan.dmg]!;
+          const gIdx = ownOhIdx[fPlan.dmg]!;
+          const kStart = gOff[sOwn];
+          const kEnd = gOff[sOwn + 1];
+          const perm = fPlan.perm;
+          const permAl = fPlan.permAl;
+          const hitProb = fPlan.hitProb;
+          const lenByH = fPlan.lenByH;
+          const lA = foeLayerA[j]!;
+          const lB = foeLayerB[j]!;
+          const H = fPlan.maxHits;
+
+          // Layer h = 1 (reads VA[nj], VB[nj] sequentially at nb * S_foe + e).
+          const len0 = lenByH[0];
+          const len1 = lenByH[1];
+          if (hpO <= 1) {
+            for (let ci = 0; ci < len0; ci++) {
+              const p = hitProb[permAl[ci]]![1];
+              if (p > 0) outB[perm[ci]] += p;
+            }
+            if (len1 > 0) lB[1].fill(1, sOwn * len1, sOwn * len1 + len1);
+          } else {
+            const nj = nextIdx[j];
+            const VA = valA[nj];
+            const VB = valB[nj];
+            const off0 = gIdx[kStart] * S_foe;
+            for (let e = 1; e < S_foe; e++) {
+              tmpA[e] = VA[off0 + e];
+              tmpB[e] = VB[off0 + e];
+            }
+            for (let k = kStart + 1; k < kEnd; k++) {
+              const off = gIdx[k] * S_foe;
+              for (let e = 1; e < S_foe; e++) {
+                const vb = VB[off + e];
+                const curB = tmpB[e];
+                if (vb >= curB - 1e-15) {
+                  const va = VA[off + e];
+                  if (vb > curB + 1e-15 || va < tmpA[e] - 1e-15) {
+                    tmpB[e] = vb;
+                    tmpA[e] = va;
+                  }
+                }
+              }
+            }
+            for (let ci = 0; ci < len0; ci++) {
+              const p = hitProb[permAl[ci]]![1];
+              if (p > 0) {
+                const e = perm[ci];
+                outA[e] += p * tmpA[e];
+                outB[e] += p * tmpB[e];
+              }
+            }
+            if (len1 > 0) {
+              const dstOff = sOwn * len1;
+              const lA1 = lA[1];
+              const lB1 = lB[1];
+              for (let ci = 0; ci < len1; ci++) {
+                const e = perm[ci];
+                lA1[dstOff + ci] = tmpA[e];
+                lB1[dstOff + ci] = tmpB[e];
+              }
+            }
+          }
+
+          // Layers h = 2 .. H (unit-stride prefix max on compact perm order).
+          for (let h = 2; h <= H; h++) {
+            const lenEval = lenByH[h - 1];
+            const lenStore = lenByH[h];
+            if (hpO <= h) {
+              for (let ci = 0; ci < lenEval; ci++) {
+                const p = hitProb[permAl[ci]]![h];
+                if (p > 0) outB[perm[ci]] += p;
+              }
+              if (lenStore > 0) lB[h].fill(1, sOwn * lenStore, sOwn * lenStore + lenStore);
+              continue;
+            }
+            const prevA = lA[h - 1];
+            const prevB = lB[h - 1];
+            const off0 = gIdx[kStart] * lenEval;
+            for (let ci = 0; ci < lenEval; ci++) {
+              tmpA[ci] = prevA[off0 + ci];
+              tmpB[ci] = prevB[off0 + ci];
+            }
+            for (let k = kStart + 1; k < kEnd; k++) {
+              const off = gIdx[k] * lenEval;
+              for (let ci = 0; ci < lenEval; ci++) {
+                const vb = prevB[off + ci];
+                const curB = tmpB[ci];
+                if (vb >= curB - 1e-15) {
+                  const va = prevA[off + ci];
+                  if (vb > curB + 1e-15 || va < tmpA[ci] - 1e-15) {
+                    tmpB[ci] = vb;
+                    tmpA[ci] = va;
+                  }
+                }
+              }
+            }
+            for (let ci = 0; ci < lenEval; ci++) {
+              const p = hitProb[permAl[ci]]![h];
+              if (p > 0) {
+                const e = perm[ci];
+                outA[e] += p * tmpA[ci];
+                outB[e] += p * tmpB[ci];
+              }
+            }
+            if (lenStore > 0) {
+              const dstOff = sOwn * lenStore;
+              const lAh = lA[h];
+              const lBh = lB[h];
+              for (let ci = 0; ci < lenStore; ci++) {
+                lAh[dstOff + ci] = tmpA[ci];
+                lBh[dstOff + ci] = tmpB[ci];
+              }
+            }
+          }
+        }
+      }
+
+      for (let sFoe = 1; sFoe < S_foe; sFoe++) {
+        const foeBase = sFoe * S_own;
+        if ((hcOwn | hasCFoe[sFoe]) === 0) {
+          const idxOwn = ownBase + sFoe;
+          const idxFoe = foeBase + sOwn;
+          for (let j = 0; j < ne; j++) {
+            const idx = layoutMajor[j] === ohSide ? idxOwn : idxFoe;
+            valA[j][idx] = staleA;
+            valB[j][idx] = staleB;
+          }
+          continue;
+        }
+
+        const hpF = hpFoe[sFoe];
+        const aBaseFoe = sFoe * ngFoe;
+        const foeSelfOff = sFoe * selfFoeStr;
+        let aANext = 0;
+        let aBNext = 0;
+        let bNext = 1;
+
+        for (let j = ne - 1; j >= 0; j--) {
+          const nj = nextIdx[j];
+          const VA = valA[nj];
+          const VB = valB[nj];
+
+          if (engageSide[j] === ohSide) {
+            const plan = ohPlans[j];
+            if (plan) {
+              const al = rowAl[j];
+              if (al === 0) {
+                aaA[j] = aANext;
+                aaB[j] = aBNext;
+                bb[j] = bNext;
+                continue;
+              }
+              const pA = preAccA[j];
+              let aA = pA ? pA[ownBase + sFoe] : 0;
+              let aB = pA ? preAccB[j]![ownBase + sFoe] : 0;
+
+              const sbA = s0BufA[j]!;
+              const sbB = s0BufB[j]!;
+              const T = s0Strides[j];
+              const sbBase = sFoe * T;
+              const s0Al = plan.s0Alive[al]!;
+              const dmgGroups = s0Al.groups;
+
+              // All nodes at sFoe only read nb < sFoe (already finalized), so group by damage and
+              // put neighbor `k` on the outside to compute gIdx[k] * T ONCE per neighbor instead of per node.
+              for (let gi = 0; gi < dmgGroups.length; gi++) {
+                const dg = dmgGroups[gi];
+                const nodeTArr = dg.nodeT;
+                const parentTArr = dg.parentT;
+                const hitsArr = dg.hits;
+                const gLen = nodeTArr.length;
+                let cut = gLen;
+                while (cut > 0 && hitsArr[cut - 1] >= hpF) {
+                  cut--;
+                  const dstIdx = sbBase + nodeTArr[cut];
+                  sbA[dstIdx] = 1;
+                  sbB[dstIdx] = 0;
+                }
+                if (cut === 0) continue;
+
+                const gOff = ohOff[dg.dmg]!;
+                const gIdx = ohIdx[dg.dmg]!;
+                const kStart = gOff[sFoe];
+                const kEnd = gOff[sFoe + 1];
+                const src0 = gIdx[kStart] * T;
+                for (let ni = 0; ni < cut; ni++) {
+                  const sIdx = src0 + parentTArr[ni];
+                  const dIdx = sbBase + nodeTArr[ni];
+                  sbA[dIdx] = sbA[sIdx];
+                  sbB[dIdx] = sbB[sIdx];
+                }
+                for (let k = kStart + 1; k < kEnd; k++) {
+                  const srcBase = gIdx[k] * T;
+                  for (let ni = 0; ni < cut; ni++) {
+                    const dIdx = sbBase + nodeTArr[ni];
+                    const curA = sbA[dIdx];
+                    const sIdx = srcBase + parentTArr[ni];
+                    const va = sbA[sIdx];
+                    if (va >= curA - 1e-15) {
+                      const vb = sbB[sIdx];
+                      if (va > curA + 1e-15 || vb < sbB[dIdx] - 1e-15) {
+                        sbA[dIdx] = va;
+                        sbB[dIdx] = vb;
+                      }
+                    }
+                  }
+                }
+              }
+
+              const termT = s0Al.termT;
+              const termP = s0Al.termP;
+              for (let ti = 0; ti < termT.length; ti++) {
+                const idx = sbBase + termT[ti];
+                const p = termP[ti];
+                aA += p * sbA[idx];
+                aB += p * sbB[idx];
+              }
+
+              const pStay = plan.pStay[al];
+              aANext = aA + pStay * aANext;
+              aBNext = aB + pStay * aBNext;
+              bNext = pStay * bNext;
+              aaA[j] = aANext;
+              aaB[j] = aBNext;
+              bb[j] = bNext;
+            } else {
+              // Arena fallback for a non-eligible ohSide group.
+              const row = ownArenaRow[j];
+              if (!row) {
+                aaA[j] = aANext;
+                aaB[j] = aBNext;
+                bb[j] = bNext;
+                continue;
+              }
+              const id = row[sFoe];
+              let aA = 0;
+              let aB = 0;
+
+              if (engageHasRift[j] === 0) {
+                for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) {
+                  const p = arFP[fi];
+                  const idx = ownBase + arFFoe[fi];
+                  aA += p * VA[idx];
+                  aB += p * VB[idx];
+                }
+                for (let cg = arCgStart[id], cgEnd = arCgEnd[id]; cg < cgEnd; cg++) {
+                  let k = arCgFoeS[cg];
+                  const end = arCgFoeE[cg];
+                  let idx = ownBase + arCFoe[k];
+                  let bestA = VA[idx];
+                  let bestB = VB[idx];
+                  let bALim = bestA - 1e-15;
+                  let bAHi = bestA + 1e-15;
+                  let bBLo = bestB - 1e-15;
+                  for (k++; k < end; k++) {
+                    idx = ownBase + arCFoe[k];
+                    const va = VA[idx];
+                    if (va >= bALim) {
+                      const vb = VB[idx];
+                      if (va > bAHi || vb < bBLo) {
+                        bestA = va;
+                        bestB = vb;
+                        bALim = va - 1e-15;
+                        bAHi = va + 1e-15;
+                        bBLo = vb - 1e-15;
+                      }
+                    }
+                  }
+                  const p = arSpProb[arCgSpS[cg]];
+                  aA += p * bestA;
+                  aB += p * bestB;
+                }
+              } else {
+                for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) {
+                  const p = arFP[fi];
+                  const self = arFSelf[fi];
+                  const foe = arFFoe[fi];
+                  const enc = self === 0 ? sOwn : selfOwnS[ownSelfOff + self];
+                  if (enc >= 0) {
+                    const idx = enc * S_foe + foe;
+                    aA += p * VA[idx];
+                    aB += p * VB[idx];
+                  } else {
+                    const owns = selfOwnM[-enc - 1];
+                    let idx = owns[0] * S_foe + foe;
+                    let bestA = VA[idx];
+                    let bestB = VB[idx];
+                    for (let oi = 1; oi < owns.length; oi++) {
+                      idx = owns[oi] * S_foe + foe;
+                      const va = VA[idx];
+                      if (va >= bestA - 1e-15) {
+                        const vb = VB[idx];
+                        if (va > bestA + 1e-15 || vb < bestB - 1e-15) {
+                          bestA = va;
+                          bestB = vb;
+                        }
+                      }
+                    }
+                    aA += p * bestA;
+                    aB += p * bestB;
+                  }
+                }
+                for (let cg = arCgStart[id], cgEnd = arCgEnd[id]; cg < cgEnd; cg++) {
+                  const kStart = arCgFoeS[cg];
+                  const kEnd = arCgFoeE[cg];
+                  let prevEnc = -2147483648;
+                  let bestA = 0;
+                  let bestB = 0;
+                  for (let sp = arCgSpS[cg], spEnd = arCgSpE[cg]; sp < spEnd; sp++) {
+                    const self = arSpSelf[sp];
+                    const enc = self === 0 ? sOwn : selfOwnS[ownSelfOff + self];
+                    if (enc !== prevEnc) {
+                      prevEnc = enc;
+                      if (enc >= 0) {
+                        const rowBase = enc * S_foe;
+                        let idx = rowBase + arCFoe[kStart];
+                        bestA = VA[idx];
+                        bestB = VB[idx];
+                        let bALim = bestA - 1e-15;
+                        let bAHi = bestA + 1e-15;
+                        let bBLo = bestB - 1e-15;
+                        for (let k = kStart + 1; k < kEnd; k++) {
+                          idx = rowBase + arCFoe[k];
+                          const va = VA[idx];
+                          if (va >= bALim) {
+                            const vb = VB[idx];
+                            if (va > bAHi || vb < bBLo) {
+                              bestA = va;
+                              bestB = vb;
+                              bALim = va - 1e-15;
+                              bAHi = va + 1e-15;
+                              bBLo = vb - 1e-15;
+                            }
+                          }
+                        }
+                      } else {
+                        bestA = -1;
+                        bestB = 2;
+                        const owns = selfOwnM[-enc - 1];
+                        for (let oi = 0; oi < owns.length; oi++) {
+                          const rowBase = owns[oi] * S_foe;
+                          for (let k = kStart; k < kEnd; k++) {
+                            const idx = rowBase + arCFoe[k];
+                            const va = VA[idx];
+                            if (va >= bestA - 1e-15) {
+                              const vb = VB[idx];
+                              if (va > bestA + 1e-15 || vb < bestB - 1e-15) {
+                                bestA = va;
+                                bestB = vb;
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                    const p = arSpProb[sp];
+                    aA += p * bestA;
+                    aB += p * bestB;
+                  }
+                }
+              }
+
+              const pStay = arPStay[id];
+              aANext = aA + pStay * aANext;
+              aBNext = aB + pStay * aBNext;
+              bNext = pStay * bNext;
+              aaA[j] = aANext;
+              aaB[j] = aBNext;
+              bb[j] = bNext;
+            }
+          } else {
+            // Opposing side (`foeSide`): maximizes B, tie-breaks minimizing A.
+            const al = aliveFoe[aBaseFoe + engageLocal[j]];
+            if (al === 0) {
+              aaA[j] = aANext;
+              aaB[j] = aBNext;
+              bb[j] = bNext;
+              continue;
+            }
+            const fPlan = foePlans[j];
+            if (fPlan) {
+              const pStay = fPlan.pStay[al];
+              aANext = foeOutA[j]![sFoe] + pStay * aANext;
+              aBNext = foeOutB[j]![sFoe] + pStay * aBNext;
+              bNext = pStay * bNext;
+              aaA[j] = aANext;
+              aaB[j] = aBNext;
+              bb[j] = bNext;
+              continue;
+            }
+            const id = foePlanIds[j * foeStride + al];
+            let aA = 0;
+            let aB = 0;
+
+            if (engageHasRift[j] === 0) {
+              for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) {
+                const p = arFP[fi];
+                const idx = foeBase + arFFoe[fi];
+                aA += p * VA[idx];
+                aB += p * VB[idx];
+              }
+              for (let cg = arCgStart[id], cgEnd = arCgEnd[id]; cg < cgEnd; cg++) {
+                let k = arCgFoeS[cg];
+                const end = arCgFoeE[cg];
+                let idx = foeBase + arCFoe[k];
+                let bestA = VA[idx];
+                let bestB = VB[idx];
+                if (bestB < 1 || bestA > 0) {
+                  let bBLim = bestB - 1e-15;
+                  let bBHi = bestB + 1e-15;
+                  let bALo = bestA - 1e-15;
+                  for (k++; k < end; k++) {
+                    idx = foeBase + arCFoe[k];
+                    const vb = VB[idx];
+                    if (vb >= bBLim) {
+                      const va = VA[idx];
+                      if (vb > bBHi || va < bALo) {
+                        bestA = va;
+                        bestB = vb;
+                        if (bestB === 1 && bestA === 0) break;
+                        bBLim = vb - 1e-15;
+                        bBHi = vb + 1e-15;
+                        bALo = va - 1e-15;
+                      }
+                    }
+                  }
+                }
+                const p = arSpProb[arCgSpS[cg]];
+                aA += p * bestA;
+                aB += p * bestB;
+              }
+            } else {
+              for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) {
+                const p = arFP[fi];
+                const self = arFSelf[fi];
+                const foe = arFFoe[fi];
+                const enc = self === 0 ? sFoe : selfFoeS[foeSelfOff + self];
+                if (enc >= 0) {
+                  const idx = enc * S_own + foe;
+                  aA += p * VA[idx];
+                  aB += p * VB[idx];
+                } else {
+                  const owns = selfFoeM[-enc - 1];
+                  let idx = owns[0] * S_own + foe;
+                  let bestA = VA[idx];
+                  let bestB = VB[idx];
+                  for (let oi = 1; oi < owns.length; oi++) {
+                    idx = owns[oi] * S_own + foe;
+                    const vb = VB[idx];
+                    if (vb >= bestB - 1e-15) {
+                      const va = VA[idx];
+                      if (vb > bestB + 1e-15 || va < bestA - 1e-15) {
+                        bestA = va;
+                        bestB = vb;
+                      }
+                    }
+                  }
+                  aA += p * bestA;
+                  aB += p * bestB;
+                }
+              }
+              for (let cg = arCgStart[id], cgEnd = arCgEnd[id]; cg < cgEnd; cg++) {
+                const kStart = arCgFoeS[cg];
+                const kEnd = arCgFoeE[cg];
+                let prevEnc = -2147483648;
+                let bestA = 0;
+                let bestB = 0;
+                for (let sp = arCgSpS[cg], spEnd = arCgSpE[cg]; sp < spEnd; sp++) {
+                  const self = arSpSelf[sp];
+                  const enc = self === 0 ? sFoe : selfFoeS[foeSelfOff + self];
+                  if (enc !== prevEnc) {
+                    prevEnc = enc;
+                    if (enc >= 0) {
+                      const rowBase = enc * S_own;
+                      let idx = rowBase + arCFoe[kStart];
+                      bestA = VA[idx];
+                      bestB = VB[idx];
+                      let bBLim = bestB - 1e-15;
+                      let bBHi = bestB + 1e-15;
+                      let bALo = bestA - 1e-15;
+                      for (let k = kStart + 1; k < kEnd; k++) {
+                        idx = rowBase + arCFoe[k];
+                        const vb = VB[idx];
+                        if (vb >= bBLim) {
+                          const va = VA[idx];
+                          if (vb > bBHi || va < bALo) {
+                            bestA = va;
+                            bestB = vb;
+                            bBLim = vb - 1e-15;
+                            bBHi = vb + 1e-15;
+                            bALo = va - 1e-15;
+                          }
+                        }
+                      }
+                    } else {
+                      bestA = 2;
+                      bestB = -1;
+                      const owns = selfFoeM[-enc - 1];
+                      for (let oi = 0; oi < owns.length; oi++) {
+                        const rowBase = owns[oi] * S_own;
+                        for (let k = kStart; k < kEnd; k++) {
+                          const idx = rowBase + arCFoe[k];
+                          const vb = VB[idx];
+                          if (vb >= bestB - 1e-15) {
+                            const va = VA[idx];
+                            if (vb > bestB + 1e-15 || va < bestA - 1e-15) {
+                              bestA = va;
+                              bestB = vb;
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                  const p = arSpProb[sp];
+                  aA += p * bestA;
+                  aB += p * bestB;
+                }
+              }
+            }
+
+            const pStay = arPStay[id];
+            aANext = aA + pStay * aANext;
+            aBNext = aB + pStay * aBNext;
+            bNext = pStay * bNext;
+            aaA[j] = aANext;
+            aaB[j] = aBNext;
+            bb[j] = bNext;
+          }
+        }
+
+        let xA: number;
+        let xB: number;
+        if (bNext >= 1 - 1e-12) {
+          xA = staleA;
+          xB = staleB;
+        } else {
+          const inv = 1 / (1 - bNext);
+          xA = aANext * inv;
+          xB = aBNext * inv;
+        }
+        const idxOwn = ownBase + sFoe;
+        const idxFoe = foeBase + sOwn;
+        for (let j = 0; j < ne; j++) {
+          const idx = layoutMajor[j] === ohSide ? idxOwn : idxFoe;
+          const bj = bb[j];
+          valA[j][idx] = aaA[j] + bj * xA;
+          valB[j][idx] = aaB[j] + bj * xB;
+        }
+        // Populate layer 0 of each active ohSide group's s0Buf for future sFoe' > sFoe in this row.
+        for (let oi = 0; oi < ohActiveIndices.length; oi++) {
+          const j = ohActiveIndices[oi];
+          if (rowAl[j] === 0) continue;
+          const nj = nextIdx[j];
+          const off = sFoe * s0Strides[j];
+          s0BufA[j]![off] = valA[nj][idxOwn];
+          s0BufB[j]![off] = valB[nj][idxOwn];
+        }
+        rowSolved++;
+      }
+
+      this.states += rowSolved;
+      if (onProgress && this.states >= this.nextProgress) {
+        onProgress(this.states);
+        this.nextProgress = this.states + 20000;
+      }
+
+      // Phase B: row `sOwn` is finalized -> push its `self > 0` contributions to future rows `dst > sOwn`.
+      if (sOwn < S_own - 1) pushFromOwn(sOwn);
+    }
+  }
+
+  private solveDenseArenaOnly(val0: Float64Array[], val1: Float64Array[]) {
+    const ne = this.engageOrder.length;
+    const S0 = this.S0;
+    const S1 = this.S1;
 
     // Pre-build all cannon plans into RiftArena so arena arrays stay fixed during DP.
     const arenaRows: (Int32Array | null)[][] = new Array(ne);
@@ -1339,7 +3032,7 @@ class FastRiftSolver {
     }
 
     if (this.denseVal0) {
-      const idx = this.prevShooter[pos] === 0 ? s0 * this.S1 + s1 : s1 * this.S0 + s0;
+      const idx = this.layoutMajor[pos] === 0 ? s0 * this.S1 + s1 : s1 * this.S0 + s0;
       return [this.denseVal0[pos][idx], this.denseVal1![pos][idx]];
     }
 
@@ -1780,7 +3473,9 @@ class FastRiftSolver {
       V1: Float64Array,
       nj: number,
     ) => {
-      const rowStride = side === 0 ? S1 : S0;
+      const ownMajor = this.layoutMajor[nj] === side;
+      const ownStride = ownMajor ? (side === 0 ? S1 : S0) : 1;
+      const foeStride = ownMajor ? 1 : side === 0 ? S0 : S1;
       const selfS = side === 0 ? selfS0 : selfS1;
       const selfM = side === 0 ? selfM0 : selfM1;
       const ownSelfOff = own * (side === 0 ? selfStr0 : selfStr1);
@@ -1797,12 +3492,13 @@ class FastRiftSolver {
         } else {
           const owns = selfM[-enc - 1];
           bestO = owns[0];
-          let idx = bestO * rowStride + foe;
+          const foeOff = foe * foeStride;
+          let idx = bestO * ownStride + foeOff;
           let b0 = V0[idx];
           let b1 = V1[idx];
           for (let oi = 1; oi < owns.length; oi++) {
             const o = owns[oi];
-            idx = o * rowStride + foe;
+            idx = o * ownStride + foeOff;
             const v0 = V0[idx];
             const v1 = V1[idx];
             const better =
@@ -1837,8 +3533,8 @@ class FastRiftSolver {
             if (enc >= 0) {
               bestO = enc;
               bestF = cf[kStart];
-              const rowBase = enc * rowStride;
-              let idx = rowBase + bestF;
+              const rowBase = enc * ownStride;
+              let idx = rowBase + bestF * foeStride;
               let b0 = V0[idx];
               let b1 = V1[idx];
               if (side === 0) {
@@ -1847,7 +3543,7 @@ class FastRiftSolver {
                 let b1Lo = b1 - 1e-15;
                 for (let k = kStart + 1; k < kEnd; k++) {
                   const f = cf[k];
-                  idx = rowBase + f;
+                  idx = rowBase + f * foeStride;
                   const v0 = V0[idx];
                   if (v0 >= b0Lim) {
                     const v1 = V1[idx];
@@ -1867,7 +3563,7 @@ class FastRiftSolver {
                 let b0Lo = b0 - 1e-15;
                 for (let k = kStart + 1; k < kEnd; k++) {
                   const f = cf[k];
-                  idx = rowBase + f;
+                  idx = rowBase + f * foeStride;
                   const v1 = V1[idx];
                   if (v1 >= b1Lim) {
                     const v0 = V0[idx];
@@ -1890,10 +3586,10 @@ class FastRiftSolver {
               let b1 = side === 0 ? 2 : -1;
               for (let oi = 0; oi < owns.length; oi++) {
                 const o = owns[oi];
-                const rowBase = o * rowStride;
+                const rowBase = o * ownStride;
                 for (let k = kStart; k < kEnd; k++) {
                   const f = cf[k];
-                  const idx = rowBase + f;
+                  const idx = rowBase + f * foeStride;
                   const v0 = V0[idx];
                   const v1 = V1[idx];
                   const better =
@@ -2280,8 +3976,10 @@ export function buildRiftEndgameTable(
   };
   const map0 = mapSide(c0, battle.attacker.groups.length);
   const map1 = mapSide(c1, battle.defender.groups.length);
+  const tries0: GroupRankTrie[] = c0.groups.map((fg) => buildGroupRankTrie(fg));
+  const tries1: GroupRankTrie[] = c1.groups.map((fg) => buildGroupRankTrie(fg));
 
-  const encodeSide = (c: SideCodec, map: Int32Array, dmg: number[][], cap: number[]): number => {
+  const encodeSide = (c: SideCodec, map: Int32Array, tries: GroupRankTrie[], dmg: number[][], cap: number[]): number => {
     let idx = 0;
     for (let orig = 0; orig < dmg.length; orig++) {
       const ships = dmg[orig];
@@ -2292,8 +3990,8 @@ export function buildRiftEndgameTable(
         continue;
       }
       if (ships.length === 0) continue;
-      const r = c.groups[ci].rank.get(ships.join(','));
-      if (r === undefined) return -1;
+      const r = lookupGroupRank(tries[ci], ships);
+      if (r < 0) return -1;
       idx += r * c.radix[ci];
     }
     return idx;
@@ -2303,9 +4001,9 @@ export function buildRiftEndgameTable(
     caps,
     states,
     lookup(dmg0, dmg1, engageStep) {
-      const s0 = encodeSide(c0, map0, dmg0, caps[0]);
+      const s0 = encodeSide(c0, map0, tries0, dmg0, caps[0]);
       if (s0 < 0) return null;
-      const s1 = encodeSide(c1, map1, dmg1, caps[1]);
+      const s1 = encodeSide(c1, map1, tries1, dmg1, caps[1]);
       if (s1 < 0) return null;
       if (s0 === 0 && s1 === 0) return [0, 0];
       if (s0 === 0) return [0, 1];
@@ -2320,6 +4018,8 @@ export function buildRiftEndgameTable(
 export interface RiftSolveOptions {
   stateLimit?: number;
   onProgress?: (states: number) => void;
+  /** Skip the forward survivor-distribution pass and return `outcomes: []`. */
+  oddsOnly?: boolean;
 }
 
 export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): BattleResult {
@@ -2434,6 +4134,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
           eOrd,
           cannonGeneratesAll,
           limit - totalStates,
+          !!opts.oddsOnly,
           opts.onProgress,
         ).run();
         totalStates += r.states;
