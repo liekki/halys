@@ -13,6 +13,9 @@ export type SolveStatus =
 const CACHE_LIMIT = 32;
 const cache = new Map<string, { result: BattleResult; ms: number }>();
 
+/** A finished main solve, if cached (for the part picker's previews). */
+export const peekSolved = (key: string) => cache.get(key)?.result;
+
 function cacheGet(key: string) {
   const hit = cache.get(key);
   if (hit) {

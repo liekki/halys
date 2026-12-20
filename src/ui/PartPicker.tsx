@@ -2,6 +2,8 @@
 // Tapping outside it (other than on a slot) closes it.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { PartTile } from './board/PartTile';
+import { usePreviewOdds, type Preview } from './previewOdds';
+import type { BuiltBattle } from '../state/toBattle';
 
 interface Props {
   options: string[];
@@ -11,16 +13,34 @@ interface Props {
   container: HTMLElement;
   onPick: (id: string | null) => void;
   onClose: () => void;
+  /** The battle with the slot as it is (baseline), and with a given part in it; whose odds to show. */
+  baseline: BuiltBattle | string;
+  withPart: (id: string) => BuiltBattle | string;
+  side: 'attacker' | 'defender';
+}
+
+/** Change in the side's win chance, as a signed pill; nothing when unknown or about zero. */
+function Delta({ base, odds, side }: { base: Preview; odds: Preview; side: 'attacker' | 'defender' }) {
+  if (!base || base === 'error' || !odds || odds === 'error') return null;
+  const win = (o: { attackerWin: number; defenderWin: number }) => (side === 'attacker' ? o.attackerWin : o.defenderWin);
+  const d = (win(odds) - win(base)) * 100;
+  const shown = Math.abs(d) >= 9.95 ? Math.round(Math.abs(d)).toString() : Math.abs(d).toFixed(1);
+  if (shown === '0.0') return null;
+  return <span className={'delta ' + (d > 0 ? 'up' : 'down')}>{(d > 0 ? '+' : '−') + shown}%</span>;
 }
 
 const PER_PAGE = 8;
 
-export function PartPicker({ options, current, anchor, container, onPick, onClose }: Props) {
+export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, side }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(options.length / PER_PAGE));
   const pg = Math.min(page, pages - 1);
   const items = options.slice(pg * PER_PAGE, pg * PER_PAGE + PER_PAGE);
+  // Solve the baseline and this page first, then the other pages.
+  const order = [...items, ...options.filter((id) => !items.includes(id))].filter((id) => id !== current);
+  const odds = usePreviewOdds([baseline, ...order.map(withPart)]);
+  const oddsOf = (id: string) => odds[order.indexOf(id) + 1];
 
   useLayoutEffect(() => {
     const pk = el.current;
@@ -50,6 +70,7 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
         {items.map((id) => (
           <button key={id} className={'mini' + (id === current ? ' cur' : '')} onClick={() => onPick(id)} aria-label={id.replace(/_/g, ' ')}>
             <PartTile id={id} />
+            {id !== current && <Delta base={odds[0]} odds={oddsOf(id)} side={side} />}
           </button>
         ))}
         {Array.from({ length: PER_PAGE - items.length }, (_, i) => (

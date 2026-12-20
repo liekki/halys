@@ -6,7 +6,8 @@ import { BOARD, layoutFor } from '../data/boardLayout';
 import { SPECIES } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
-import { countOf, MAX_COUNT, minCount, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { countOf, MAX_COUNT, minCount, reduce, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { toBattle } from '../state/toBattle';
 import { Bolt, HullIcon, Minus, NoDrive, Plus } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
 import { PartTile } from './board/PartTile';
@@ -202,7 +203,18 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
         </button>
       )}
       {sel !== null && anchor && panel && (
-        <PartPicker key={String(sel)} options={options} current={current} anchor={anchor} container={panel} onPick={pick} onClose={close} />
+        <PartPicker
+          key={String(sel)}
+          options={options}
+          current={current}
+          anchor={anchor}
+          container={panel}
+          onPick={pick}
+          onClose={close}
+          baseline={toBattle(state)}
+          withPart={(id) => toBattle(reduce(state, sel === 'out' ? { type: 'setOutside', ref: refG, parts: [id] } : { type: 'setPart', ref: refG, slot: sel, part: id }))}
+          side={refG.side}
+        />
       )}
     </div>
   );

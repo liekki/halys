@@ -171,7 +171,7 @@ button, input, select { font: inherit; color: inherit; }
   background: #0b0f16f5; border: 1.5px solid #e9f1fab0; box-shadow: 0 10px 30px #000c, 0 0 0 1px #000; backdrop-filter: blur(6px); }
 .picker::after { content: ''; position: absolute; left: var(--px); bottom: -8px; width: 14px; height: 14px; margin-left: -7px; background: #0b0f16; border: 1.5px solid #e9f1fab0; border-top: none; border-left: none; transform: rotate(45deg); }
 .picker .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.picker .mini { --u: var(--m); width: 100%; aspect-ratio: 1; cursor: pointer; }
+.picker .mini { --u: var(--m); width: 100%; aspect-ratio: 1; cursor: pointer; overflow: visible; }
 .picker .mini.cur { z-index: 1; overflow: visible; border-color: #ffd34d; border-radius: 1px; box-shadow: 0 0 3px #ffd34d, 0 0 12px 3px #ffd34d70, 0 0 24px 6px #ffd34d30; }
 .picker .mini.blank { border-style: dashed; border-color: #e9f1fa40; background: none; cursor: default; }
 .picker .bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 600 11px 'Oxanium', system-ui; color: #9fb0c8; }
@@ -223,3 +223,6 @@ button, input, select { font: inherit; color: inherit; }
 .link.danger { color: #ff7a6b; }
 .nodrive-mark { position: absolute; width: 24px; pointer-events: none; }
 .nodrive-mark svg { display: block; width: 100%; height: auto; }
+.picker .delta { position: absolute; top: -7px; right: -5px; z-index: 2; padding: 2px 5px 1px; border-radius: 999px; font: 700 calc(var(--u) * .17)/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 3px #000a; pointer-events: none; }
+.picker .delta.up { background: #1f9d55; }
+.picker .delta.down { background: #d23f3f; }
