@@ -28,3 +28,9 @@ resources/**/*.pdf
 
 # third-party reference projects; read-only, not part of this repo
 resources/reference/
+
+# brainstorming mockups
+.superbrainstorming/
+
+# TTS models copied next to the mockups for viewing (personal use only)
+docs/mockups/*.obj
