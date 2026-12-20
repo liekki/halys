@@ -34,3 +34,6 @@ resources/reference/
 
 # TTS models copied next to the mockups for viewing (personal use only)
 docs/mockups/*.obj
+
+# TTS models and tile images for the app (personal use only): `npm run models`
+public/models/

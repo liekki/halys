@@ -1,0 +1,124 @@
+// Ship models: OBJ files loaded at runtime from /models/ (gitignored, `npm run models`), or a simple
+// generated stand-in when a file is missing. Each model comes centred and scaled to its length.
+import * as THREE from 'three';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { buildGcds } from './gcds';
+
+export interface ModelMeta {
+  /** File under /models/; null = built in code (`build`) or the stand-in. */
+  file: string | null;
+  /** Forward direction in model space. */
+  fwd: [number, number, number];
+  /** Length in scene units. */
+  len: number;
+  /** Doesn't move: rearmost rank, block formation, no exhaust. */
+  still?: boolean;
+  /** Lies flat as on the table, yawed 45° so its arms point diagonally. */
+  flat?: boolean;
+  /** Stand-in shape. */
+  stand: 'wedge' | 'long' | 'ring';
+  /** Builds the model in code (no file): used as is, `fwd` included. */
+  build?: () => THREE.Object3D;
+}
+
+export const MODELS: Record<string, ModelMeta> = {
+  interceptor: { file: 'Interceptor.obj', fwd: [0, 0, 1], len: 0.8, stand: 'wedge' },
+  cruiser: { file: 'Cruiser.obj', fwd: [0, 0, -1], len: 1.05, stand: 'long' },
+  dreadnought: { file: 'Dreadnought.obj', fwd: [0, 0, 1], len: 1.4, stand: 'long' },
+  starbase: { file: 'Starbase.obj', fwd: [0, 0, -1], len: 1.25, still: true, flat: true, stand: 'ring' },
+  orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: true, stand: 'ring' },
+  ancient: { file: 'Ancient.obj', fwd: [1, 0, 0], len: 1.1, stand: 'wedge' },
+  guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
+  gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, stand: 'long' },
+};
+
+export interface ModelProto {
+  /** Centred, scaled holder; clone it per ship. */
+  holder: THREE.Group;
+  meta: ModelMeta;
+  /** Rotation that turns the model to face +x (or lie flat). */
+  turn: THREE.Quaternion;
+  /** Engine nozzles in the turned holder's space. */
+  nozzles: THREE.Vector3[];
+}
+
+const loader = new OBJLoader();
+const cache = new Map<string, Promise<ModelProto>>();
+const warned = new Set<string>();
+
+function standIn(kind: ModelMeta['stand']): THREE.Object3D {
+  const mat = new THREE.MeshStandardMaterial();
+  const g = new THREE.Group();
+  if (kind === 'ring') {
+    g.add(new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.1, 8, 32).rotateX(Math.PI / 2), mat));
+    g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.16, 16), mat));
+    for (const a of [0, Math.PI / 2]) g.add(new THREE.Mesh(new THREE.BoxGeometry(1, 0.06, 0.08).rotateY(a), mat));
+  } else {
+    // A low pyramid pointing +x: wider and flatter for 'wedge', longer for 'long'.
+    const r = kind === 'wedge' ? 0.42 : 0.3;
+    g.add(new THREE.Mesh(new THREE.ConeGeometry(r, 1, 4).rotateY(Math.PI / 4).rotateZ(-Math.PI / 2).scale(1, 0.4, 1), mat));
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, r * 1.1).translate(-0.48, 0, 0), mat));
+  }
+  return g;
+}
+
+async function fetchObj(file: string): Promise<THREE.Object3D | null> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}models/${file}`);
+    const text = res.ok ? await res.text() : '';
+    // A dev server answers unknown paths with index.html: only accept what looks like an OBJ.
+    if (!/^v\s/m.test(text) || text.trimStart().startsWith('<')) throw new Error('not found');
+    return loader.parse(text.replace(/^l .*$/gm, ''));
+  } catch {
+    if (!warned.has(file)) {
+      warned.add(file);
+      console.warn(`Model ${file} not found under /models/ (run \`npm run models\`); using a stand-in.`);
+    }
+    return null;
+  }
+}
+
+/** Rearmost slice of the hull (model turned to face +x), as one or two nozzle points. */
+function findNozzles(verts: THREE.Vector3[], len: number): THREE.Vector3[] {
+  if (!verts.length) return [];
+  const minX = Math.min(...verts.map((v) => v.x));
+  const rear = verts.filter((v) => v.x < minX + len * 0.1);
+  const zs = rear.map((v) => v.z).sort((a, b) => a - b);
+  const y = rear.reduce((t, v) => t + v.y, 0) / rear.length;
+  const spread = zs[zs.length - 1] - zs[0];
+  const pick = (f: number) => zs[Math.floor(f * (zs.length - 1))];
+  return (spread > len * 0.3 ? [pick(0.2), pick(0.8)] : [(zs[0] + zs[zs.length - 1]) / 2]).map((z) => new THREE.Vector3(minX, y, z));
+}
+
+export function loadModel(name: string): Promise<ModelProto> {
+  let p = cache.get(name);
+  if (!p) {
+    p = (async () => {
+      const meta0 = MODELS[name] ?? MODELS.interceptor;
+      const obj = (meta0.file && (await fetchObj(meta0.file))) || meta0.build?.() || null;
+      const meta: ModelMeta = obj ? meta0 : { ...meta0, fwd: [1, 0, 0] };
+      const model = obj ?? standIn(meta0.stand);
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      model.position.sub(box.getCenter(new THREE.Vector3()));
+      const holder = new THREE.Group();
+      holder.add(model);
+      const k = meta.len / Math.max(size.x, size.z);
+      holder.scale.setScalar(k);
+      const turn = meta.flat
+        ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4)
+        : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
+      // Sampled vertices in the holder's space, turned, for finding the engine nozzles.
+      const verts: THREE.Vector3[] = [];
+      model.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        const a = o.geometry.attributes.position;
+        for (let i = 0; i < a.count; i += 3)
+          verts.push(new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i)).add(model.position).multiplyScalar(k).applyQuaternion(turn));
+      });
+      return { holder, meta, turn, nozzles: meta.still ? [] : findNozzles(verts, meta.len) };
+    })();
+    cache.set(name, p);
+  }
+  return p;
+}

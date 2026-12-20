@@ -1,0 +1,239 @@
+// The battle being built: two sides, each a player board (species + one blueprint per ship type) or,
+// for the defender only, a set of neutral ships. All edits go through `reduce`.
+import { newBlueprint } from '../blueprint/stats';
+import { SPECIES, TEMPLATES } from '../data/blueprints';
+import { NEUTRALS } from '../data/neutrals';
+import type { Blueprint, Expansion, ShipType } from '../data/types';
+
+export type PlayerShip = ShipType;
+export const SHIP_ORDER: PlayerShip[] = ['interceptor', 'cruiser', 'dreadnought', 'starbase', 'orbital'];
+
+export interface PlayerSide {
+  kind: 'player';
+  species: string;
+  /** One per ship type the species has. */
+  blueprints: Partial<Record<PlayerShip, Blueprint>>;
+  /** Ship types on the battlefield. 0 = kept only while its panel is open. */
+  counts: Partial<Record<PlayerShip, number>>;
+  antimatterSplitter: boolean;
+  /** Enlightened of Lyra: unused Colony Ships. */
+  rerolls: number;
+}
+
+export interface NeutralSide {
+  kind: 'neutral';
+  /** At most one entry per neutral id. */
+  groups: { neutralId: string; count: number }[];
+}
+
+export type Expansions = Record<Exclude<Expansion, 'base'>, boolean>;
+
+export interface BattleState {
+  version: 2;
+  expansions: Expansions;
+  /** Neutrals always defend, so the attacker is always a player. */
+  attacker: PlayerSide;
+  defender: PlayerSide | NeutralSide;
+}
+
+export type SideId = 'attacker' | 'defender';
+/** A group on the battlefield: a ship type on a player side, or a neutral id. */
+export interface GroupRef {
+  side: SideId;
+  key: string;
+}
+export const sameRef = (a: GroupRef | null, b: GroupRef | null) => !!a && !!b && a.side === b.side && a.key === b.key;
+
+export const MAX_COUNT: Record<string, number> = {
+  interceptor: 8,
+  cruiser: 4,
+  dreadnought: 2,
+  starbase: 4,
+  orbital: 4, // unverified
+  ancient: 3,
+  ancient_adv: 3,
+  guardian: 1,
+  guardian_adv: 1,
+  gcds: 1,
+  gcds_adv: 1,
+};
+
+export function shipTypesOf(species: string): PlayerShip[] {
+  return SHIP_ORDER.filter((t) => TEMPLATES.some((x) => x.species === species && x.shipType === t));
+}
+
+export function playerSide(species: string, counts: PlayerSide['counts'] = {}): PlayerSide {
+  const blueprints: PlayerSide['blueprints'] = {};
+  for (const t of shipTypesOf(species)) blueprints[t] = newBlueprint(species, t);
+  const kept: PlayerSide['counts'] = {};
+  for (const [t, n] of Object.entries(counts) as [PlayerShip, number][]) if (blueprints[t]) kept[t] = n;
+  return { kind: 'player', species, blueprints, counts: kept, antimatterSplitter: false, rerolls: 0 };
+}
+
+export function defaultBattle(): BattleState {
+  return {
+    version: 2,
+    expansions: { outcasts: true, seekers: true },
+    attacker: playerSide('terran', { interceptor: 2, cruiser: 1 }),
+    defender: { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] },
+  };
+}
+
+export function sideOf(s: BattleState, side: SideId): PlayerSide | NeutralSide {
+  return side === 'attacker' ? s.attacker : s.defender;
+}
+
+/** Groups on a side, in battlefield order: ship types in board order, then neutrals in table order. */
+export function groupsOf(s: BattleState, side: SideId): { ref: GroupRef; count: number }[] {
+  const sd = sideOf(s, side);
+  if (sd.kind === 'player') {
+    return SHIP_ORDER.filter((t) => sd.counts[t] !== undefined).map((t) => ({ ref: { side, key: t }, count: sd.counts[t]! }));
+  }
+  return NEUTRALS.filter((n) => sd.groups.some((g) => g.neutralId === n.id)).map((n) => ({
+    ref: { side, key: n.id },
+    count: sd.groups.find((g) => g.neutralId === n.id)!.count,
+  }));
+}
+
+export function countOf(s: BattleState, ref: GroupRef): number | undefined {
+  return groupsOf(s, ref.side).find((g) => g.ref.key === ref.key)?.count;
+}
+
+/** Lowest count a group may be set to: a side is never left without ships. */
+export function minCount(s: BattleState, ref: GroupRef): number {
+  const others = groupsOf(s, ref.side)
+    .filter((g) => g.ref.key !== ref.key)
+    .reduce((t, g) => t + g.count, 0);
+  return others > 0 ? 0 : 1;
+}
+
+/** Ship types / neutrals that can still be added to a side. */
+export function addable(s: BattleState, side: SideId): string[] {
+  const sd = sideOf(s, side);
+  if (sd.kind === 'player') return shipTypesOf(sd.species).filter((t) => sd.counts[t] === undefined);
+  return NEUTRALS.map((n) => n.id).filter((id) => !sd.groups.some((g) => g.neutralId === id));
+}
+
+export function speciesAvailable(s: BattleState) {
+  return SPECIES.filter((sp) => sp.expansion === 'base' || s.expansions[sp.expansion]);
+}
+
+export type Action =
+  | { type: 'setCount'; ref: GroupRef; count: number }
+  | { type: 'addGroup'; side: SideId; key: string }
+  | { type: 'removeGroup'; ref: GroupRef }
+  /** Removes every group left at 0 ships (the panel that kept them open was dismissed). */
+  | { type: 'prune' }
+  | { type: 'setPart'; ref: GroupRef; slot: number; part: string | null }
+  | { type: 'setOutside'; ref: GroupRef; parts: string[] }
+  | { type: 'setSpecies'; side: SideId; species: string }
+  | { type: 'setDefenderKind'; kind: 'player' | 'neutral' }
+  | { type: 'setSideOption'; side: SideId; option: 'antimatterSplitter'; value: boolean }
+  | { type: 'setSideOption'; side: SideId; option: 'rerolls'; value: number }
+  | { type: 'setExpansion'; id: keyof Expansions; on: boolean }
+  | { type: 'reset' };
+
+function withSide(s: BattleState, side: SideId, f: (sd: PlayerSide | NeutralSide) => PlayerSide | NeutralSide): BattleState {
+  if (side === 'attacker') {
+    const a = f(s.attacker);
+    return a.kind === 'player' ? { ...s, attacker: a } : s;
+  }
+  return { ...s, defender: f(s.defender) };
+}
+
+function withPlayer(s: BattleState, side: SideId, f: (sd: PlayerSide) => PlayerSide): BattleState {
+  return withSide(s, side, (sd) => (sd.kind === 'player' ? f(sd) : sd));
+}
+
+function setCountRaw(sd: PlayerSide | NeutralSide, key: string, count: number | undefined): PlayerSide | NeutralSide {
+  if (sd.kind === 'player') {
+    const counts = { ...sd.counts };
+    if (count === undefined) delete counts[key as PlayerShip];
+    else counts[key as PlayerShip] = count;
+    return { ...sd, counts };
+  }
+  const groups = sd.groups.filter((g) => g.neutralId !== key);
+  if (count !== undefined) groups.push({ neutralId: key, count });
+  return { ...sd, groups };
+}
+
+export function reduce(s: BattleState, a: Action): BattleState {
+  switch (a.type) {
+    case 'setCount': {
+      if (countOf(s, a.ref) === undefined) return s;
+      const n = Math.max(minCount(s, a.ref), Math.min(MAX_COUNT[a.ref.key] ?? 8, Math.round(a.count)));
+      return withSide(s, a.ref.side, (sd) => setCountRaw(sd, a.ref.key, n));
+    }
+    case 'addGroup': {
+      if (!addable(s, a.side).includes(a.key)) return s;
+      return withSide(s, a.side, (sd) => setCountRaw(sd, a.key, 1));
+    }
+    case 'removeGroup': {
+      if (countOf(s, a.ref) === undefined || minCount(s, a.ref) > 0) return s;
+      return withSide(s, a.ref.side, (sd) => setCountRaw(sd, a.ref.key, undefined));
+    }
+    case 'prune': {
+      let out = s;
+      for (const side of ['attacker', 'defender'] as const)
+        for (const g of groupsOf(out, side)) if (g.count === 0) out = reduce(out, { type: 'removeGroup', ref: g.ref });
+      return out;
+    }
+    case 'setPart':
+      return withPlayer(s, a.ref.side, (sd) => {
+        const bp = sd.blueprints[a.ref.key as PlayerShip];
+        if (!bp || a.slot < 0 || a.slot >= bp.slots.length) return sd;
+        const slots = bp.slots.slice();
+        slots[a.slot] = a.part;
+        return { ...sd, blueprints: { ...sd.blueprints, [a.ref.key]: { ...bp, slots } } };
+      });
+    case 'setOutside':
+      return withPlayer(s, a.ref.side, (sd) => {
+        const bp = sd.blueprints[a.ref.key as PlayerShip];
+        return bp ? { ...sd, blueprints: { ...sd.blueprints, [a.ref.key]: { ...bp, outside: a.parts.slice() } } } : sd;
+      });
+    case 'setSpecies':
+      return withPlayer(s, a.side, (sd) => {
+        if (sd.species === a.species || !SPECIES.some((x) => x.id === a.species)) return sd;
+        const next = playerSide(a.species, sd.counts);
+        // Keep the side from emptying when the new species lacks every ship type it had.
+        if (!Object.values(next.counts).some((n) => n > 0)) next.counts = { interceptor: 1 };
+        return { ...next, antimatterSplitter: sd.antimatterSplitter, rerolls: a.species === 'lyra' ? sd.rerolls : 0 };
+      });
+    case 'setDefenderKind':
+      if (s.defender.kind === a.kind) return s;
+      return {
+        ...s,
+        defender: a.kind === 'player' ? playerSide('terran', { interceptor: 2 }) : { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] },
+      };
+    case 'setSideOption':
+      return withPlayer(s, a.side, (sd) =>
+        a.option === 'rerolls' ? { ...sd, rerolls: Math.max(0, Math.min(6, Math.round(a.value))) } : { ...sd, antimatterSplitter: a.value },
+      );
+    case 'setExpansion':
+      return { ...s, expansions: { ...s.expansions, [a.id]: a.on } };
+    case 'reset':
+      return defaultBattle();
+  }
+}
+
+export const STORAGE_KEY = 'eclipse-calc/v2';
+
+/** Reads a saved battle; anything missing, old or malformed gives the default battle. */
+export function loadBattle(raw: string | null): BattleState {
+  if (!raw) return defaultBattle();
+  try {
+    const s = JSON.parse(raw) as BattleState;
+    if (s?.version !== 2 || s.attacker?.kind !== 'player' || !s.defender || !s.expansions) return defaultBattle();
+    for (const sd of [s.attacker, s.defender]) {
+      if (sd.kind === 'player') {
+        if (!SPECIES.some((x) => x.id === sd.species) || typeof sd.counts !== 'object' || typeof sd.blueprints !== 'object') return defaultBattle();
+        for (const t of Object.keys(sd.counts)) if (!sd.blueprints[t as PlayerShip]) return defaultBattle();
+      } else if (sd.kind !== 'neutral' || !Array.isArray(sd.groups) || sd.groups.some((g) => !NEUTRALS.some((n) => n.id === g.neutralId))) {
+        return defaultBattle();
+      }
+    }
+    return s;
+  } catch {
+    return defaultBattle();
+  }
+}
