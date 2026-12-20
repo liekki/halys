@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { enumerateAssignments, neutralBest } from '../src/combat/assign';
 import { solveBattle } from '../src/combat/solver';
-import type { Battle, CombatProfile, Side } from '../src/combat/types';
+import { TooLargeError, type Battle, type CombatProfile, type Side } from '../src/combat/types';
 import { mulberry32, simulate } from './montecarlo';
 import { ion, ship } from './testkit';
 
@@ -113,6 +113,42 @@ describe('rules', () => {
     expect(total).toBeCloseTo(1, 12);
     const att = r.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);
     expect(att).toBeCloseTo(r.attackerWin, 12);
+  });
+
+  it('respects stateLimit with TooLargeError', () => {
+    const b: Battle = {
+      attacker: side([[ion({ hull: 1 }), 3]]),
+      defender: side([[ion({ hull: 2 }), 2]]),
+    };
+    expect(() => solveBattle(b, { stateLimit: 10 })).toThrow(TooLargeError);
+  });
+
+  it('handles sparse missile-vs-cannon damage divergence and Lyra rerolls on both sides', () => {
+    const mShip = ship({ missiles: { yellow: 1 }, cannons: { red: 1 }, hull: 4, initiative: 2 });
+    const dShip = ship({ cannons: { red: 1 }, hull: 4, initiative: 1 });
+    const r = solveBattle({
+      attacker: side([[mShip, 1]], { rerolls: 1 }),
+      defender: side([[dShip, 1]], { rerolls: 1 }),
+    });
+    const total = r.outcomes.reduce((a, o) => a + o.probability, 0);
+    const att = r.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);
+    expect(total).toBeCloseTo(1, 12);
+    expect(att).toBeCloseTo(r.attackerWin, 12);
+    expect(r.attackerWin).toBeGreaterThan(0.5);
+  });
+
+  it('handles mixed armed and unarmed ships (partial stalemate)', () => {
+    const unarmed = ship({ hull: 2, initiative: 0 });
+    const r = solveBattle({
+      attacker: side([[ion(), 1], [unarmed, 1]]),
+      defender: side([[ion(), 1], [unarmed, 1]]),
+    });
+    const total = r.outcomes.reduce((a, o) => a + o.probability, 0);
+    const att = r.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);
+    expect(total).toBeCloseTo(1, 12);
+    expect(att).toBeCloseTo(r.attackerWin, 12);
+    // Equal ships, defender shoots first -> defender favored
+    expect(r.defenderWin).toBeGreaterThan(0.5);
   });
 });
 

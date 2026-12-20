@@ -1,0 +1,1098 @@
+// Precomputed side encodings, integer hit-transition tables, incremental hit trie,
+// and compact flat activation trees (FastTree for no-reroll, RerollTree for Lyra).
+
+import { applyDamage, type GroupDamage } from './assign';
+import { categoryProbabilities, compositions } from './dice';
+import { DIE_COLOURS, DIE_DAMAGE, type CombatProfile, type DiceCounts, type DieColour, type Side } from './types';
+
+export type SideIdx = 0 | 1; // 0 = attacker, 1 = defender
+
+export interface FlatGroup {
+  side: SideIdx;
+  index: number; // index within its side's group list
+  profile: CombatProfile;
+  count: number;
+  multisets: GroupDamage[]; // sorted by remaining HP ascending; rank 0 = [] (all dead)
+  rank: Map<string, number>;
+  rankAlive: Uint8Array;
+  rankDmgSum: Uint16Array;
+  /** hitTargets[dmg][r] = distinct next ranks after one hit of `dmg` on multiset rank `r`. */
+  hitTargets: Int32Array[][];
+  /** dom[a * M + b] = 1 iff multiset a is at least as damaged as multiset b (componentwise). */
+  dom: Uint8Array;
+}
+
+/** Compact flat activation tree when rerolls === 0. Zero-allocation evaluation. */
+export interface FastTree {
+  pStay: number;
+  forcedProb: Float64Array;
+  forcedEnemy: Int32Array;
+  choiceProb: Float64Array;
+  choiceOffsets: Int32Array;
+  choiceEnemies: Int32Array;
+}
+
+/** Chance node inside a Lyra reroll tree, at a strictly smaller rerollsAfter < rerolls. */
+export interface RerollChance {
+  rerollsAfter: number;
+  forcedProb: Float64Array;
+  forcedEnemy: Int32Array;
+  choiceProb: Float64Array;
+  choiceOffsets: Int32Array;
+  choiceEnemies: Int32Array;
+}
+
+/** One >= 1-hit initial roll outcome when rerolls > 0. Every leaf strictly changes state. */
+export interface RerollBranch {
+  p: number;
+  keepEnemies: Int32Array;
+  rerollOptions: RerollChance[];
+}
+
+/** Compact activation tree when rerolls > 0. */
+export interface RerollTree {
+  pMiss: number;
+  missRerollOptions: RerollChance[];
+  hitBranches: RerollBranch[];
+}
+
+const EMPTY_F64 = new Float64Array(0);
+const EMPTY_I32 = new Int32Array(0);
+
+export const UNCHANGED_FAST_TREE: FastTree = {
+  pStay: 1,
+  forcedProb: EMPTY_F64,
+  forcedEnemy: EMPTY_I32,
+  choiceProb: EMPTY_F64,
+  choiceOffsets: EMPTY_I32,
+  choiceEnemies: EMPTY_I32,
+};
+
+export const UNCHANGED_REROLL_TREE: RerollTree = {
+  pMiss: 1,
+  missRerollOptions: [],
+  hitBranches: [],
+};
+
+export const hasDice = (d: DiceCounts): boolean =>
+  d.yellow > 0 || d.orange > 0 || d.blue > 0 || d.red > 0;
+
+/** Collect distinct single-hit damage values (1..4) that a side can inflict. */
+export function sideHitDamages(side: Side, kind: 'all' | 'cannons'): number[] {
+  const seen = new Set<number>();
+  const splitter = !!side.antimatterSplitter;
+  for (const g of side.groups) {
+    if (g.count <= 0) continue;
+    const addDice = (d: DiceCounts) => {
+      for (const c of DIE_COLOURS) {
+        if (d[c] <= 0) continue;
+        seen.add(c === 'red' && splitter ? 1 : DIE_DAMAGE[c]);
+      }
+    };
+    addDice(g.profile.cannons);
+    if (kind === 'all') addDice(g.profile.missiles);
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+/** All damage values in 0..hull reachable by summing elements of `hitDamages`. */
+export function reachableDamages(hull: number, hitDamages: number[]): number[] {
+  const ok = new Uint8Array(hull + 1);
+  ok[0] = 1;
+  for (const d of hitDamages) {
+    for (let v = d; v <= hull; v++) {
+      if (ok[v - d]) ok[v] = 1;
+    }
+  }
+  const out: number[] = [];
+  for (let v = 0; v <= hull; v++) if (ok[v]) out.push(v);
+  return out;
+}
+
+/**
+ * Every non-increasing array of length 0..count with values in `allowedDamages`,
+ * sorted by ascending remaining HP so rank 0 is [] (all dead), rank M-1 is fresh,
+ * and any positive damage strictly decreases rank.
+ * If `allowedDamages` is null (enemy has no weapons), only [] and fresh are generated.
+ */
+export function buildMultisets(count: number, hull: number, allowedDamages: number[] | null): GroupDamage[] {
+  if (allowedDamages === null) {
+    return [[], new Array(count).fill(0)];
+  }
+  const out: GroupDamage[] = [];
+  const rec = (prefix: number[], maxIdx: number) => {
+    out.push(prefix.slice());
+    if (prefix.length === count) return;
+    for (let i = maxIdx; i >= 0; i--) {
+      prefix.push(allowedDamages[i]);
+      rec(prefix, i);
+      prefix.pop();
+    }
+  };
+  rec([], allowedDamages.length - 1);
+
+  const hp = (m: GroupDamage): number => {
+    let s = 0;
+    for (let i = 0; i < m.length; i++) s += hull + 1 - m[i];
+    return s;
+  };
+  out.sort((a, b) => {
+    const d = hp(a) - hp(b);
+    if (d !== 0) return d;
+    if (a.length !== b.length) return a.length - b.length;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  });
+  return out;
+}
+
+export function buildFlatGroup(
+  side: SideIdx,
+  index: number,
+  profile: CombatProfile,
+  count: number,
+  enemyHitDamages: number[],
+): FlatGroup {
+  const allowed = enemyHitDamages.length === 0 ? null : reachableDamages(profile.hull, enemyHitDamages);
+  const multisets = buildMultisets(count, profile.hull, allowed);
+  const M = multisets.length;
+  const rank = new Map<string, number>();
+  const rankAlive = new Uint8Array(M);
+  const rankDmgSum = new Uint16Array(M);
+  for (let r = 0; r < M; r++) {
+    const m = multisets[r];
+    rank.set(m.join(','), r);
+    rankAlive[r] = m.length;
+    let sum = 0;
+    for (let i = 0; i < m.length; i++) sum += m[i];
+    rankDmgSum[r] = sum;
+  }
+
+  // Precompute single-hit rank transitions for each damage value the opponent can inflict.
+  const hitTargets: Int32Array[][] = [[], [], [], [], []];
+  for (const dmg of enemyHitDamages) {
+    const table: Int32Array[] = new Array(M);
+    table[0] = EMPTY_I32;
+    for (let r = 1; r < M; r++) {
+      const ships = multisets[r];
+      const nexts: number[] = [];
+      let prev = -1;
+      for (let s = 0; s < ships.length; s++) {
+        if (ships[s] === prev) continue;
+        prev = ships[s];
+        const nextShips = applyDamage([ships], 0, s, dmg, profile.hull)[0];
+        const nr = rank.get(nextShips.join(','))!;
+        nexts.push(nr);
+      }
+      table[r] = Int32Array.from(nexts);
+    }
+    hitTargets[dmg] = table;
+  }
+
+  // Precompute Pareto dominance matrix: dom[a * M + b] = 1 iff a is at least as damaged as b.
+  const dom = new Uint8Array(M * M);
+  for (let a = 0; a < M; a++) {
+    const ma = multisets[a];
+    const la = ma.length;
+    dom[a * M + a] = 1;
+    for (let b = a + 1; b < M; b++) {
+      const mb = multisets[b];
+      const lb = mb.length;
+      if (la > lb) continue;
+      const off = lb - la;
+      let ok = true;
+      for (let k = 0; k < la; k++) {
+        if (ma[k] < mb[off + k]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) dom[a * M + b] = 1;
+    }
+  }
+
+  return { side, index, profile, count, multisets, rank, rankAlive, rankDmgSum, hitTargets, dom };
+}
+
+const FLAT_TABLE_MAX_SIDE = 500_000;
+
+/** Integer encoding of one side's state: mixed radix over its groups' HP-sorted multiset ranks. */
+export class SideCodec {
+  readonly size: number;
+  readonly fresh: number;
+  readonly groups: FlatGroup[];
+  readonly nGroups: number;
+  readonly radix: Int32Array;
+  readonly groupLens: Int32Array;
+  readonly shields: Int32Array;
+  readonly hasCannonGroup: Uint8Array;
+  readonly hasFlatTables: boolean;
+
+  // Flat lookup tables (present whenever size <= FLAT_TABLE_MAX_SIDE)
+  readonly ranks: Int32Array;
+  readonly aliveAt: Uint8Array;
+  readonly hasCannon: Uint8Array;
+  readonly progressTable: Int32Array;
+
+  // Neutral targeting score table (lazy, allocated only if opponent is neutral)
+  readonly neutralSizes: number[];
+  readonly neutralStride: number;
+  private neutralScores: Int32Array | null = null;
+  private thresholdCache: (number[] | undefined)[];
+
+  constructor(groups: FlatGroup[]) {
+    this.groups = groups;
+    const k = groups.length;
+    this.nGroups = k;
+    this.radix = new Int32Array(k);
+    this.groupLens = new Int32Array(k);
+    this.shields = new Int32Array(k);
+    this.hasCannonGroup = new Uint8Array(k);
+    let r = 1;
+    for (let i = 0; i < k; i++) {
+      const g = groups[i];
+      this.radix[i] = r;
+      this.groupLens[i] = g.multisets.length;
+      this.shields[i] = g.profile.shield;
+      this.hasCannonGroup[i] = hasDice(g.profile.cannons) ? 1 : 0;
+      r *= g.multisets.length;
+    }
+    this.size = r;
+    this.fresh = r - 1;
+    this.neutralSizes = [...new Set(groups.map((g) => g.profile.size))].sort((a, b) => b - a);
+    this.neutralStride = this.neutralSizes.length * 2;
+    this.hasFlatTables = r <= FLAT_TABLE_MAX_SIDE;
+    this.thresholdCache = this.hasFlatTables ? new Array(r) : [];
+
+    if (this.hasFlatTables) {
+      const ranks = new Int32Array(r * k);
+      const aliveAt = new Uint8Array(r * k);
+      const hasCannon = new Uint8Array(r);
+      const progressTable = new Int32Array(r);
+      for (let idx = 0; idx < r; idx++) {
+        let hc = 0;
+        let prog = 0;
+        const base = idx * k;
+        for (let i = 0; i < k; i++) {
+          const g = groups[i];
+          const gr = Math.floor(idx / this.radix[i]) % this.groupLens[i];
+          ranks[base + i] = gr;
+          const al = g.rankAlive[gr];
+          aliveAt[base + i] = al;
+          if (al > 0 && this.hasCannonGroup[i]) hc = 1;
+          prog += (g.count - al) * (g.profile.hull + 1) + g.rankDmgSum[gr];
+        }
+        hasCannon[idx] = hc;
+        progressTable[idx] = prog;
+      }
+      this.ranks = ranks;
+      this.aliveAt = aliveAt;
+      this.hasCannon = hasCannon;
+      this.progressTable = progressTable;
+    } else {
+      this.ranks = EMPTY_I32;
+      this.aliveAt = new Uint8Array(0);
+      this.hasCannon = new Uint8Array(0);
+      this.progressTable = EMPTY_I32;
+    }
+  }
+
+  rankOf(idx: number, g: number): number {
+    if (this.hasFlatTables) return this.ranks[idx * this.nGroups + g];
+    return Math.floor(idx / this.radix[g]) % this.groupLens[g];
+  }
+
+  aliveIn(idx: number, g: number): number {
+    if (this.hasFlatTables) return this.aliveAt[idx * this.nGroups + g];
+    return this.groups[g].rankAlive[this.rankOf(idx, g)];
+  }
+
+  hasLivingCannon(idx: number): boolean {
+    if (this.hasFlatTables) return this.hasCannon[idx] !== 0;
+    for (let i = 0; i < this.nGroups; i++) {
+      if (this.hasCannonGroup[i] && this.aliveIn(idx, i) > 0) return true;
+    }
+    return false;
+  }
+
+  progressOf(idx: number): number {
+    if (this.hasFlatTables) return this.progressTable[idx];
+    let prog = 0;
+    for (let i = 0; i < this.nGroups; i++) {
+      const g = this.groups[i];
+      const gr = this.rankOf(idx, i);
+      prog += (g.count - g.rankAlive[gr]) * (g.profile.hull + 1) + g.rankDmgSum[gr];
+    }
+    return prog;
+  }
+
+  decode(idx: number): GroupDamage[] {
+    const out: GroupDamage[] = new Array(this.nGroups);
+    for (let i = 0; i < this.nGroups; i++) out[i] = this.groups[i].multisets[this.rankOf(idx, i)];
+    return out;
+  }
+
+  /** Distinct shields of living groups in state `idx`, sorted ascending. */
+  livingThresholds(idx: number): number[] {
+    if (this.hasFlatTables) {
+      let t = this.thresholdCache[idx];
+      if (t !== undefined) return t;
+      t = this.computeThresholds(idx);
+      this.thresholdCache[idx] = t;
+      return t;
+    }
+    return this.computeThresholds(idx);
+  }
+
+  private computeThresholds(idx: number): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.nGroups; i++) {
+      if (this.aliveIn(idx, i) === 0) continue;
+      const sh = this.shields[i];
+      if (!out.includes(sh)) out.push(sh);
+    }
+    if (out.length > 1) out.sort((a, b) => a - b);
+    return out;
+  }
+
+  /** Returns true iff state `a` is at least as damaged as state `b` in every group (so `a` dominates `b`). */
+  dominates(a: number, b: number): boolean {
+    const k = this.nGroups;
+    if (this.hasFlatTables) {
+      const ranks = this.ranks;
+      const ba = a * k;
+      const bb = b * k;
+      for (let i = 0; i < k; i++) {
+        const ra = ranks[ba + i];
+        const rb = ranks[bb + i];
+        if (ra === rb) continue;
+        if (ra > rb || this.groups[i].dom[ra * this.groupLens[i] + rb] === 0) return false;
+      }
+      return true;
+    }
+    for (let i = 0; i < k; i++) {
+      const ra = this.rankOf(a, i);
+      const rb = this.rankOf(b, i);
+      if (ra === rb) continue;
+      if (ra > rb || this.groups[i].dom[ra * this.groupLens[i] + rb] === 0) return false;
+    }
+    return true;
+  }
+
+  /** Precomputed neutral targeting score table: [-alive per size..., +damage per size...]. */
+  getNeutralScores(): Int32Array {
+    if (this.neutralScores) return this.neutralScores;
+    const K = this.neutralSizes.length;
+    const stride = K * 2;
+    const scores = new Int32Array(this.size * stride);
+    const sizeIdx = this.groups.map((g) => this.neutralSizes.indexOf(g.profile.size));
+    for (let idx = 0; idx < this.size; idx++) {
+      const base = idx * stride;
+      for (let i = 0; i < this.nGroups; i++) {
+        const si = sizeIdx[i];
+        const gr = this.rankOf(idx, i);
+        scores[base + si] -= this.groups[i].rankAlive[gr];
+        scores[base + K + si] += this.groups[i].rankDmgSum[gr];
+      }
+    }
+    this.neutralScores = scores;
+    return scores;
+  }
+
+  /** Compare two enemy states under the neutral targeting rule (without flat table fallback). */
+  compareNeutral(a: number, b: number): number {
+    if (this.hasFlatTables) {
+      const scores = this.getNeutralScores();
+      const stride = this.neutralStride;
+      const ba = a * stride;
+      const bb = b * stride;
+      for (let i = 0; i < stride; i++) {
+        const d = scores[ba + i] - scores[bb + i];
+        if (d !== 0) return d;
+      }
+      return 0;
+    }
+    const K = this.neutralSizes.length;
+    for (let si = 0; si < K; si++) {
+      const sz = this.neutralSizes[si];
+      let dAlive = 0;
+      for (let i = 0; i < this.nGroups; i++) {
+        if (this.groups[i].profile.size !== sz) continue;
+        dAlive += this.aliveIn(b, i) - this.aliveIn(a, i); // fewer alive = more kills
+      }
+      if (dAlive !== 0) return dAlive;
+    }
+    for (let si = 0; si < K; si++) {
+      const sz = this.neutralSizes[si];
+      let dDmg = 0;
+      for (let i = 0; i < this.nGroups; i++) {
+        if (this.groups[i].profile.size !== sz) continue;
+        dDmg += this.groups[i].rankDmgSum[this.rankOf(a, i)] - this.groups[i].rankDmgSum[this.rankOf(b, i)];
+      }
+      if (dDmg !== 0) return dDmg;
+    }
+    return 0;
+  }
+}
+
+interface TrieNode {
+  raw: Int32Array;
+  final: Int32Array | null;
+  children: Map<number, TrieNode> | null;
+}
+
+interface HitType {
+  damage: number;
+  maxShield: number;
+  key: number;
+}
+
+/**
+ * Shared hit-assignment engine for one enemy side.
+ * Caches an incremental trie of hit steps per enemyIdx, shared across all shooting groups,
+ * alive counts, weapon kinds (cannons/missiles), and reroll branches.
+ */
+export class HitEngine {
+  private codec: SideCodec;
+  private neutral: boolean;
+  private seenStamp: Int32Array;
+  private stamp = 0;
+  private scratch: Int32Array;
+  private roots: (TrieNode | undefined)[] | Map<number, TrieNode>;
+  private compCache = new Map<string, { counts: number[]; p: number }[]>();
+  private binomCache = new Map<number, Float64Array>();
+
+  constructor(codec: SideCodec, neutral: boolean) {
+    this.codec = codec;
+    this.neutral = neutral;
+    if (codec.hasFlatTables) {
+      this.seenStamp = new Int32Array(codec.size);
+      this.scratch = new Int32Array(codec.size);
+      this.roots = new Array(codec.size);
+    } else {
+      this.seenStamp = EMPTY_I32;
+      this.scratch = EMPTY_I32;
+      this.roots = new Map();
+    }
+  }
+
+  private cachedBinom(n: number, hitFaces: number): Float64Array {
+    const key = (n << 3) | hitFaces;
+    let arr = this.binomCache.get(key);
+    if (!arr) {
+      arr = new Float64Array(n + 1);
+      const probs = [(6 - hitFaces) / 6, hitFaces / 6];
+      const comps = compositions(n, probs);
+      for (let i = 0; i < comps.length; i++) arr[comps[i].counts[1]] += comps[i].p;
+      this.binomCache.set(key, arr);
+    }
+    return arr;
+  }
+
+  private cachedCompositions(n: number, probs: number[]): { counts: number[]; p: number }[] {
+    const key = n + ':' + probs.join(',');
+    let c = this.compCache.get(key);
+    if (!c) {
+      c = compositions(n, probs);
+      this.compCache.set(key, c);
+    }
+    return c;
+  }
+
+  private getRoot(enemyIdx: number): TrieNode {
+    if (Array.isArray(this.roots)) {
+      let node = this.roots[enemyIdx];
+      if (!node) {
+        const raw = Int32Array.of(enemyIdx);
+        node = { raw, final: raw, children: null };
+        this.roots[enemyIdx] = node;
+      }
+      return node;
+    }
+    let node = this.roots.get(enemyIdx);
+    if (!node) {
+      const raw = Int32Array.of(enemyIdx);
+      node = { raw, final: raw, children: null };
+      this.roots.set(enemyIdx, node);
+    }
+    return node;
+  }
+
+  private applyOneHit(states: Int32Array, damage: number, maxShield: number): Int32Array {
+    if (states.length === 1 && states[0] === 0) return states;
+    const codec = this.codec;
+    const nGroups = codec.nGroups;
+    const shields = codec.shields;
+    const radix = codec.radix;
+    const groups = codec.groups;
+
+    if (codec.hasFlatTables) {
+      let st = ++this.stamp;
+      if (st === 0x7fffffff) {
+        this.seenStamp.fill(0);
+        st = this.stamp = 1;
+      }
+      const seenStamp = this.seenStamp;
+      const scratch = this.scratch;
+      const ranks = codec.ranks;
+      let outLen = 0;
+      let anyAssigned = false;
+
+      for (let i = 0; i < states.length; i++) {
+        const s = states[i];
+        const rBase = s * nGroups;
+        let assigned = false;
+        for (let g = 0; g < nGroups; g++) {
+          if (shields[g] > maxShield) continue;
+          const r = ranks[rBase + g];
+          if (r === 0) continue;
+          assigned = true;
+          anyAssigned = true;
+          const nextRanks = groups[g].hitTargets[damage][r];
+          const rad = radix[g];
+          const base = s - r * rad;
+          for (let k = 0; k < nextRanks.length; k++) {
+            const ns = base + nextRanks[k] * rad;
+            if (seenStamp[ns] !== st) {
+              seenStamp[ns] = st;
+              scratch[outLen++] = ns;
+            }
+          }
+        }
+        if (!assigned && seenStamp[s] !== st) {
+          seenStamp[s] = st;
+          scratch[outLen++] = s;
+        }
+      }
+      if (!anyAssigned) return states;
+      const out = scratch.slice(0, outLen);
+      if (outLen > 1) out.sort();
+      return out;
+    }
+
+    // Fallback for huge single-side state spaces
+    const seen = new Set<number>();
+    let anyAssigned = false;
+    for (let i = 0; i < states.length; i++) {
+      const s = states[i];
+      let assigned = false;
+      for (let g = 0; g < nGroups; g++) {
+        if (shields[g] > maxShield) continue;
+        const r = codec.rankOf(s, g);
+        if (r === 0) continue;
+        assigned = true;
+        anyAssigned = true;
+        const nextRanks = groups[g].hitTargets[damage][r];
+        const rad = radix[g];
+        const base = s - r * rad;
+        for (let k = 0; k < nextRanks.length; k++) seen.add(base + nextRanks[k] * rad);
+      }
+      if (!assigned) seen.add(s);
+    }
+    if (!anyAssigned) return states;
+    const out = Int32Array.from(seen);
+    if (out.length > 1) out.sort();
+    return out;
+  }
+
+  private finalize(states: Int32Array): Int32Array {
+    const len = states.length;
+    if (len <= 1) return states;
+    const codec = this.codec;
+
+    if (this.neutral) {
+      let bestCount = 1;
+      const bestArr = codec.hasFlatTables ? this.scratch : new Int32Array(len);
+      bestArr[0] = states[0];
+      let bestRef = states[0];
+      for (let i = 1; i < len; i++) {
+        const s = states[i];
+        const cmp = codec.compareNeutral(s, bestRef);
+        if (cmp > 0) {
+          bestRef = s;
+          bestArr[0] = s;
+          bestCount = 1;
+        } else if (cmp === 0) {
+          bestArr[bestCount++] = s;
+        }
+      }
+      return bestCount === len ? states : bestArr.slice(0, bestCount);
+    }
+
+    // Player shooter: Pareto dominance pruning (states is sorted ascending by HP,
+    // so only an earlier state can dominate a later state).
+    const kept = codec.hasFlatTables ? this.scratch : new Int32Array(len);
+    let keptLen = 0;
+    for (let i = 0; i < len; i++) {
+      const b = states[i];
+      let dominated = false;
+      for (let j = 0; j < keptLen; j++) {
+        if (codec.dominates(kept[j], b)) {
+          dominated = true;
+          break;
+        }
+      }
+      if (!dominated) kept[keptLen++] = b;
+    }
+    return keptLen === len ? states : kept.slice(0, keptLen);
+  }
+
+  private stepNode(node: TrieNode, damage: number, maxShield: number, key: number): TrieNode {
+    let next = node.children?.get(key);
+    if (!next) {
+      const nextRaw = this.applyOneHit(node.raw, damage, maxShield);
+      if (nextRaw === node.raw) {
+        if (!node.children) node.children = new Map();
+        node.children.set(key, node);
+        return node;
+      }
+      next = { raw: nextRaw, final: null, children: null };
+      if (!node.children) node.children = new Map();
+      node.children.set(key, next);
+    }
+    return next;
+  }
+
+  private resolveHitCounts(enemyIdx: number, hitTypes: HitType[], hitCounts: Int32Array): Int32Array {
+    let node = this.getRoot(enemyIdx);
+    for (let t = 0; t < hitTypes.length; t++) {
+      let c = hitCounts[t];
+      if (c === 0) continue;
+      const ht = hitTypes[t];
+      const key = ht.key;
+      while (c > 0) {
+        const next = this.stepNode(node, ht.damage, ht.maxShield, key);
+        if (next === node) break;
+        node = next;
+        c--;
+      }
+    }
+    if (!node.final) node.final = this.finalize(node.raw);
+    return node.final;
+  }
+
+  private prepareRollMapping(
+    colours: DieColour[],
+    thresholds: number[],
+    splitter: boolean,
+  ): { hitTypes: HitType[]; mapType: Int32Array; mapMult: Int32Array; nCats: number } {
+    const nCats = thresholds.length;
+    const hitTypes: HitType[] = [];
+    const byKey = new Map<number, number>();
+
+    for (let c = 0; c < colours.length; c++) {
+      const col = colours[c];
+      const dmg = col === 'red' && splitter ? 1 : DIE_DAMAGE[col];
+      for (let k = 0; k < nCats; k++) {
+        const ms = thresholds[k];
+        const key = (dmg << 16) | (ms + 32768);
+        if (!byKey.has(key)) {
+          byKey.set(key, hitTypes.length);
+          hitTypes.push({ damage: dmg, maxShield: ms, key });
+        }
+      }
+    }
+    // Sort hit types in canonical order: damage descending, maxShield ascending.
+    hitTypes.sort((a, b) => b.damage - a.damage || a.maxShield - b.maxShield);
+    byKey.clear();
+    for (let i = 0; i < hitTypes.length; i++) byKey.set(hitTypes[i].key, i);
+
+    const mapType = new Int32Array(colours.length * nCats);
+    const mapMult = new Int32Array(colours.length * nCats);
+    for (let c = 0; c < colours.length; c++) {
+      const col = colours[c];
+      const split = col === 'red' && splitter;
+      const dmg = split ? 1 : DIE_DAMAGE[col];
+      const mult = split ? DIE_DAMAGE.red : 1;
+      for (let k = 0; k < nCats; k++) {
+        const key = (dmg << 16) | (thresholds[k] + 32768);
+        mapType[c * nCats + k] = byKey.get(key)!;
+        mapMult[c * nCats + k] = mult;
+      }
+    }
+    return { hitTypes, mapType, mapMult, nCats };
+  }
+
+  /** Build a compact FastTree (rerolls === 0) for (group, kind, alive, enemyIdx). */
+  buildFastTree(
+    group: FlatGroup,
+    kind: 'cannons' | 'missiles',
+    alive: number,
+    enemyIdx: number,
+    splitter: boolean,
+  ): FastTree {
+    if (alive === 0 || enemyIdx === 0) return UNCHANGED_FAST_TREE;
+    const thresholds = this.codec.livingThresholds(enemyIdx);
+    if (thresholds.length === 0) return UNCHANGED_FAST_TREE;
+
+    const dice = group.profile[kind];
+    const colours = DIE_COLOURS.filter((c) => dice[c] > 0);
+
+    // Fast path: 1 colour & 1 shield threshold (zero Maps, zero strings, single trie walk).
+    if (colours.length === 1 && thresholds.length === 1) {
+      const col = colours[0];
+      const split = col === 'red' && splitter;
+      const dmg = split ? 1 : DIE_DAMAGE[col];
+      const mult = split ? DIE_DAMAGE.red : 1;
+      const ms = thresholds[0];
+      const key = (dmg << 16) | (ms + 32768);
+      const nDice = alive * dice[col];
+      // Faces 2..5 hit when face + computer - ms >= 6; face 6 always hits; face 1 always misses.
+      const extra = group.profile.computer - ms;
+      const hitFaces = Math.min(5, Math.max(1, 1 + extra));
+      const hitProbs = this.cachedBinom(nDice, hitFaces);
+      const pStay = hitProbs[0];
+
+      let node = this.getRoot(enemyIdx);
+      const fEnemies: number[] = [];
+      const fProbs: number[] = [];
+      const cOpts: Int32Array[] = [];
+      const cProbs: number[] = [];
+      let totalChoiceOpts = 0;
+
+      for (let h = 1; h <= nDice; h++) {
+        const p = hitProbs[h];
+        if (p === 0) {
+          for (let s = 0; s < mult; s++) {
+            const next = this.stepNode(node, dmg, ms, key);
+            if (next === node) break;
+            node = next;
+          }
+          continue;
+        }
+        let saturated = false;
+        for (let s = 0; s < mult; s++) {
+          const next = this.stepNode(node, dmg, ms, key);
+          if (next === node) {
+            saturated = true;
+            break;
+          }
+          node = next;
+        }
+        if (!node.final) node.final = this.finalize(node.raw);
+        const res = node.final;
+
+        // If saturated, all remaining hit counts h..nDice land on this exact same node!
+        let pSum = p;
+        if (saturated) {
+          for (let h2 = h + 1; h2 <= nDice; h2++) pSum += hitProbs[h2];
+        }
+
+        if (res.length === 1) {
+          const e = res[0];
+          const idx = fEnemies.indexOf(e);
+          if (idx >= 0) fProbs[idx] += pSum;
+          else {
+            fEnemies.push(e);
+            fProbs.push(pSum);
+          }
+        } else {
+          // If saturated with previous node, merge with last choice if same ref
+          if (cOpts.length > 0 && cOpts[cOpts.length - 1] === res) {
+            cProbs[cProbs.length - 1] += pSum;
+          } else {
+            cOpts.push(res);
+            cProbs.push(pSum);
+            totalChoiceOpts += res.length;
+          }
+        }
+        if (saturated) break;
+      }
+
+      const nForced = fEnemies.length;
+      const forcedProb = nForced > 0 ? Float64Array.from(fProbs) : EMPTY_F64;
+      const forcedEnemy = nForced > 0 ? Int32Array.from(fEnemies) : EMPTY_I32;
+      const nChoice = cOpts.length;
+      if (nChoice === 0) {
+        return { pStay, forcedProb, forcedEnemy, choiceProb: EMPTY_F64, choiceOffsets: EMPTY_I32, choiceEnemies: EMPTY_I32 };
+      }
+      const choiceProb = Float64Array.from(cProbs);
+      const choiceOffsets = new Int32Array(nChoice + 1);
+      const choiceEnemies = new Int32Array(totalChoiceOpts);
+      let off = 0;
+      for (let i = 0; i < nChoice; i++) {
+        choiceOffsets[i] = off;
+        choiceEnemies.set(cOpts[i], off);
+        off += cOpts[i].length;
+      }
+      choiceOffsets[nChoice] = off;
+      return { pStay, forcedProb, forcedEnemy, choiceProb, choiceOffsets, choiceEnemies };
+    }
+
+    const probs = categoryProbabilities(group.profile.computer, thresholds);
+    const { hitTypes, mapType, mapMult, nCats } = this.prepareRollMapping(colours, thresholds, splitter);
+    const hitCounts = new Int32Array(hitTypes.length);
+
+    let pStay = 0;
+    const forcedMap = new Map<number, number>();
+    const choiceByRef = new Map<Int32Array, number>();
+    const choiceByKey = new Map<string, { opts: Int32Array; p: number }>();
+
+    const lists = colours.map((c) => this.cachedCompositions(alive * dice[c], probs));
+    const nCol = colours.length;
+    const chosen: number[][] = new Array(nCol);
+
+    const emit = (p: number) => {
+      hitCounts.fill(0);
+      let totalHits = 0;
+      for (let c = 0; c < nCol; c++) {
+        const row = chosen[c];
+        const base = c * nCats;
+        for (let k = 0; k < nCats; k++) {
+          const cnt = row[k + 1];
+          if (cnt > 0) {
+            const h = cnt * mapMult[base + k];
+            hitCounts[mapType[base + k]] += h;
+            totalHits += h;
+          }
+        }
+      }
+      if (totalHits === 0) {
+        pStay += p;
+        return;
+      }
+      const res = this.resolveHitCounts(enemyIdx, hitTypes, hitCounts);
+      if (res.length === 1) {
+        const e = res[0];
+        forcedMap.set(e, (forcedMap.get(e) ?? 0) + p);
+      } else {
+        choiceByRef.set(res, (choiceByRef.get(res) ?? 0) + p);
+      }
+    };
+
+    const walkCartesian = (ci: number, pAcc: number) => {
+      const list = lists[ci];
+      if (ci === nCol - 1) {
+        for (let i = 0; i < list.length; i++) {
+          chosen[ci] = list[i].counts;
+          emit(pAcc * list[i].p);
+        }
+        return;
+      }
+      for (let i = 0; i < list.length; i++) {
+        chosen[ci] = list[i].counts;
+        walkCartesian(ci + 1, pAcc * list[i].p);
+      }
+    };
+    walkCartesian(0, 1);
+
+    // Deduplicate choice arrays with identical contents from different trie nodes.
+    for (const [opts, p] of choiceByRef) {
+      const key = opts.join(',');
+      const cur = choiceByKey.get(key);
+      if (cur) cur.p += p;
+      else choiceByKey.set(key, { opts, p });
+    }
+
+    return packFastTree(pStay, forcedMap, choiceByKey);
+  }
+
+  /** Build a compact RerollTree (rerolls > 0) for Lyra. */
+  buildRerollTree(
+    group: FlatGroup,
+    kind: 'cannons' | 'missiles',
+    alive: number,
+    enemyIdx: number,
+    rerolls: number,
+    splitter: boolean,
+  ): RerollTree {
+    if (alive === 0 || enemyIdx === 0) return UNCHANGED_REROLL_TREE;
+    const thresholds = this.codec.livingThresholds(enemyIdx);
+    if (thresholds.length === 0) return UNCHANGED_REROLL_TREE;
+
+    const dice = group.profile[kind];
+    const colours = DIE_COLOURS.filter((c) => dice[c] > 0);
+    const probs = categoryProbabilities(group.profile.computer, thresholds);
+    const { hitTypes, mapType, mapMult, nCats } = this.prepareRollMapping(colours, thresholds, splitter);
+    const hitCounts = new Int32Array(hitTypes.length);
+    const nCol = colours.length;
+    const top = probs.length - 1; // category that beats every shield: never worth rerolling
+
+    const resolveCounts = (counts: number[][]): Int32Array => {
+      hitCounts.fill(0);
+      let totalHits = 0;
+      for (let c = 0; c < nCol; c++) {
+        const row = counts[c];
+        const base = c * nCats;
+        for (let k = 0; k < nCats; k++) {
+          const cnt = row[k + 1];
+          if (cnt > 0) {
+            const h = cnt * mapMult[base + k];
+            hitCounts[mapType[base + k]] += h;
+            totalHits += h;
+          }
+        }
+      }
+      if (totalHits === 0) return Int32Array.of(enemyIdx);
+      return this.resolveHitCounts(enemyIdx, hitTypes, hitCounts);
+    };
+
+    const buildRerollOptions = (counts: number[][]): RerollChance[] => {
+      const options: RerollChance[] = [];
+      const slots: { c: number; k: number; max: number }[] = [];
+      for (let c = 0; c < nCol; c++) {
+        for (let k = 0; k < top; k++) {
+          if (counts[c][k] > 0) slots.push({ c, k, max: counts[c][k] });
+        }
+      }
+      const pick = new Int32Array(slots.length);
+      const rec = (i: number, used: number) => {
+        if (i === slots.length) {
+          if (used === 0) return;
+          const kept = counts.map((row) => row.slice());
+          const rerolled = new Int32Array(nCol);
+          for (let j = 0; j < slots.length; j++) {
+            const pj = pick[j];
+            if (pj > 0) {
+              kept[slots[j].c][slots[j].k] -= pj;
+              rerolled[slots[j].c] += pj;
+            }
+          }
+          const subLists = new Array<{ counts: number[]; p: number }[]>(nCol);
+          for (let c = 0; c < nCol; c++) subLists[c] = this.cachedCompositions(rerolled[c], probs);
+
+          const forcedMap = new Map<number, number>();
+          const choiceByRef = new Map<Int32Array, number>();
+          const combined = kept.map((row) => row.slice());
+
+          const walkSub = (ci: number, pAcc: number) => {
+            const list = subLists[ci];
+            const kRow = kept[ci];
+            const cRow = combined[ci];
+            for (let idx = 0; idx < list.length; idx++) {
+              const part = list[idx];
+              const pCounts = part.counts;
+              for (let k = 0; k <= nCats; k++) cRow[k] = kRow[k] + pCounts[k];
+              if (ci === nCol - 1) {
+                const p = pAcc * part.p;
+                const res = resolveCounts(combined);
+                if (res.length === 1) {
+                  const e = res[0];
+                  forcedMap.set(e, (forcedMap.get(e) ?? 0) + p);
+                } else {
+                  choiceByRef.set(res, (choiceByRef.get(res) ?? 0) + p);
+                }
+              } else {
+                walkSub(ci + 1, pAcc * part.p);
+              }
+            }
+          };
+          walkSub(0, 1);
+
+          const choiceByKey = new Map<string, { opts: Int32Array; p: number }>();
+          for (const [opts, p] of choiceByRef) {
+            const key = opts.join(',');
+            const cur = choiceByKey.get(key);
+            if (cur) cur.p += p;
+            else choiceByKey.set(key, { opts, p });
+          }
+          const packed = packFastTree(0, forcedMap, choiceByKey);
+          options.push({
+            rerollsAfter: rerolls - used,
+            forcedProb: packed.forcedProb,
+            forcedEnemy: packed.forcedEnemy,
+            choiceProb: packed.choiceProb,
+            choiceOffsets: packed.choiceOffsets,
+            choiceEnemies: packed.choiceEnemies,
+          });
+          return;
+        }
+        const maxN = Math.min(slots[i].max, rerolls - used);
+        for (let n = 0; n <= maxN; n++) {
+          pick[i] = n;
+          rec(i + 1, used + n);
+        }
+        pick[i] = 0;
+      };
+      rec(0, 0);
+      return options;
+    };
+
+    let pMiss = 0;
+    let missRerollOptions: RerollChance[] = [];
+    const hitBranches: RerollBranch[] = [];
+
+    const lists = colours.map((c) => this.cachedCompositions(alive * dice[c], probs));
+    const chosen: number[][] = new Array(nCol);
+
+    const walkTop = (ci: number, pAcc: number) => {
+      const list = lists[ci];
+      for (let i = 0; i < list.length; i++) {
+        chosen[ci] = list[i].counts;
+        if (ci === nCol - 1) {
+          const p = pAcc * list[i].p;
+          let hasHit = false;
+          for (let c = 0; c < nCol && !hasHit; c++) {
+            for (let k = 1; k <= nCats; k++) {
+              if (chosen[c][k] > 0) {
+                hasHit = true;
+                break;
+              }
+            }
+          }
+          if (!hasHit) {
+            pMiss += p;
+            missRerollOptions = buildRerollOptions(chosen);
+          } else {
+            hitBranches.push({
+              p,
+              keepEnemies: resolveCounts(chosen),
+              rerollOptions: buildRerollOptions(chosen),
+            });
+          }
+        } else {
+          walkTop(ci + 1, pAcc * list[i].p);
+        }
+      }
+    };
+    walkTop(0, 1);
+
+    return { pMiss, missRerollOptions, hitBranches };
+  }
+}
+
+function packFastTree(
+  pStay: number,
+  forcedMap: Map<number, number>,
+  choiceByKey: Map<string, { opts: Int32Array; p: number }>,
+): FastTree {
+  const nForced = forcedMap.size;
+  const forcedProb = nForced > 0 ? new Float64Array(nForced) : EMPTY_F64;
+  const forcedEnemy = nForced > 0 ? new Int32Array(nForced) : EMPTY_I32;
+  let fi = 0;
+  for (const [e, p] of forcedMap) {
+    forcedEnemy[fi] = e;
+    forcedProb[fi] = p;
+    fi++;
+  }
+
+  const nChoice = choiceByKey.size;
+  if (nChoice === 0) {
+    return {
+      pStay,
+      forcedProb,
+      forcedEnemy,
+      choiceProb: EMPTY_F64,
+      choiceOffsets: EMPTY_I32,
+      choiceEnemies: EMPTY_I32,
+    };
+  }
+  const choiceProb = new Float64Array(nChoice);
+  const choiceOffsets = new Int32Array(nChoice + 1);
+  let totalOpts = 0;
+  for (const { opts } of choiceByKey.values()) totalOpts += opts.length;
+  const choiceEnemies = new Int32Array(totalOpts);
+
+  let ci = 0;
+  let off = 0;
+  for (const { opts, p } of choiceByKey.values()) {
+    choiceProb[ci] = p;
+    choiceOffsets[ci] = off;
+    choiceEnemies.set(opts, off);
+    off += opts.length;
+    ci++;
+  }
+  choiceOffsets[nChoice] = off;
+
+  return { pStay, forcedProb, forcedEnemy, choiceProb, choiceOffsets, choiceEnemies };
+}

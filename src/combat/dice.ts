@@ -33,28 +33,47 @@ export function faceCategory(face: number, computer: number, thresholds: number[
 /** All ways to put n identical dice into k categories, with their multinomial probability. */
 export function compositions(n: number, probs: number[]): { counts: number[]; p: number }[] {
   const k = probs.length;
+  if (k === 0) return [{ counts: [], p: 1 }];
+  const logFact = logFactorials(n);
+  if (k === 2) {
+    const p0 = probs[0];
+    const p1 = probs[1];
+    if (p0 === 0) return p1 > 0 ? [{ counts: [0, n], p: 1 }] : [];
+    if (p1 === 0) return [{ counts: [n, 0], p: 1 }];
+    const lp0 = Math.log(p0);
+    const lp1 = Math.log(p1);
+    const lfN = logFact[n];
+    const out: { counts: number[]; p: number }[] = new Array(n + 1);
+    for (let c = 0; c <= n; c++) {
+      const r = n - c;
+      out[c] = { counts: [c, r], p: Math.exp(lfN - logFact[c] - logFact[r] + c * lp0 + r * lp1) };
+    }
+    return out;
+  }
+  const logProbs = new Float64Array(k);
+  for (let j = 0; j < k; j++) logProbs[j] = probs[j] > 0 ? Math.log(probs[j]) : -Infinity;
   const out: { counts: number[]; p: number }[] = [];
   const counts = new Array(k).fill(0);
-  const logFact = logFactorials(n);
-  const rec = (i: number, left: number) => {
+  const rec = (i: number, left: number, logp: number) => {
     if (i === k - 1) {
+      if (left > 0 && probs[i] === 0) return;
       counts[i] = left;
-      let logp = logFact[n];
-      for (let j = 0; j < k; j++) {
-        if (counts[j] === 0) continue;
-        if (probs[j] === 0) return;
-        logp += counts[j] * Math.log(probs[j]) - logFact[counts[j]];
-      }
-      out.push({ counts: counts.slice(), p: Math.exp(logp) });
+      const lp = left > 0 ? logp + left * logProbs[i] - logFact[left] : logp;
+      out.push({ counts: counts.slice(), p: Math.exp(lp) });
       return;
     }
+    if (probs[i] === 0) {
+      counts[i] = 0;
+      rec(i + 1, left, logp);
+      return;
+    }
+    const lpi = logProbs[i];
     for (let c = 0; c <= left; c++) {
       counts[i] = c;
-      rec(i + 1, left - c);
+      rec(i + 1, left - c, c > 0 ? logp + c * lpi - logFact[c] : logp);
     }
   };
-  if (k === 0) return [{ counts: [], p: 1 }];
-  rec(0, n);
+  rec(0, n, logFact[n]);
   return out;
 }
 
