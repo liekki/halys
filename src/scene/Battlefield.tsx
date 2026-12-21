@@ -3,6 +3,7 @@ import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
 import { Fingerprint } from '../ui/board/Fingerprint';
 import { glowCss, type Look } from './lighting';
+import type { View } from './camera';
 import { Stage, type FleetSpec, type StageLayout } from './stage';
 
 export interface FleetProps {
@@ -27,7 +28,12 @@ const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
 const FADE = 150;
 /** Width of the app column (CSS .app): ships stay inside it, the backdrop spans the window. */
 const COLUMN = 460;
+/** The + buttons sit in the column's corners; ships keep clear of the strips they stand in. */
+const BTN = 36, BTN_EDGE = 12;
 const ODDS_BAR = 62; // the header (odds and wordmark) over the top of the field, until it can be measured
+
+/** Left and right margin outside the app column. */
+const columnEdge = (W: number) => Math.max(0, (W - COLUMN) / 2);
 
 export function Battlefield({ attacker, defender, selected, onSelect, onAdd, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
@@ -53,6 +59,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     if (!f || !bar) return ODDS_BAR + 8;
     return bar.getBoundingClientRect().bottom - f.getBoundingClientRect().top + 8;
   };
+  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop(), bottom: FADE, side: columnEdge(W) + BTN_EDGE + BTN + 8 });
   // A label shows while its group is hovered or selected, so two can be up at once: after each Label
   // has placed itself (child layout effects run first), push a shown label that overlaps one higher
   // up to just below it. Hidden labels don't count.
@@ -84,13 +91,12 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
       console.warn('No WebGL; showing the fleet list instead.', err);
       setNoGL(true);
     }
-    // Runs after layout, before paint: the canvas follows the new size in the same frame (no stretched
-    // frame); the full re-frame waits until resizing settles (the build effect's debounce).
+    // Runs after layout, before paint: the fleets re-fit the new size in the same frame.
     const ro = new ResizeObserver(() => {
       const el = field.current;
       if (!el) return;
       const W = el.clientWidth, H = el.clientHeight;
-      if (built.current && stage.current && W >= 10 && H >= 10) setLayout(stage.current.resize(W, H));
+      if (built.current && stage.current && W >= 10 && H >= 10) setLayout(stage.current.resize(viewOf(W, H)));
       setSize((s) => (s && s.W === W && s.H === H ? s : { W, H }));
     });
     ro.observe(field.current!);
@@ -101,17 +107,22 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     };
   }, []);
 
-  // Rebuild when the fleets or the size change; quick −/+ taps settle first.
+  // Rebuild when the fleets change (a size change only re-fits, above); quick −/+ taps settle first.
+  const sized = !!size && size.W >= 10 && size.H >= 10;
   useEffect(() => {
     const st = stage.current;
-    if (!st || !size || size.W < 10 || size.H < 10) return;
+    if (!st || !sized) return;
     let live = true;
-    const run = () =>
-      void st.build(specs.a, specs.d, size.W, size.H, FADE, Math.min(size.W, COLUMN), safeTop()).then((l) => {
+    const run = () => {
+      const el = field.current!, W = el.clientWidth, H = el.clientHeight;
+      void st.build(specs.a, specs.d, viewOf(W, H)).then((l) => {
         if (!live || !l) return;
         built.current = true;
-        setLayout(l);
+        // The field may have changed size while models were loading.
+        const w = el.clientWidth, h = el.clientHeight;
+        setLayout(w === W && h === H ? l : st.resize(viewOf(w, h)));
       });
+    };
     if (!built.current) {
       run();
       return () => void (live = false);
@@ -122,7 +133,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneKey, size]);
+  }, [sceneKey, sized]);
 
   const selKey = selected ? keyOf(selected) : null;
   useEffect(() => {
@@ -169,7 +180,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   }
 
   return (
-    <div ref={field} className={'field' + (hover ? ' hover' : '')}>
+    <div ref={field} className={'field' + (hover ? ' hover' : '') + (selected ? '' : ' idle')}>
       <canvas
         ref={canvas}
         onPointerMove={(e) => {
@@ -198,8 +209,8 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
         })}
       {layout && (
         <>
-          <AddButton side="attacker" box={layout.attacker} groups={layout.groups.map((g) => g.box)} W={W} H={H} top={safeTop()} onAdd={onAdd} />
-          <AddButton side="defender" box={layout.defender} groups={layout.groups.map((g) => g.box)} W={W} H={H} top={safeTop()} onAdd={onAdd} />
+          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - FADE - BTN }} onAdd={onAdd} />
+          <AddButton side="defender" style={{ right: columnEdge(W) + BTN_EDGE, top: safeTop() }} onAdd={onAdd} />
         </>
       )}
       {children}
@@ -207,13 +218,22 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   );
 }
 
-/** "8× Interceptors": centred under the group (above it if there's no room), shown when hot. */
+/**
+ * Name and stats, shown when hot: beside the group, on the side away from its fleet's + button, so it
+ * covers no ships. Without room there: centred under the group, or above it.
+ */
 function Label({ g, box, W, H, color, hot }: { g: GroupInfo; box: { x0: number; x1: number; y0: number; y1: number }; W: number; H: number; color: string; hot: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const e = el.current;
     if (!e) return;
     const lw = e.offsetWidth, lh = e.offsetHeight;
+    const beside = g.ref.side === 'attacker' ? box.x1 + 10 : box.x0 - 10 - lw;
+    if (beside >= 6 && beside + lw <= W - 6) {
+      e.style.left = beside + 'px';
+      e.style.top = (box.y0 + box.y1) / 2 - lh / 2 + 'px';
+      return;
+    }
     let top = box.y1 + LABEL_GAP;
     if (top + lh > H - 6) top = box.y0 - lh - LABEL_GAP;
     e.style.left = Math.max(6, Math.min(W - lw - 6, (box.x0 + box.x1) / 2 - lw / 2)) + 'px';
@@ -227,40 +247,13 @@ function Label({ g, box, W, H, color, hot }: { g: GroupInfo; box: { x0: number; 
   );
 }
 
-const BTN = 36;
-/** Space between a group's ships and its label (below them, or above when there's no room). */
+/** Space between a group's ships and a label below or above them. */
 const LABEL_GAP = 36;
-type Rect = { x0: number; x1: number; y0: number; y1: number };
 
-/**
- * The fleet's + button: beside its fleet's outer edge, behind it (lower fleet: left, level with
- * its rear/bottom; upper fleet: right, level with its rear/top), moved further back first, then the
- * other way, until it's clear of every group and its label.
- */
-function AddButton({ side, box, groups, W, H, top, onAdd }: { side: SideId; box: Rect | null; groups: Rect[]; W: number; H: number; top: number; onAdd: (s: SideId) => void }) {
-  // Just outside the fleet's outer edge (left of the lower fleet, right of the upper), at least
-  // 24 px in from the window's edge.
-  const gap = 18, margin = 24;
-  const left =
-    side === 'attacker'
-      ? Math.max(margin, (box?.x0 ?? margin + BTN + gap) - gap - BTN)
-      : Math.min(W - margin - BTN, (box?.x1 ?? W - margin - BTN - gap) + gap);
-  const lo = top, hi = H - FADE - BTN;
-  const back = side === 'attacker' ? 1 : -1; // screen direction of the fleet's rear
-  const want = box ? (side === 'attacker' ? box.y1 - BTN / 2 : box.y0 - BTN / 2) : (lo + hi) / 2;
-  // Groups grown by a margin, and downward by the label that shows under them.
-  const blocked = groups.map((g) => ({ x0: g.x0 - 8, x1: g.x1 + 8, y0: g.y0 - 8, y1: g.y1 + LABEL_GAP + 30 }));
-  const clear = (y: number) => !blocked.some((b) => left < b.x1 && left + BTN > b.x0 && y < b.y1 && y + BTN > b.y0);
-  let y = Math.max(lo, Math.min(hi, want));
-  for (let d = 0; d < H; d += 4) {
-    const c = [want + back * d, want - back * d].map((v) => Math.max(lo, Math.min(hi, v))).find(clear);
-    if (c !== undefined) {
-      y = c;
-      break;
-    }
-  }
+/** The fleet's + button, in a fixed corner behind it: lower left for the lower fleet, upper right for the upper. */
+function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {
   return (
-    <button className={'fbtn ' + side} data-tip="Add to fleet" style={{ left, top: y }} aria-label={`Add ships to ${side === 'attacker' ? 'the lower' : 'the upper'} fleet`} onClick={() => onAdd(side)}>
+    <button className={'fbtn ' + side} data-tip="Add to fleet" style={style} aria-label={`Add ships to ${side === 'attacker' ? 'the lower' : 'the upper'} fleet`} onClick={() => onAdd(side)}>
       {/* Outline and + drawn together in one colour, so the whole button has one opacity; tight dashes. */}
       <svg viewBox="0 0 36 36" aria-hidden>
         <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />

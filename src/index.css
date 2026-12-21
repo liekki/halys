@@ -12,11 +12,13 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- battlefield ---------- */
 .field { position: relative; z-index: 1; /* own stacking layer, under #editor */ width: 100vw; margin-left: calc(50% - 50vw); height: calc(clamp(330px, 54vh, 480px) + 150px); margin-bottom: -110px; overflow: hidden; background: #05070d; }
+/* Nothing selected: no blueprint below, so the battle gets the room. */
+.field.idle { height: calc(clamp(330px, 70vh, 740px) + 150px); height: calc(clamp(330px, 70svh, 740px) + 150px); }
 .field canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: manipulation; }
 /* No hard edges: full width, only the bottom fades into the page. */
 .field::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 1; background: linear-gradient(to bottom, transparent calc(100% - 150px), #07090fb0 calc(100% - 75px), #07090f); }
 .field.hover canvas { cursor: pointer; }
-/* Group label: under its ships (above them when there is no room), shown only while its group is hovered or selected. */
+/* Group label: beside its ships (under or above them when there is no room), shown only while its group is hovered or selected. */
 .label { position: absolute; z-index: 3; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .15s ease-out; }
 .label.hot { opacity: 1; }
 /* The name rises above the box on hover / selection; it never moves or widens the box. */
@@ -40,8 +42,7 @@ button, input, select { font: inherit; color: inherit; }
 @keyframes ants { to { stroke-dashoffset: -24; } }
 @media (prefers-reduced-motion: reduce) { .marks .sel { animation: none; } }
 
-/* + and ⚙ beside each fleet */
-/* + beside each fleet: a faint dashed square; outline and + share one colour, brighter on hover */
+/* + in a fixed corner behind each fleet: a faint dashed square; outline and + share one colour, brighter on hover */
 .fbtn { position: absolute; z-index: 4; width: 36px; height: 36px; padding: 0; display: block; cursor: pointer; background: none; border: none;
   color: #e9f1fa59; transition: color .15s; }
 .fbtn svg { display: block; width: 100%; height: 100%; }

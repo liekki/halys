@@ -1,7 +1,6 @@
-// Look of the battlefield: side colours, the fixed light rig, nebula backdrop, planet, engine glows and
+// Look of the battlefield: side colours, the fixed light rig, nebula backdrop, engine glows and
 // the post-processing chain.
 import * as THREE from 'three';
-import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -24,8 +23,8 @@ export const BACKDROP = { w: 2400, h: 900 };
 
 /**
  * Painted nebula, once, at a fixed size (BACKDROP × device pixel ratio, capped): dark base, attacker
- * tint lower-left of the centre, defender tint upper-right, soft clouds, crisp stars. It is shown 1:1
- * in pixels, centred (see `fitBackdrop`), so it never stretches with the window.
+ * tint below the centre, defender tint above, soft clouds, small dim stars (they must not compete with
+ * the ships). It is shown 1:1 in pixels, centred (see `fitBackdrop`), so it never stretches with the window.
  *
  * The clouds are ~110 faint radial blobs. They are summed here in floating point and rounded once,
  * not painted as canvas gradients: GPU-rasterised canvas gradients carry a fixed dither pattern, and
@@ -52,30 +51,30 @@ export function nebula(defTint: [number, number, number], seed: number, dpr: num
       }
     }
   };
-  // Design units are CSS px, origin at the centre; the original 600×640 composition sits in the middle.
+  // Design units are CSS px, origin at the centre; the main composition sits in the middle 600×640.
   const X = (x: number) => W / 2 + x * k, Y = (y: number) => H / 2 + y * k;
   const att = SIDES.attacker.tint, def = defTint, halo = [200, 220, 255];
-  blob(X(-210), Y(240), 420 * k, att, 0.28);
-  blob(X(220), Y(-240), 420 * k, def, 0.24);
+  blob(X(-90), Y(240), 420 * k, att, 0.2);
+  blob(X(90), Y(-240), 420 * k, def, 0.17);
   const r = rng(seed);
-  // Clouds along the battle's diagonal, then thinner ones out to the sides.
+  // Clouds along the battle's axis, then thinner ones out to the sides.
   for (let i = 0; i < 40; i++) {
     const t = (r() + 1) / 2 - 0.5;
-    blob(X(600 * t + r() * 120), Y(-640 * t + r() * 160), (60 + Math.abs(r()) * 140) * k, i % 2 ? att : def, 0.05);
+    blob(X(-120 * t + r() * 220), Y(640 * t + r() * 160), (60 + Math.abs(r()) * 140) * k, t > 0 ? att : def, 0.035);
   }
   for (let i = 0; i < 70; i++) {
     const x = r() * BACKDROP.w * 0.5, y = r() * BACKDROP.h * 0.5;
-    blob(X(x), Y(y), (90 + Math.abs(r()) * 220) * k, x < 0 ? att : def, 0.035);
+    blob(X(x), Y(y), (90 + Math.abs(r()) * 220) * k, y > 0 ? att : def, 0.025);
   }
   // Stars: fixed density per CSS px², 1-2.5 px, a few brighter ones with a soft halo. None too faint:
   // a field of barely-visible dots reads as noise on sharp (OLED) screens. Halos go into the sum,
   // the dots are drawn on the canvas afterwards (solid fills, no gradients).
   const stars: { x: number; y: number; a: number; sz: number }[] = [];
-  const n = Math.round((BACKDROP.w * BACKDROP.h) / 1200);
+  const n = Math.round((BACKDROP.w * BACKDROP.h) / 2000);
   for (let i = 0; i < n; i++) {
     const x = ((r() + 1) / 2) * W, y = ((r() + 1) / 2) * H;
-    const a = 0.35 + Math.abs(r()) * 0.5;
-    const big = Math.abs(r()) < 0.06;
+    const a = 0.25 + Math.abs(r()) * 0.3;
+    const big = Math.abs(r()) < 0.03;
     const sz = (big ? 2.2 : 1.1 + Math.abs(r()) * 0.6) * (k / dpr);
     if (big) blob(x, y, sz * 3, halo, a * 0.35);
     stars.push({ x, y, a, sz });
@@ -119,13 +118,14 @@ export function fitBackdrop(t: THREE.Texture, W: number, H: number) {
 /** Exhaust plume: a cone along -x, alpha fading toward the tail and the rim, additive. */
 export const plumeGeo = new THREE.ConeGeometry(1, 1, 20, 1, true).rotateZ(Math.PI / 2).translate(-0.5, 0, 0);
 export function plumeMaterial(color: number) {
+  // centroid: without it, values extrapolate at anti-aliased edges and show up as bright specks.
   return new THREE.ShaderMaterial({
     uniforms: { color: { value: new THREE.Color(color) } },
     vertexShader:
-      'varying vec3 vP; varying vec3 vN; varying vec3 vV; void main(){ vP = position; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position,1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-    fragmentShader: `uniform vec3 color; varying vec3 vP; varying vec3 vN; varying vec3 vV;
+      'centroid varying vec3 vP; centroid varying vec3 vN; centroid varying vec3 vV; void main(){ vP = position; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position,1.0); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `uniform vec3 color; centroid varying vec3 vP; centroid varying vec3 vN; centroid varying vec3 vV;
       void main(){ float t = clamp(-vP.x, 0.0, 1.0);
-        float edge = pow(abs(dot(vN, vV)), 1.5);
+        float edge = pow(clamp(abs(dot(vN, vV)), 0.0, 1.0), 1.5);
         float a = (1.0 - t) * (1.0 - t) * edge;
         vec3 c = mix(vec3(1.0), color, smoothstep(0.0, 0.35, t));
         gl_FragColor = vec4(c * a * 1.6, a); }`,
@@ -159,66 +159,42 @@ export function glowTex() {
 export interface Rig {
   key: THREE.DirectionalLight;
   rim: THREE.DirectionalLight;
-  planet: THREE.Group;
 }
 
 export function addRig(scene: THREE.Scene): Rig {
-  scene.add(new THREE.HemisphereLight(0xc8d6ff, 0x0c0c14, 0.7));
-  const key = new THREE.DirectionalLight(0xfff1e0, 1.7);
+  scene.add(new THREE.HemisphereLight(0xc8d6ff, 0x141826, 0.8));
+  const key = new THREE.DirectionalLight(0xfff1e0, 2.1);
   const rim = new THREE.DirectionalLight(0x9fc4ff, 2.4);
   scene.add(key, rim, key.target, rim.target);
-  const planet = new THREE.Group();
-  planet.add(new THREE.Mesh(new THREE.SphereGeometry(9, 64, 48), new THREE.MeshStandardMaterial({ color: 0x23405f, roughness: 1 })));
-  planet.add(
-    new THREE.Mesh(
-      new THREE.SphereGeometry(9.4, 64, 48),
-      new THREE.MeshBasicMaterial({ color: 0x6fb4ff, transparent: true, opacity: 0.14, side: THREE.BackSide }),
-    ),
-  );
-  scene.add(planet);
-  return { key, rim, planet };
+  return { key, rim };
 }
 
 /**
  * One fixed rig for every battle, aimed at the battle's centre: key from above and in front (the
- * camera always sits on the +z side), cool rim from behind. Planet off to the upper left, fog behind.
+ * camera always sits on the +z side), cool rim from behind.
  */
-export function aimRig(scene: THREE.Scene, rig: Rig, camera: THREE.PerspectiveCamera, centre: THREE.Vector3, dist: number) {
-  rig.key.position.copy(centre).add(new THREE.Vector3(-9, 7, 4));
+export function aimRig(rig: Rig, centre: THREE.Vector3) {
+  rig.key.position.copy(centre).add(new THREE.Vector3(-9, 7, 2));
   rig.key.target.position.copy(centre);
   rig.rim.position.copy(centre).add(new THREE.Vector3(3, 5, -9));
   rig.rim.target.position.copy(centre);
-  const ray = new THREE.Vector3(-1.0, 1.08, 0.5).unproject(camera).sub(camera.position).normalize();
-  rig.planet.position.copy(camera.position).addScaledVector(ray, dist + 60);
-  scene.fog = new THREE.Fog(0x05070d, dist * 0.98, dist * 2.4);
 }
 
 export interface Post {
   composer: EffectComposer;
-  bokeh: BokehPass;
 }
 
 /**
- * Depth of field on the battle's focal plane, bloom for engines, filmic output. No grain, dither or
- * colour fringe: on large and OLED screens they read as noise over the near-black backdrop.
+ * Anti-aliased scene, light bloom for engines, filmic output. No depth of field, grain, dither or
+ * colour fringe: ships are small, so anything that softens or speckles them costs clarity.
  */
 export function makePost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, W: number, H: number): Post {
-  const composer = new EffectComposer(renderer);
+  // The canvas's own anti-aliasing doesn't reach the composer's buffers: they need their own samples.
+  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 }));
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(W, H);
   composer.addPass(new RenderPass(scene, camera));
-  const bokeh = new BokehPass(scene, camera, { focus: 10, aperture: 0.0001, maxblur: 0.004 });
-  composer.addPass(bokeh);
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.3, 0.4, 1.25));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.18, 0.3, 1.25));
   composer.addPass(new OutputPass());
-  return { composer, bokeh };
-}
-
-/** Focus on the battle. Blur is in screen fractions, so scale it to stay the same in pixels at any width. */
-export function focus(post: Post, distance: number, dist: number, W: number) {
-  const u = post.bokeh.uniforms as Record<string, { value: number }>;
-  const k = Math.min(1, 460 / W);
-  u.focus.value = distance;
-  u.aperture.value = (0.0009 / dist) * k;
-  u.maxblur.value = 0.004 * k;
+  return { composer };
 }

@@ -13,8 +13,10 @@ export interface ModelMeta {
   len: number;
   /** Doesn't move: rearmost row, no exhaust. */
   still?: boolean;
-  /** Lies flat as on the table, yawed 45° so its arms point diagonally. */
-  flat?: boolean;
+  /** Lies flat as on the table, yawed by this many degrees so its arms point diagonally (narrowest across a row). */
+  flat?: number;
+  /** Degrees about the model's x axis that level a model saved at a slant (with `flat`). */
+  level?: number;
   /** Stand-in shape. */
   stand: 'wedge' | 'long' | 'ring';
   /** Builds the model in code (no file): used as is, `fwd` included. */
@@ -25,8 +27,8 @@ export const MODELS: Record<string, ModelMeta> = {
   interceptor: { file: 'Interceptor.obj', fwd: [0, 0, 1], len: 0.8, stand: 'wedge' },
   cruiser: { file: 'Cruiser.obj', fwd: [0, 0, -1], len: 1.05, stand: 'long' },
   dreadnought: { file: 'Dreadnought.obj', fwd: [0, 0, 1], len: 1.4, stand: 'long' },
-  starbase: { file: 'Starbase.obj', fwd: [0, 0, -1], len: 1.25, still: true, flat: true, stand: 'ring' },
-  orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: true, stand: 'ring' },
+  starbase: { file: 'Starbase.obj', fwd: [0, 0, -1], len: 1.25, still: true, flat: 0, level: 14, stand: 'ring' },
+  orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: 45, stand: 'ring' },
   ancient: { file: 'Ancient.obj', fwd: [1, 0, 0], len: 1.1, stand: 'wedge' },
   guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
   gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, stand: 'long' },
@@ -105,8 +107,8 @@ export function loadModel(name: string): Promise<ModelProto> {
       holder.add(model);
       const k = meta.len / Math.max(size.x, size.z);
       holder.scale.setScalar(k);
-      const turn = meta.flat
-        ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4)
+      const turn = meta.flat !== undefined
+        ? new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(meta.level ?? 0), THREE.MathUtils.degToRad(meta.flat), 0, 'YXZ'))
         : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
       // Sampled vertices in the holder's space, turned, for finding the engine nozzles.
       const verts: THREE.Vector3[] = [];

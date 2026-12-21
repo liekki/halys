@@ -1,9 +1,9 @@
 // The battlefield's 3D side: one persistent renderer, scene and post chain. `build` swaps the fleets
 // and re-frames; `paint` highlights groups; `pick` maps a point to a group.
 import * as THREE from 'three';
-import { frame, shipsOf, type Squad } from './camera';
+import { frame, shipsOf, type View } from './camera';
 import { layoutFleet } from './formation';
-import { addRig, aimRig, fitBackdrop, focus, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, SIDES, type Look, type Post, type Rig } from './lighting';
+import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, SIDES, type Look, type Post, type Rig } from './lighting';
 import { loadModel, MODELS } from './models';
 import { hull, inside, silhouettePath, type Zone } from './outline';
 
@@ -31,7 +31,10 @@ export interface StageLayout {
   defender: Box | null;
 }
 
-interface BuiltSquad extends Squad {
+interface BuiltSquad {
+  /** The squad's group: its children are ships plus their glows (userData.glow, userData.ship). */
+  obj: THREE.Group;
+  attacker: boolean;
   key: string;
   mat: THREE.MeshStandardMaterial;
   zone: Zone;
@@ -51,16 +54,13 @@ export class Stage {
   private H = 1;
   private bgKey = '';
   private look: Look = 'neutral';
-  /** Current framing: lens shift (NDC) and focus distances, kept across resizes. */
-  private shift = 0;
-  private framed: { distance: number; dist: number } | null = null;
   private mask: THREE.WebGLRenderTarget | null = null;
   private white = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide });
   private outlines = new Map<string, string>();
   private caster = new THREE.Raycaster();
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
@@ -69,7 +69,7 @@ export class Stage {
   }
 
   /** Replaces the fleets and re-frames. Resolves null if a newer build started meanwhile. */
-  async build(attacker: FleetSpec, defender: FleetSpec, W: number, H: number, bottom = 0, colW = W, top = 0): Promise<StageLayout | null> {
+  async build(attacker: FleetSpec, defender: FleetSpec, view: View): Promise<StageLayout | null> {
     const token = ++this.token;
     const t0 = performance.now();
     const all = [...attacker.groups, ...defender.groups].filter((g) => g.count > 0);
@@ -87,7 +87,7 @@ export class Stage {
     this.outlines.clear();
 
     this.look = defender.look;
-    this.setSize(W, H);
+    this.setSize(view.W, view.H);
 
     const build = (spec: FleetSpec, seed: number, isAttacker: boolean) => {
       const side = SIDES[spec.look];
@@ -112,23 +112,25 @@ export class Stage {
             if (o instanceof THREE.Mesh) o.material = mat;
           });
           ship.quaternion.copy(proto.turn);
-          const pos = new THREE.Vector3(s.x, jit() * 0.15, s.z);
+          const pos = new THREE.Vector3(s.x, jit() * 0.05, s.z);
           ship.position.copy(pos);
-          ship.rotateY(jit() * 0.06);
+          // A slight random heading keeps a fleet from looking stamped; on a still, symmetrical base it looks crooked.
+          const heading = jit() * 0.06;
+          if (!proto.meta.still) ship.rotateY(heading);
           squad.add(ship);
           // Exhaust: a small hot core and a tapered plume per nozzle.
           for (const n of proto.nozzles) {
             const at = n.clone().add(pos);
             const core = new THREE.Sprite(
-              new THREE.SpriteMaterial({ map: glowTex(), color: side.glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 }),
+              new THREE.SpriteMaterial({ map: glowTex(), color: side.glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.7 }),
             );
             core.position.copy(at);
-            core.scale.setScalar(len * 0.12);
+            core.scale.setScalar(len * 0.09);
             core.userData = { glow: true, ship };
             squad.add(core);
             const plume = new THREE.Mesh(plumeGeo, plumeMat);
             plume.position.copy(at);
-            plume.scale.set(len * 0.55, len * 0.055, len * 0.055);
+            plume.scale.set(len * 0.4, len * 0.045, len * 0.045);
             plume.userData = { glow: true, ship };
             squad.add(plume);
           }
@@ -148,27 +150,21 @@ export class Stage {
     this.meshes = [];
     for (const s of this.squads) for (const ship of shipsOf(s.obj)) ship.traverse((o) => o instanceof THREE.Mesh && this.meshes.push(o));
 
-    if (this.squads.length) {
-      const f = frame(A, D, this.squads, this.scene, this.camera, W, H, bottom, colW, top);
-      this.shift = f.shift;
-      this.framed = { distance: this.camera.position.distanceTo(f.centre), dist: f.dist };
-      aimRig(this.scene, this.rig, this.camera, f.centre, f.dist);
-      focus(this.post, this.framed.distance, f.dist, W);
-    }
-    const layout = this.measure();
-    this.post.composer.render();
+    const layout = this.reframe(view);
     performance.measure('stage.build', { start: t0 });
     return layout;
   }
 
-  /**
-   * Follows a size change right away, without re-framing: same camera, new aspect and lens shift (so
-   * nothing is stretched), backdrop repainted at the new size, zones re-measured. Call `build` again
-   * once resizing settles to re-frame.
-   */
-  resize(W: number, H: number): StageLayout {
-    this.setSize(W, H);
-    if (this.framed) focus(this.post, this.framed.distance, this.framed.dist, W);
+  /** Follows a size change: re-fits the same fleets to the new field, in the same frame. */
+  resize(view: View): StageLayout {
+    this.setSize(view.W, view.H);
+    this.outlines.clear();
+    return this.reframe(view);
+  }
+
+  private reframe(view: View): StageLayout {
+    const [A, D] = this.fleets;
+    if (A && D) aimRig(this.rig, frame(A, D, this.camera, view));
     const layout = this.measure();
     this.post.composer.render();
     return layout;
@@ -185,9 +181,6 @@ export class Stage {
       this.mask = new THREE.WebGLRenderTarget(Math.round(W * dpr), Math.round(H * dpr));
       this.outlines.clear();
     }
-    this.camera.aspect = W / H;
-    this.camera.setViewOffset(W, H, 0, (this.shift * H) / 2, W, H);
-    this.camera.updateProjectionMatrix();
     // The backdrop is painted once per look; a resize only changes which part of it shows.
     const bgKey = `${this.look}@${dpr}`;
     if (this.bgKey !== bgKey) {
