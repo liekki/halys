@@ -5,11 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/check-dist.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "vitest run",
-    "models": "node scripts/copy-models.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
     "react": "^19.3.1",

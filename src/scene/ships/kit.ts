@@ -113,6 +113,41 @@ export function drum(y: P2, r: P2, x: number, z: number, sides = 24): Geo {
 export const ball = (r: number, x: number, y: number, z: number, flat = 1): Geo =>
   new THREE.SphereGeometry(r, 16, 10).scale(1, flat, 1).translate(x, y, z);
 
+/** A rounded body along x. Each station: x, half height, half width, and how far its middle is off the axis (y, z). */
+export function pod(stations: [number, number, number, number?, number?][], sides = 16, crease = 0.7): Geo {
+  return toCreasedNormals(
+    skin(stations.map(([x, h, w, y = 0, z = 0]) => range(sides).map((i): P3 => { const a = ((i + 0.5) / sides) * Math.PI * 2; return [x, y + Math.cos(a) * h, z + Math.sin(a) * w]; }))),
+    crease,
+  );
+}
+
+/** A long seed shape along x: a ridge, blister or fuel tank. */
+export const seed = (length: number, h: number, w: number, at: P3, sides = 8): Geo =>
+  pod([[-0.5, 0.05], [-0.4, 0.6], [-0.15, 1], [0.15, 1], [0.4, 0.6], [0.5, 0.05]].map(([x, k]) => [x * length, h * k, w * k]), sides, 1).translate(...at);
+
+/** A body turned on the upright axis, from its outline [radius, y] going up. */
+export const turned = (outline: P2[], sides = 24, crease = 0.6): Geo =>
+  toCreasedNormals(skin(outline.map(([r, y]) => range(sides).map((i): P3 => { const a = ((i + 0.5) / sides) * Math.PI * 2; return [Math.cos(a) * Math.max(r, 0.002), y, Math.sin(a) * Math.max(r, 0.002)]; }))), crease);
+
+/** A curved thorn or fin: at each point of its path, half its length along x and half its thickness. */
+export function thorn(path: [...P3, number][], thick = 0.04): Geo {
+  const n = path.length;
+  return skin(
+    path.map(([x, y, z, half], i): P3[] => {
+      const [, y0, z0] = path[Math.max(0, i - 1)], [, y1, z1] = path[Math.min(n - 1, i + 1)];
+      const l = Math.hypot(y1 - y0, z1 - z0) || 1, t = thick * (1 - (i / (n - 1)) * 0.8), ny = (-(z1 - z0) / l) * t, nz = ((y1 - y0) / l) * t;
+      return [[x + half, y, z], [x, y + ny, z + nz], [x - half, y, z], [x, y - ny, z - nz]];
+    }),
+  );
+}
+
+/** A curved panel: sections along x, each a line of [y, z] points across it, given a thickness downward. */
+export const shell = (sections: [number, P2[]][], thick = 0.05): Geo =>
+  toCreasedNormals(skin(sections.map(([x, line]): P3[] => [...line.map(([y, z]): P3 => [x, y, z]), ...line.slice().reverse().map(([y, z]): P3 => [x, y - thick, z * 0.985])])), 0.5);
+
+/** Copies of a shape turned evenly around the lengthwise axis. */
+export const rolled = (n: number, g: Geo, start = 0): Geo[] => range(n).map((i) => g.clone().rotateX(start + (i / n) * Math.PI * 2));
+
 /** Copies of a shape turned evenly around the upright axis. */
 export const around = (n: number, g: Geo, start = 0): Geo[] => Array.from({ length: n }, (_, i) => g.clone().rotateY(start + (i / n) * Math.PI * 2));
 

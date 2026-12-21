@@ -1,71 +1,34 @@
-// Ship models: built in code (ships/), else OBJ files loaded at runtime from /models/ (gitignored,
-// `npm run models`), else a simple generated stand-in. Each model comes centred and scaled to its length.
+// Ship models, all built in code: the ships in ships/, the GCDS in gcds.ts, the Orbital here. Each comes
+// centred and scaled to its length.
 import * as THREE from 'three';
-import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ELEVATION } from './camera';
 import type { Reach } from './formation';
 import { buildGcds } from './gcds';
 import { SHIPS } from './ships';
 
 export interface ModelMeta {
-  /** File under /models/; null = built in code (`build`) or the stand-in. */
-  file: string | null;
-  /** Forward direction in model space. */
-  fwd: [number, number, number];
-  /** Upward direction in model space, where it isn't +y. */
-  up?: [number, number, number];
   /** Longest side in scene units. */
   len: number;
   /** Doesn't move: rearmost row, no exhaust. */
   still?: boolean;
   /** Lies flat as on the table, yawed by this many degrees so its arms point diagonally (narrowest across a row). */
   flat?: number;
-  /** Stand-in shape. */
-  stand: 'wedge' | 'long' | 'ring';
-  /** Builds the model in code (no file): used as is, `fwd` included. */
-  build?: () => THREE.Object3D;
 }
 
+/** By ship type; every species' ships are as long as the Terran ones. */
 export const MODELS: Record<string, ModelMeta> = {
-  interceptor: { file: null, fwd: [1, 0, 0], len: 0.8, stand: 'wedge' },
-  cruiser: { file: null, fwd: [1, 0, 0], len: 1.05, stand: 'long' },
-  dreadnought: { file: null, fwd: [1, 0, 0], len: 1.4, stand: 'long' },
-  starbase: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, stand: 'ring' },
-  orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: 45, stand: 'ring' },
-  ancient: { file: 'Ancient.obj', fwd: [1, 0, 0], len: 1.1, stand: 'wedge' },
-  guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
-  gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, stand: 'long' },
+  interceptor: { len: 0.8 },
+  cruiser: { len: 1.05 },
+  dreadnought: { len: 1.4 },
+  starbase: { len: 1.25, still: true },
+  orbital: { len: 1.25, still: true, flat: 45 },
+  ancient: { len: 1.1 },
+  guardian: { len: 1.35 },
+  gcds: { len: 2.8, still: true },
 };
 
-/**
- * Ships of the other species that aren't built in code yet (`npm run models`): which way each points in its file. They are as long as
- * the Terran ship of their type, which also stands in for one that is missing.
- */
-const B: ModelMeta['fwd'] = [0, 0, -1], F: ModelMeta['fwd'] = [0, 0, 1], L: ModelMeta['fwd'] = [-1, 0, 0], R: ModelMeta['fwd'] = [1, 0, 0];
-export const SPECIES_MODELS: Record<string, Pick<ModelMeta, 'fwd' | 'up'>> = {
-  'hydran-interceptor': { fwd: B },
-  'hydran-cruiser': { fwd: B },
-  'hydran-dreadnought': { fwd: B },
-  'hydran-starbase': { fwd: B },
-  'planta-interceptor': { fwd: F },
-  'planta-cruiser': { fwd: B },
-  'planta-dreadnought': { fwd: B },
-  'planta-starbase': { fwd: B },
-  'draco-interceptor': { fwd: F },
-  'draco-cruiser': { fwd: B },
-  'draco-dreadnought': { fwd: B },
-  'draco-starbase': { fwd: B },
-  'exiles-interceptor': { fwd: R },
-  'exiles-cruiser': { fwd: F },
-  'exiles-dreadnought': { fwd: B },
-  'lyra-interceptor': { fwd: L },
-  // A thin, tall hull: rolled halfway onto its side, so it shows from above.
-  'lyra-cruiser': { fwd: L, up: [0, 1, 1] },
-  // Stands upright in its file: laid down along its heading.
-  'lyra-dreadnought': { fwd: [0, 1, 0], up: L },
-  'lyra-starbase': { fwd: B },
-};
+/** Builders by model name; bow towards +x. */
+const BUILD: Record<string, () => THREE.Object3D> = { ...SHIPS, gcds: buildGcds, orbital: buildOrbital };
 
 /** The ship type (or neutral) a model name stands for: "orion-cruiser" -> "cruiser". */
 const typeOf = (name: string) => name.slice(name.lastIndexOf('-') + 1);
@@ -77,47 +40,23 @@ export interface ModelProto {
   /** Centred, scaled holder; clone it per ship. */
   holder: THREE.Group;
   meta: ModelMeta;
-  /** Rotation that turns the model to face +x (or lie flat). */
+  /** Yaw of a model that lies flat (see `flat`); none for the rest. */
   turn: THREE.Quaternion;
   /** Engine nozzles in the turned holder's space. */
   nozzles: THREE.Vector3[];
   reach: Reach;
 }
 
-const loader = new OBJLoader();
 const cache = new Map<string, Promise<ModelProto>>();
-const warned = new Set<string>();
 
-function standIn(kind: ModelMeta['stand']): THREE.Object3D {
+/** An Orbital: a flat ring with a hub and four spokes. */
+function buildOrbital(): THREE.Object3D {
   const mat = new THREE.MeshStandardMaterial();
   const g = new THREE.Group();
-  if (kind === 'ring') {
-    g.add(new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.1, 8, 32).rotateX(Math.PI / 2), mat));
-    g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.16, 16), mat));
-    for (const a of [0, Math.PI / 2]) g.add(new THREE.Mesh(new THREE.BoxGeometry(1, 0.06, 0.08).rotateY(a), mat));
-  } else {
-    // A low pyramid pointing +x: wider and flatter for 'wedge', longer for 'long'.
-    const r = kind === 'wedge' ? 0.42 : 0.3;
-    g.add(new THREE.Mesh(new THREE.ConeGeometry(r, 1, 4).rotateY(Math.PI / 4).rotateZ(-Math.PI / 2).scale(1, 0.4, 1), mat));
-    g.add(new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, r * 1.1).translate(-0.48, 0, 0), mat));
-  }
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.1, 8, 32).rotateX(Math.PI / 2), mat));
+  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.16, 16), mat));
+  for (const a of [0, Math.PI / 2]) g.add(new THREE.Mesh(new THREE.BoxGeometry(1, 0.06, 0.08).rotateY(a), mat));
   return g;
-}
-
-async function fetchObj(file: string): Promise<THREE.Object3D | null> {
-  try {
-    const res = await fetch(`${import.meta.env.BASE_URL}models/${file}`);
-    const text = res.ok ? await res.text() : '';
-    // A dev server answers unknown paths with index.html: only accept what looks like an OBJ.
-    if (!/^v\s/m.test(text) || text.trimStart().startsWith('<')) throw new Error('not found');
-    return loader.parse(text.replace(/^l .*$/gm, ''));
-  } catch {
-    if (!warned.has(file)) {
-      warned.add(file);
-      console.warn(`Model ${file} not found under /models/ (run \`npm run models\`); using another shape.`);
-    }
-    return null;
-  }
 }
 
 /** Rearmost slice of the hull (model turned to face +x), as one or two nozzle points. */
@@ -151,39 +90,22 @@ export function reachOf(verts: THREE.Vector3[], nozzles: THREE.Vector3[], len: n
   return reach;
 }
 
-/** The rotation that turns a model's forward to +x and its up to +y. */
-function facing({ fwd, up = [0, 1, 0] }: Pick<ModelMeta, 'fwd' | 'up'>): THREE.Quaternion {
-  const x = new THREE.Vector3(...fwd).normalize(), y = new THREE.Vector3(...up).normalize();
-  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))).invert();
-}
-
+/** A model by name: "orion-cruiser", or the type alone for Terran and neutral ships and for what a species has none of its own of. */
 export function loadModel(name: string): Promise<ModelProto> {
   let p = cache.get(name);
   if (!p) {
     p = (async () => {
-      const type = typeOf(name), build = name in SHIPS ? SHIPS[name] : undefined;
-      const own: Pick<ModelMeta, 'fwd' | 'up'> | undefined = build ? { fwd: R } : SPECIES_MODELS[name];
-      if (!own && type !== name) return loadModel(type);
-      const base = MODELS[type] ?? MODELS.interceptor;
-      const meta0: ModelMeta = own ? { ...base, file: build ? null : `${name}.obj`, build, flat: undefined, ...own } : base;
-      const obj = (meta0.file && (await fetchObj(meta0.file))) || meta0.build?.() || null;
-      if (own && !obj) return loadModel(type);
-      const meta: ModelMeta = obj ? meta0 : { ...meta0, fwd: [1, 0, 0] };
-      const model = obj ?? standIn(meta0.stand);
-      // The slimmed files have no normals: smooth curves, but keep edges sharp.
-      if (own && !build) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry = toCreasedNormals(o.geometry, 0.6)));
+      const type = typeOf(name);
+      if (!(name in BUILD) && type !== name) return loadModel(type);
+      const meta = MODELS[type], model = BUILD[name]();
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       model.position.sub(box.getCenter(new THREE.Vector3()));
       const holder = new THREE.Group();
       holder.add(model);
-      const k = meta.len / Math.max(size.x, size.z, own ? size.y : 0);
+      const k = meta.len / Math.max(size.x, size.y, size.z);
       holder.scale.setScalar(k);
-      const turn = meta.flat !== undefined
-        ? new THREE.Quaternion().setFromEuler(new THREE.Euler(0, THREE.MathUtils.degToRad(meta.flat), 0))
-        : own
-          ? facing(own)
-          : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
+      const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, THREE.MathUtils.degToRad(meta.flat ?? 0), 0));
       const placed = (v: THREE.Vector3) => v.add(model.position).multiplyScalar(k).applyQuaternion(turn);
       // Sampled vertices in the holder's space, turned, for finding the engine nozzles and the reach.
       const verts: THREE.Vector3[] = [];

@@ -9,8 +9,8 @@ chance with optimal play from both sides. See `docs/specs/` for the design and t
 
 ```sh
 npm install
-npm run models   # copy the TTS ship models into public/models/, and download the other species' ships (personal use only, gitignored)
 npm run dev      # http://localhost:5173
+npm run build    # into dist/; fails if a models/ folder of old mod files is in it
 npm test         # unit tests, including a Monte Carlo cross-check
 BENCH=1 npx vitest run tests/bench.test.ts --silent=false   # timings
 ```

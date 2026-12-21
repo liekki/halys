@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { loadModel, SPECIES_MODELS } from '../src/scene/models';
+import { loadModel } from '../src/scene/models';
 import { SHIPS } from '../src/scene/ships';
 
 /** Lopsided on purpose, like their miniatures. */
-const UNEVEN = ['magellan-cruiser', 'magellan-starbase'];
+const UNEVEN = ['magellan-cruiser', 'magellan-starbase', 'lyra-cruiser', 'guardian'];
 
 const geometryOf = (name: string) => {
   const found: THREE.BufferGeometry[] = [];
@@ -38,8 +38,7 @@ describe.each(Object.keys(SHIPS))('%s, built in code', (name) => {
     expect(g.boundingBox!.max.z).toBeCloseTo(-g.boundingBox!.min.z, 5);
   });
 
-  it('replaces the loaded model, at the length of its type, engines astern', async () => {
-    expect(SPECIES_MODELS[name]).toBeUndefined();
+  it('loads at the length of its type, engines astern', async () => {
     const m = await loadModel(name);
     const size = new THREE.Box3().setFromObject(m.holder).getSize(new THREE.Vector3());
     expect(Math.max(size.x, size.y, size.z)).toBeCloseTo(m.meta.len, 5);
