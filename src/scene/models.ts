@@ -1,11 +1,12 @@
-// Ship models: OBJ files loaded at runtime from /models/ (gitignored, `npm run models`), or a simple
-// generated stand-in when a file is missing. Each model comes centred and scaled to its length.
+// Ship models: built in code (ships/), else OBJ files loaded at runtime from /models/ (gitignored,
+// `npm run models`), else a simple generated stand-in. Each model comes centred and scaled to its length.
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ELEVATION } from './camera';
 import type { Reach } from './formation';
 import { buildGcds } from './gcds';
+import { SHIPS } from './ships';
 
 export interface ModelMeta {
   /** File under /models/; null = built in code (`build`) or the stand-in. */
@@ -40,7 +41,7 @@ export const MODELS: Record<string, ModelMeta> = {
 };
 
 /**
- * Ships of the other species (`npm run models`): which way each points in its file. They are as long as
+ * Ships of the other species that aren't built in code yet (`npm run models`): which way each points in its file. They are as long as
  * the Terran ship of their type, which also stands in for one that is missing.
  */
 const B: ModelMeta['fwd'] = [0, 0, -1], F: ModelMeta['fwd'] = [0, 0, 1], L: ModelMeta['fwd'] = [-1, 0, 0], R: ModelMeta['fwd'] = [1, 0, 0];
@@ -65,10 +66,6 @@ export const SPECIES_MODELS: Record<string, Pick<ModelMeta, 'fwd' | 'up'>> = {
   'mechanema-cruiser': { fwd: B },
   'mechanema-dreadnought': { fwd: B },
   'mechanema-starbase': { fwd: B },
-  'orion-interceptor': { fwd: F },
-  'orion-cruiser': { fwd: B },
-  'orion-dreadnought': { fwd: B },
-  'orion-starbase': { fwd: B },
   'exiles-interceptor': { fwd: R },
   'exiles-cruiser': { fwd: F },
   'exiles-dreadnought': { fwd: B },
@@ -181,16 +178,17 @@ export function loadModel(name: string): Promise<ModelProto> {
   let p = cache.get(name);
   if (!p) {
     p = (async () => {
-      const type = typeOf(name), own = SPECIES_MODELS[name];
+      const type = typeOf(name), build = name in SHIPS ? SHIPS[name] : undefined;
+      const own: Pick<ModelMeta, 'fwd' | 'up'> | undefined = build ? { fwd: R } : SPECIES_MODELS[name];
       if (!own && type !== name) return loadModel(type);
       const base = MODELS[type] ?? MODELS.interceptor;
-      const meta0: ModelMeta = own ? { ...base, file: `${name}.obj`, flat: undefined, level: undefined, ...own } : base;
+      const meta0: ModelMeta = own ? { ...base, file: build ? null : `${name}.obj`, build, flat: undefined, level: undefined, ...own } : base;
       const obj = (meta0.file && (await fetchObj(meta0.file))) || meta0.build?.() || null;
       if (own && !obj) return loadModel(type);
       const meta: ModelMeta = obj ? meta0 : { ...meta0, fwd: [1, 0, 0] };
       const model = obj ?? standIn(meta0.stand);
       // The slimmed files have no normals: smooth curves, but keep edges sharp.
-      if (own) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry = toCreasedNormals(o.geometry, 0.6)));
+      if (own && !build) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry = toCreasedNormals(o.geometry, 0.6)));
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       model.position.sub(box.getCenter(new THREE.Vector3()));

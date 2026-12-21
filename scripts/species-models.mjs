@@ -5,14 +5,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
 
-/** Species id -> the mod's folder. Terrans use the main models. */
+/** Species id -> the mod's folder. Terrans use the main models; species built in code (src/scene/ships) aren't listed. */
 const FACTIONS = {
   eridani: 'Eridani Empire Faction',
   hydran: 'Hydran Progress Faction',
   planta: 'Planta Faction',
   draco: 'Descendants of Draco Faction',
   mechanema: 'Mechanema Faction',
-  orion: 'Orion Hegemony Faction',
   exiles: 'The Exiles Faction',
   rho_indi: 'Rho Indi Syndicate',
   magellan: 'Wardens of Magellan Faction',
