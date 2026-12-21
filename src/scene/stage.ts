@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { frame, shipsOf, type View } from './camera';
 import { layoutFleet } from './formation';
 import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, SIDES, type Look, type Post, type Rig } from './lighting';
-import { loadModel, MODELS } from './models';
+import { loadModel, MODELS, PLUME } from './models';
 import { hull, inside, silhouettePath, type Zone } from './outline';
 
 export interface FleetSpec {
@@ -96,7 +96,7 @@ export class Stage {
       const plumeMat = plumeMaterial(side.glow);
       const groups = spec.groups.filter((g) => g.count > 0);
       const placed = layoutFleet(
-        groups.map((g) => ({ key: g.key, count: g.count, len: MODELS[g.model].len, still: !!MODELS[g.model].still, clear: MODELS[g.model].clear })),
+        groups.map((g) => ({ key: g.key, count: g.count, len: MODELS[g.model].len, still: !!MODELS[g.model].still, reach: protos.get(g.model)!.reach })),
       );
       for (const pg of placed) {
         const g = groups.find((x) => x.key === pg.key)!;
@@ -130,7 +130,7 @@ export class Stage {
             squad.add(core);
             const plume = new THREE.Mesh(plumeGeo, plumeMat);
             plume.position.copy(at);
-            plume.scale.set(len * 0.4, len * 0.045, len * 0.045);
+            plume.scale.set(len * PLUME, len * 0.045, len * 0.045);
             plume.userData = { glow: true, ship };
             squad.add(plume);
           }

@@ -1,15 +1,19 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { frame, type View } from '../src/scene/camera';
 import { layoutFleet } from '../src/scene/formation';
-import { MODELS } from '../src/scene/models';
+import { loadModel, MODELS, PLUME, type ModelProto } from '../src/scene/models';
 
 type Counts = Record<string, number>;
+
+// No OBJ files here: ships are the stand-ins, and the GCDS its real model.
+vi.spyOn(console, 'warn').mockImplementation(() => {});
+const PROTOS: Record<string, ModelProto> = Object.fromEntries(await Promise.all(Object.keys(MODELS).map(async (k) => [k, await loadModel(k)])));
 
 /** A fleet of boxes as long as the real models. */
 function fleet(counts: Counts) {
   const f = new THREE.Group();
-  for (const g of layoutFleet(Object.entries(counts).map(([key, count]) => ({ key, count, len: MODELS[key].len, still: !!MODELS[key].still, clear: MODELS[key].clear })))) {
+  for (const g of layoutFleet(Object.entries(counts).map(([key, count]) => ({ key, count, len: MODELS[key].len, still: !!MODELS[key].still, reach: PROTOS[key].reach })))) {
     const squad = new THREE.Group();
     const len = MODELS[g.key].len;
     for (const s of g.ships) {
@@ -71,4 +75,42 @@ describe.each(Object.entries(VIEWS))('framing: %s', (_, view) => {
     // Centred in the clear band.
     expect(Math.min(ba.y0, bd.y0) - view.top).toBeCloseTo(view.H - view.bottom - Math.max(ba.y1, bd.y1), 0);
   });
+});
+
+/** The real ships, or stand-ins, with a line for each exhaust plume. */
+function rows(counts: Counts) {
+  const f = new THREE.Group();
+  for (const g of layoutFleet(Object.entries(counts).map(([key, count]) => ({ key, count, len: MODELS[key].len, still: !!MODELS[key].still, reach: PROTOS[key].reach })))) {
+    const { holder, turn, nozzles, meta } = PROTOS[g.key];
+    const squad = new THREE.Group();
+    for (const s of g.ships) {
+      const ship = holder.clone(true);
+      ship.quaternion.copy(turn);
+      ship.position.set(s.x, 0, s.z);
+      squad.add(ship);
+      for (const n of nozzles) {
+        const plume = new THREE.Mesh(new THREE.BufferGeometry().setFromPoints([n, n.clone().setX(n.x - PLUME * meta.len)]));
+        plume.position.copy(ship.position);
+        plume.userData = { glow: true };
+        squad.add(plume);
+      }
+    }
+    squad.position.set(g.x, 0, g.z);
+    f.add(squad);
+  }
+  return f;
+}
+
+describe.each(Object.entries(VIEWS))('row spacing: %s', (_, view) => {
+  it.each(Object.entries({ ...FLEETS, reported: [{ dreadnought: 1, starbase: 1 }, { gcds: 1 }] as [Counts, Counts] }))(
+    '%s: clear space between adjacent rows, exhaust included',
+    (_, [a, d]) => {
+      const A = rows(a), D = rows(d), camera = new THREE.PerspectiveCamera(26, 1, 0.1, 400);
+      frame(A, D, camera, view);
+      for (const [fleet, attacker] of [[A, true], [D, false]] as const) {
+        const bs = fleet.children.map((s) => bounds(s, camera, view));
+        for (let i = 1; i < bs.length; i++) expect(attacker ? bs[i].y0 - bs[i - 1].y1 : bs[i - 1].y0 - bs[i].y1).toBeGreaterThan(1);
+      }
+    },
+  );
 });

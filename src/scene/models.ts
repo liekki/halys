@@ -2,6 +2,8 @@
 // generated stand-in when a file is missing. Each model comes centred and scaled to its length.
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { ELEVATION } from './camera';
+import type { Reach } from './formation';
 import { buildGcds } from './gcds';
 
 export interface ModelMeta {
@@ -17,11 +19,6 @@ export interface ModelMeta {
   flat?: number;
   /** Degrees about the model's x axis that level a model saved at a slant (with `flat`). */
   level?: number;
-  /**
-   * Extra space in front of its row, in scene units: a deep hull hangs far below the other ships, and
-   * from the camera's angle that part shows in front of it, over the row ahead.
-   */
-  clear?: number;
   /** Stand-in shape. */
   stand: 'wedge' | 'long' | 'ring';
   /** Builds the model in code (no file): used as is, `fwd` included. */
@@ -36,8 +33,11 @@ export const MODELS: Record<string, ModelMeta> = {
   orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: 45, stand: 'ring' },
   ancient: { file: 'Ancient.obj', fwd: [1, 0, 0], len: 1.1, stand: 'wedge' },
   guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
-  gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, clear: 1.1, stand: 'long' },
+  gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, stand: 'long' },
 };
+
+/** Exhaust plume length, in ship lengths. */
+export const PLUME = 0.3;
 
 export interface ModelProto {
   /** Centred, scaled holder; clone it per ship. */
@@ -47,6 +47,7 @@ export interface ModelProto {
   turn: THREE.Quaternion;
   /** Engine nozzles in the turned holder's space. */
   nozzles: THREE.Vector3[];
+  reach: Reach;
 }
 
 const loader = new OBJLoader();
@@ -97,6 +98,22 @@ function findNozzles(verts: THREE.Vector3[], len: number): THREE.Vector3[] {
   return (spread > len * 0.3 ? [pick(0.2), pick(0.8)] : [(zs[0] + zs[zs.length - 1]) / 2]).map((z) => new THREE.Vector3(minX, y, z));
 }
 
+/**
+ * How far a ship reaches ahead and behind on screen, as distances on the battle plane. Seen from the
+ * camera's angle, what is above or below the plane shows further forward or back (which one depends on
+ * the fleet's side, so both count), and the exhaust trails behind the nozzles.
+ */
+export function reachOf(verts: THREE.Vector3[], nozzles: THREE.Vector3[], len: number): Reach {
+  const slant = 1 / Math.tan(ELEVATION);
+  const reach: Reach = { front: 0, back: 0 };
+  for (const v of verts) {
+    reach.front = Math.max(reach.front, v.x + Math.abs(v.y) * slant);
+    reach.back = Math.max(reach.back, -v.x + Math.abs(v.y) * slant);
+  }
+  for (const n of nozzles) reach.back = Math.max(reach.back, -n.x + PLUME * len + Math.abs(n.y) * slant);
+  return reach;
+}
+
 export function loadModel(name: string): Promise<ModelProto> {
   let p = cache.get(name);
   if (!p) {
@@ -115,7 +132,7 @@ export function loadModel(name: string): Promise<ModelProto> {
       const turn = meta.flat !== undefined
         ? new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(meta.level ?? 0), THREE.MathUtils.degToRad(meta.flat), 0, 'YXZ'))
         : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
-      // Sampled vertices in the holder's space, turned, for finding the engine nozzles.
+      // Sampled vertices in the holder's space, turned, for finding the engine nozzles and the reach.
       const verts: THREE.Vector3[] = [];
       model.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
@@ -123,7 +140,8 @@ export function loadModel(name: string): Promise<ModelProto> {
         for (let i = 0; i < a.count; i += 3)
           verts.push(new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i)).add(model.position).multiplyScalar(k).applyQuaternion(turn));
       });
-      return { holder, meta, turn, nozzles: meta.still ? [] : findNozzles(verts, meta.len) };
+      const nozzles = meta.still ? [] : findNozzles(verts, meta.len);
+      return { holder, meta, turn, nozzles, reach: reachOf(verts, nozzles, meta.len) };
     })();
     cache.set(name, p);
   }

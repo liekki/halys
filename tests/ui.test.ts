@@ -4,7 +4,7 @@ import { TEMPLATES } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
-import { SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
+import { ROW_GAP, SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
 import { defaultBattle, groupsOf, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
@@ -40,11 +40,14 @@ describe('formations', () => {
     expect(layoutFleet([...groups].reverse())).toEqual(placed);
   });
 
-  it('leaves extra space in front of a group that asks for it, unless it leads', () => {
-    const deep = { ...g('gcds', 1, 2.8, true), clear: 1.1 };
-    const x = (gs: FleetGroup[]) => layoutFleet(gs).find((p) => p.key === 'gcds')!.x;
-    expect(x([g('an', 1), deep])).toBeCloseTo(x([g('an', 1), { ...deep, clear: 0 }]) - 1.1);
-    expect(x([deep])).toBeCloseTo(0);
+  it('keeps the row gap clear of what the ships reach, not just their length', () => {
+    const dr = { ...g('dr', 2, 1.4), reach: { front: 0.8, back: 1.2 } };
+    const sb = { ...g('sb', 4, 1.25, true), reach: { front: 0.75, back: 0.7 } };
+    const [a, b] = layoutFleet([dr, sb]);
+    const rear = Math.min(...a.ships.map((s) => a.x + s.x)) - dr.reach.back;
+    const front = Math.max(...b.ships.map((s) => b.x + s.x)) + sb.reach.front;
+    expect(rear - front).toBeCloseTo(ROW_GAP);
+    expect(layoutFleet([sb])[0].x).toBeCloseTo(0); // no extra space in front of the leading row
   });
 
   it('skips empty groups, centres each row and keeps rows apart', () => {

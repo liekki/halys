@@ -14,7 +14,7 @@ export interface View {
 }
 
 /** Camera height above the battle plane. High enough that formations read as designed. */
-const ELEVATION = THREE.MathUtils.degToRad(55);
+export const ELEVATION = THREE.MathUtils.degToRad(55);
 /** Space between the two front rows, in scene units. */
 const GAP = 1.4;
 /** Largest scale, in CSS px per scene unit, so a lone ship doesn't fill the screen. */

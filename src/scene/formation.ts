@@ -15,8 +15,14 @@ export const SLOTS: readonly (readonly [number, number])[] = [
   [1.85, 1.2],
 ];
 
-/** Clear space between rows, in scene units. */
-const ROW_GAP = 0.3;
+/** Clear space between rows as seen on screen, exhaust included, in scene units. */
+export const ROW_GAP = 0.2;
+
+/** Distances ahead of and behind a ship's centre, in scene units. */
+export interface Reach {
+  front: number;
+  back: number;
+}
 
 export interface FleetGroup {
   key: string;
@@ -25,8 +31,8 @@ export interface FleetGroup {
   len: number;
   /** Immobile (Starbase, Orbital, GCDS): always behind the ships that move. */
   still: boolean;
-  /** Extra space in front of its row, in scene units. */
-  clear?: number;
+  /** How far a ship reaches from its centre as seen on screen (ModelProto.reach); half its length by default. */
+  reach?: Reach;
 }
 
 export interface PlacedGroup {
@@ -47,13 +53,14 @@ export function layoutFleet(groups: FleetGroup[]): PlacedGroup[] {
     .filter((g) => g.count > 0)
     .sort((a, b) => Number(a.still) - Number(b.still) || a.len - b.len || a.key.localeCompare(b.key));
   let back = 0;
-  return rows.map(({ key, count, len, clear = 0 }, i) => {
-    if (i > 0) back += clear;
+  return rows.map(({ key, count, len, reach = { front: len / 2, back: len / 2 } }, i) => {
+    // Where the leader's centre goes. The front row starts at x = 0 by its length alone.
+    const lead = i > 0 ? back + ROW_GAP + reach.front : len / 2;
     const slots = SLOTS.slice(0, count);
     const sides = slots.map(([, side]) => side);
     const mid = (Math.min(...sides) + Math.max(...sides)) / 2;
-    const placed = { key, x: -back, z: -mid * len, ships: slots.map(([b, side]) => ({ x: -(b + 0.5) * len, z: side * len })) };
-    back += (Math.max(...slots.map(([b]) => b)) + 1) * len + ROW_GAP;
+    const placed = { key, x: len / 2 - lead, z: -mid * len, ships: slots.map(([b, side]) => ({ x: -(b + 0.5) * len, z: side * len })) };
+    back = lead + Math.max(...slots.map(([b]) => b)) * len + reach.back;
     return placed;
   });
 }
