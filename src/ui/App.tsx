@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { Battlefield } from '../scene/Battlefield';
-import { glowCss, type Look } from '../scene/lighting';
+import { fleetLooks } from '../scene/looks';
 import { SPECIES } from '../data/blueprints';
 import { countOf, loadBattle, reduce, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
 import { groupInfos, toBattle } from '../state/toBattle';
@@ -36,17 +36,11 @@ export default function App() {
     [sel, state],
   );
 
-  const looks: Record<SideId, Look> = { attacker: 'attacker', defender: state.defender.kind === 'neutral' ? 'neutral' : 'player' };
-  const colors = { attacker: glowCss(looks.attacker), defender: glowCss(looks.defender) };
+  const looks = fleetLooks(state.attacker.species, state.defender.kind === 'neutral' ? null : state.defender.species);
+  const colors = { attacker: looks.attacker.glow, defender: looks.defender.glow };
   const nameOf = (sd: PlayerSide | NeutralSide) => (sd.kind === 'neutral' ? 'Neutrals' : SPECIES.find((x) => x.id === sd.species)!.name);
   const names = { attacker: nameOf(state.attacker), defender: nameOf(state.defender) };
-  const fleets = useMemo(
-    () => ({
-      attacker: { look: 'attacker' as Look, groups: groupInfos(state, 'attacker') },
-      defender: { look: (state.defender.kind === 'neutral' ? 'neutral' : 'player') as Look, groups: groupInfos(state, 'defender') },
-    }),
-    [state],
-  );
+  const groups = useMemo(() => ({ attacker: groupInfos(state, 'attacker'), defender: groupInfos(state, 'defender') }), [state]);
   const built = useMemo(() => toBattle(state), [state]);
   const { status, last } = useSolver(built);
 
@@ -55,8 +49,8 @@ export default function App() {
   return (
     <div className="app">
       <Battlefield
-        attacker={fleets.attacker}
-        defender={fleets.defender}
+        attacker={{ look: looks.attacker, groups: groups.attacker }}
+        defender={{ look: looks.defender, groups: groups.defender }}
         selected={sel}
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}

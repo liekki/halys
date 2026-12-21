@@ -12,7 +12,7 @@ export interface GroupInfo {
   name: string;
   /** "8× Interceptors". */
   label: string;
-  /** Model to show: a ship type or a neutral base id. */
+  /** Model to show: a ship type (Terran), "species-type", or a neutral base id. */
   model: string;
   profile: CombatProfile;
   neutral: boolean;
@@ -36,7 +36,7 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
         count,
         name,
         label: `${count}× ${plural(name, count)}`,
-        model: bp.shipType,
+        model: sd.species === 'terran' ? bp.shipType : `${sd.species}-${bp.shipType}`,
         profile: toProfile(bp),
         neutral: false,
       };

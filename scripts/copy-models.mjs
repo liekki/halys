@@ -1,11 +1,14 @@
 // Copies the TTS ship models and neutral tile images (personal use only, never committed or
-// published) from resources/reference/ into public/models/, which is gitignored.
+// published) from resources/reference/ into public/models/, which is gitignored,
+// and fetches the per-species ships. Another reference folder can be given as an argument (a git
+// worktree has none of its own).
 import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { speciesModels } from './species-models.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ref = join(root, 'resources/reference');
+const ref = process.argv[2] ?? join(root, 'resources/reference');
 const out = join(root, 'public/models');
 
 // [source under resources/reference, file name in public/models]
@@ -34,3 +37,5 @@ for (const [from, to] of FILES) {
   console.log(`copied   ${from} -> public/models/${to}`);
 }
 if (missing) console.log(`${missing} file(s) missing: those ships use stand-in shapes.`);
+const lacking = await speciesModels(ref, out);
+if (lacking) console.log(`${lacking} species model(s) missing: those ships use the Terran ones.`);

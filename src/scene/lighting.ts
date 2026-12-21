@@ -1,18 +1,11 @@
-// Look of the battlefield: side colours, the fixed light rig, nebula backdrop, engine glows and
+// Look of the battlefield: the fixed light rig, nebula backdrop, engine glows and
 // the post-processing chain.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-
-export type Look = 'attacker' | 'player' | 'neutral';
-export const SIDES: Record<Look, { color: string; glow: number; tint: [number, number, number] }> = {
-  attacker: { color: '#3d8be0', glow: 0x8fd0ff, tint: [40, 110, 220] },
-  player: { color: '#c9553f', glow: 0xffb27a, tint: [220, 80, 50] },
-  neutral: { color: '#8a8f99', glow: 0x9dffe0, tint: [70, 170, 150] },
-};
-export const glowCss = (look: Look) => '#' + new THREE.Color(SIDES[look].glow).getHexString();
+import type { RGB } from './looks';
 
 export function rng(seed: number) {
   return () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1;
@@ -22,7 +15,7 @@ export function rng(seed: number) {
 export const BACKDROP = { w: 2400, h: 900 };
 
 /**
- * Painted nebula, once, at a fixed size (BACKDROP × device pixel ratio, capped): dark base, attacker
+ * Painted nebula, once per pair of fleet colours, at a fixed size (BACKDROP × device pixel ratio, capped): dark base, attacker
  * tint below the centre, defender tint above, soft clouds, small dim stars (they must not compete with
  * the ships). It is shown 1:1 in pixels, centred (see `fitBackdrop`), so it never stretches with the window.
  *
@@ -30,7 +23,7 @@ export const BACKDROP = { w: 2400, h: 900 };
  * not painted as canvas gradients: GPU-rasterised canvas gradients carry a fixed dither pattern, and
  * stacking a hundred of them adds it up into visible stripes on some machines.
  */
-export function nebula(defTint: [number, number, number], seed: number, dpr: number): THREE.CanvasTexture {
+export function nebula(att: RGB, def: RGB, seed: number, dpr: number): THREE.CanvasTexture {
   const k = Math.min(dpr, 4096 / BACKDROP.w); // texture px per CSS px
   const W = Math.round(BACKDROP.w * k), H = Math.round(BACKDROP.h * k);
   const buf = new Float32Array(W * H * 3);
@@ -53,7 +46,7 @@ export function nebula(defTint: [number, number, number], seed: number, dpr: num
   };
   // Design units are CSS px, origin at the centre; the main composition sits in the middle 600×640.
   const X = (x: number) => W / 2 + x * k, Y = (y: number) => H / 2 + y * k;
-  const att = SIDES.attacker.tint, def = defTint, halo = [200, 220, 255];
+  const halo = [200, 220, 255];
   blob(X(-90), Y(240), 420 * k, att, 0.2);
   blob(X(90), Y(-240), 420 * k, def, 0.17);
   const r = rng(seed);
@@ -117,7 +110,7 @@ export function fitBackdrop(t: THREE.Texture, W: number, H: number) {
 
 /** Exhaust plume: a cone along -x, alpha fading toward the tail and the rim, additive. */
 export const plumeGeo = new THREE.ConeGeometry(1, 1, 20, 1, true).rotateZ(Math.PI / 2).translate(-0.5, 0, 0);
-export function plumeMaterial(color: number) {
+export function plumeMaterial(color: string) {
   // centroid: without it, values extrapolate at anti-aliased edges and show up as bright specks.
   return new THREE.ShaderMaterial({
     uniforms: { color: { value: new THREE.Color(color) } },

@@ -2,6 +2,7 @@
 // generated stand-in when a file is missing. Each model comes centred and scaled to its length.
 import * as THREE from 'three';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ELEVATION } from './camera';
 import type { Reach } from './formation';
 import { buildGcds } from './gcds';
@@ -11,7 +12,9 @@ export interface ModelMeta {
   file: string | null;
   /** Forward direction in model space. */
   fwd: [number, number, number];
-  /** Length in scene units. */
+  /** Upward direction in model space, where it isn't +y. */
+  up?: [number, number, number];
+  /** Longest side in scene units. */
   len: number;
   /** Doesn't move: rearmost row, no exhaust. */
   still?: boolean;
@@ -35,6 +38,57 @@ export const MODELS: Record<string, ModelMeta> = {
   guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
   gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, stand: 'long' },
 };
+
+/**
+ * Ships of the other species (`npm run models`): which way each points in its file. They are as long as
+ * the Terran ship of their type, which also stands in for one that is missing.
+ */
+const B: ModelMeta['fwd'] = [0, 0, -1], F: ModelMeta['fwd'] = [0, 0, 1], L: ModelMeta['fwd'] = [-1, 0, 0], R: ModelMeta['fwd'] = [1, 0, 0];
+export const SPECIES_MODELS: Record<string, Pick<ModelMeta, 'fwd' | 'up'>> = {
+  'eridani-interceptor': { fwd: B },
+  'eridani-cruiser': { fwd: B },
+  'eridani-dreadnought': { fwd: B },
+  'eridani-starbase': { fwd: B },
+  'hydran-interceptor': { fwd: B },
+  'hydran-cruiser': { fwd: B },
+  'hydran-dreadnought': { fwd: B },
+  'hydran-starbase': { fwd: B },
+  'planta-interceptor': { fwd: F },
+  'planta-cruiser': { fwd: B },
+  'planta-dreadnought': { fwd: B },
+  'planta-starbase': { fwd: B },
+  'draco-interceptor': { fwd: F },
+  'draco-cruiser': { fwd: B },
+  'draco-dreadnought': { fwd: B },
+  'draco-starbase': { fwd: B },
+  'mechanema-interceptor': { fwd: F },
+  'mechanema-cruiser': { fwd: B },
+  'mechanema-dreadnought': { fwd: B },
+  'mechanema-starbase': { fwd: B },
+  'orion-interceptor': { fwd: F },
+  'orion-cruiser': { fwd: B },
+  'orion-dreadnought': { fwd: B },
+  'orion-starbase': { fwd: B },
+  'exiles-interceptor': { fwd: R },
+  'exiles-cruiser': { fwd: F },
+  'exiles-dreadnought': { fwd: B },
+  'rho_indi-interceptor': { fwd: B },
+  'rho_indi-cruiser': { fwd: L },
+  'rho_indi-starbase': { fwd: B },
+  'magellan-interceptor': { fwd: F },
+  'magellan-cruiser': { fwd: F },
+  'magellan-dreadnought': { fwd: F },
+  'magellan-starbase': { fwd: B },
+  'lyra-interceptor': { fwd: L },
+  // A thin, tall hull: rolled halfway onto its side, so it shows from above.
+  'lyra-cruiser': { fwd: L, up: [0, 1, 1] },
+  // Stands upright in its file: laid down along its heading.
+  'lyra-dreadnought': { fwd: [0, 1, 0], up: L },
+  'lyra-starbase': { fwd: B },
+};
+
+/** The ship type (or neutral) a model name stands for: "orion-cruiser" -> "cruiser". */
+const typeOf = (name: string) => name.slice(name.lastIndexOf('-') + 1);
 
 /** Exhaust plume length, in ship lengths. */
 export const PLUME = 0.3;
@@ -80,7 +134,7 @@ async function fetchObj(file: string): Promise<THREE.Object3D | null> {
   } catch {
     if (!warned.has(file)) {
       warned.add(file);
-      console.warn(`Model ${file} not found under /models/ (run \`npm run models\`); using a stand-in.`);
+      console.warn(`Model ${file} not found under /models/ (run \`npm run models\`); using another shape.`);
     }
     return null;
   }
@@ -95,7 +149,10 @@ function findNozzles(verts: THREE.Vector3[], len: number): THREE.Vector3[] {
   const y = rear.reduce((t, v) => t + v.y, 0) / rear.length;
   const spread = zs[zs.length - 1] - zs[0];
   const pick = (f: number) => zs[Math.floor(f * (zs.length - 1))];
-  return (spread > len * 0.3 ? [pick(0.2), pick(0.8)] : [(zs[0] + zs[zs.length - 1]) / 2]).map((z) => new THREE.Vector3(minX, y, z));
+  // Two tails close together: one flame between them would float in the gap.
+  const mid = (zs[0] + zs[zs.length - 1]) / 2;
+  const split = spread > len * 0.08 && !zs.some((z) => Math.abs(z - mid) < spread * 0.2);
+  return (spread > len * 0.3 || split ? [pick(0.2), pick(0.8)] : [mid]).map((z) => new THREE.Vector3(minX, y, z));
 }
 
 /**
@@ -114,24 +171,38 @@ export function reachOf(verts: THREE.Vector3[], nozzles: THREE.Vector3[], len: n
   return reach;
 }
 
+/** The rotation that turns a model's forward to +x and its up to +y. */
+function facing({ fwd, up = [0, 1, 0] }: Pick<ModelMeta, 'fwd' | 'up'>): THREE.Quaternion {
+  const x = new THREE.Vector3(...fwd).normalize(), y = new THREE.Vector3(...up).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, x.clone().cross(y))).invert();
+}
+
 export function loadModel(name: string): Promise<ModelProto> {
   let p = cache.get(name);
   if (!p) {
     p = (async () => {
-      const meta0 = MODELS[name] ?? MODELS.interceptor;
+      const type = typeOf(name), own = SPECIES_MODELS[name];
+      if (!own && type !== name) return loadModel(type);
+      const base = MODELS[type] ?? MODELS.interceptor;
+      const meta0: ModelMeta = own ? { ...base, file: `${name}.obj`, flat: undefined, level: undefined, ...own } : base;
       const obj = (meta0.file && (await fetchObj(meta0.file))) || meta0.build?.() || null;
+      if (own && !obj) return loadModel(type);
       const meta: ModelMeta = obj ? meta0 : { ...meta0, fwd: [1, 0, 0] };
       const model = obj ?? standIn(meta0.stand);
+      // The slimmed files have no normals: smooth curves, but keep edges sharp.
+      if (own) model.traverse((o) => o instanceof THREE.Mesh && (o.geometry = toCreasedNormals(o.geometry, 0.6)));
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       model.position.sub(box.getCenter(new THREE.Vector3()));
       const holder = new THREE.Group();
       holder.add(model);
-      const k = meta.len / Math.max(size.x, size.z);
+      const k = meta.len / Math.max(size.x, size.z, own ? size.y : 0);
       holder.scale.setScalar(k);
       const turn = meta.flat !== undefined
         ? new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(meta.level ?? 0), THREE.MathUtils.degToRad(meta.flat), 0, 'YXZ'))
-        : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
+        : own
+          ? facing(own)
+          : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
       // Sampled vertices in the holder's space, turned, for finding the engine nozzles and the reach.
       const verts: THREE.Vector3[] = [];
       model.traverse((o) => {

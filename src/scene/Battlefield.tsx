@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
 import { Fingerprint } from '../ui/board/Fingerprint';
-import { glowCss, type Look } from './lighting';
+import type { Look } from './looks';
 import type { View } from './camera';
 import { Stage, type FleetSpec, type StageLayout } from './stage';
 
@@ -159,7 +159,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           {(['attacker', 'defender'] as const).map((side) => {
             const f = side === 'attacker' ? attacker : defender;
             return (
-              <div key={side} className="flat-side" style={{ '--c': glowCss(f.look) } as React.CSSProperties}>
+              <div key={side} className="flat-side" style={{ '--c': f.look.glow } as React.CSSProperties}>
                 {f.groups.map((g) => (
                   <button key={g.ref.key} className={'flat-group' + (sameRef(g.ref, selected) ? ' sel' : '')} onClick={() => onSelect(sameRef(g.ref, selected) ? null : g.ref)}>
                     <b>{g.count}×</b>
@@ -203,7 +203,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           const box = layout.groups.find((x) => x.key === k)?.box;
           if (!box || g.count === 0) return null;
           const look = g.ref.side === 'attacker' ? attacker.look : defender.look;
-          return <Label key={k} g={g} box={box} W={W} H={H} color={glowCss(look)} hot={k === hover || k === selKey} />;
+          return <Label key={k} g={g} box={box} W={W} H={H} color={look.glow} hot={k === hover || k === selKey} />;
         })}
       {layout && (
         <>

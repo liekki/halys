@@ -3,8 +3,9 @@
 import * as THREE from 'three';
 import { frame, shipsOf, type View } from './camera';
 import { layoutFleet } from './formation';
-import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, SIDES, type Look, type Post, type Rig } from './lighting';
-import { loadModel, MODELS, PLUME } from './models';
+import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, type Post, type Rig } from './lighting';
+import type { Look } from './looks';
+import { loadModel, PLUME } from './models';
 import { hull, inside, silhouettePath, type Zone } from './outline';
 
 export interface FleetSpec {
@@ -53,7 +54,8 @@ export class Stage {
   private W = 1;
   private H = 1;
   private bgKey = '';
-  private look: Look = 'neutral';
+  /** Nebula colours: attacker's, defender's. */
+  private tints: [Look['tint'], Look['tint']] | null = null;
   private mask: THREE.WebGLRenderTarget | null = null;
   private white = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide });
   private outlines = new Map<string, string>();
@@ -86,17 +88,17 @@ export class Stage {
     this.squads = [];
     this.outlines.clear();
 
-    this.look = defender.look;
+    this.tints = [attacker.look.tint, defender.look.tint];
     this.setSize(view.W, view.H);
 
     const build = (spec: FleetSpec, seed: number, isAttacker: boolean) => {
-      const side = SIDES[spec.look];
+      const side = spec.look;
       const fleet = new THREE.Group();
       const jit = rng(seed);
       const plumeMat = plumeMaterial(side.glow);
       const groups = spec.groups.filter((g) => g.count > 0);
       const placed = layoutFleet(
-        groups.map((g) => ({ key: g.key, count: g.count, len: MODELS[g.model].len, still: !!MODELS[g.model].still, reach: protos.get(g.model)!.reach })),
+        groups.map((g) => ({ key: g.key, count: g.count, len: protos.get(g.model)!.meta.len, still: !!protos.get(g.model)!.meta.still, reach: protos.get(g.model)!.reach })),
       );
       for (const pg of placed) {
         const g = groups.find((x) => x.key === pg.key)!;
@@ -181,11 +183,11 @@ export class Stage {
       this.mask = new THREE.WebGLRenderTarget(Math.round(W * dpr), Math.round(H * dpr));
       this.outlines.clear();
     }
-    // The backdrop is painted once per look; a resize only changes which part of it shows.
-    const bgKey = `${this.look}@${dpr}`;
-    if (this.bgKey !== bgKey) {
+    // The backdrop is painted once per pair of colours; a resize only changes which part of it shows.
+    const bgKey = `${this.tints}@${dpr}`;
+    if (this.tints && this.bgKey !== bgKey) {
       (this.scene.background as THREE.Texture | null)?.dispose();
-      this.scene.background = nebula(SIDES[this.look].tint, 47, dpr);
+      this.scene.background = nebula(...this.tints, 47, dpr);
       this.bgKey = bgKey;
     }
     fitBackdrop(this.scene.background as THREE.Texture, W, H);
