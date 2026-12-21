@@ -163,6 +163,38 @@ describe('battle state', () => {
     expect(reduce(s, { type: 'setDefenderKind', kind: 'neutral' }).defender.kind).toBe('neutral');
   });
 
+  it('keeps each kind of defender while the other is in play', () => {
+    let s = reduce(defaultBattle(), { type: 'addGroup', side: 'defender', key: 'gcds' });
+    s = reduce(s, { type: 'addGroup', side: 'defender', key: 'guardian' });
+    s = reduce(s, { type: 'setCount', ref: def('guardian'), count: 0 });
+    s = reduce(s, { type: 'setSpecies', side: 'defender', species: 'orion' });
+    expect(s.defender).toMatchObject({ kind: 'player', species: 'orion' });
+    s = reduce(s, { type: 'addGroup', side: 'defender', key: 'cruiser' });
+    s = reduce(s, { type: 'setPart', ref: def('cruiser'), slot: 0, part: 'plasma_cannon' });
+    const orion = s.defender;
+
+    s = loadBattle(JSON.stringify(reduce(s, { type: 'setDefenderKind', kind: 'neutral' })));
+    expect(groupsOf(s, 'defender').map((g) => [g.ref.key, g.count])).toEqual([['ancient', 2], ['gcds', 1]]); // the emptied group is gone
+
+    s = reduce(s, { type: 'setSpecies', side: 'defender', species: 'orion' });
+    expect(s.defender).toEqual(orion);
+    // Another species keeps the ships but starts from its own boards.
+    s = reduce(reduce(s, { type: 'setDefenderKind', kind: 'neutral' }), { type: 'setSpecies', side: 'defender', species: 'draco' });
+    expect(count(s, 'defender', 'cruiser')).toBe(1);
+    expect(s.defender.kind === 'player' && s.defender.blueprints.cruiser!.slots).toEqual(newBlueprint('draco', 'cruiser').slots);
+  });
+
+  it('drops a broken benched fleet without losing the battle, and forgets it on reset', () => {
+    const s = reduce(defaultBattle(), { type: 'setSpecies', side: 'defender', species: 'orion' });
+    const loaded = loadBattle(JSON.stringify({ ...s, benched: { kind: 'neutral', groups: [{ neutralId: 'nope', count: 1 }] } }));
+    expect(loaded.defender).toEqual(s.defender);
+    expect(loaded.benched).toBeUndefined();
+    const fresh = reduce(s, { type: 'reset' });
+    expect(fresh.defender).toEqual(defaultBattle().defender);
+    expect(fresh.benched).toBeUndefined();
+    expect(reduce(s, { type: 'setSpecies', side: 'defender', species: 'nope' })).toBe(s);
+  });
+
   it('round-trips through storage and ignores old or broken saves', () => {
     const s = reduce(defaultBattle(), { type: 'setCount', ref: att('interceptor'), count: 5 });
     expect(loadBattle(JSON.stringify(s))).toEqual(s);

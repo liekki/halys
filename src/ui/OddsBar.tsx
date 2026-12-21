@@ -1,8 +1,10 @@
 // The header over the top of the battlefield: the lower fleet's win odds in the top-left corner, the
 // upper fleet's in the top-right, the wordmark between them, and the split as a glowing hairline along
 // the top edge. A draw (both fleets destroyed, Rift weapons only) is the dotted gap left between the
-// two fills; the odds sheet gives its number. The whole header opens the odds sheet.
+// two fills; the odds sheet gives its number. The header opens the odds sheet, except the name under
+// each fleet's odds, which opens that fleet's settings (species, neutral or player).
 import type { BattleResult } from '../combat/types';
+import type { SideId } from '../state/battle';
 import type { SolveStatus } from './useSolver';
 
 export const pct = (p: number) => (p * 100).toFixed(p > 0.9995 || p < 0.0005 ? 2 : p > 0.995 || p < 0.005 ? 1 : 0) + '%';
@@ -12,10 +14,13 @@ interface Props {
   /** Last finished result, shown dimmed while a new one solves. */
   last: BattleResult | null;
   colors: { attacker: string; defender: string };
+  /** Who each fleet belongs to: a species, or "Neutrals". */
+  names: Record<SideId, string>;
   onOpen: () => void;
+  onSide: (side: SideId) => void;
 }
 
-export function OddsBar({ status, last, colors, onOpen }: Props) {
+export function OddsBar({ status, last, colors, names, onOpen, onSide }: Props) {
   const result = status.kind === 'done' ? status.result : status.kind === 'running' ? last : null;
   const message = status.kind === 'idle' || status.kind === 'error' ? status.message : null;
   const approx = result?.approximate ? '≈' : '';
@@ -25,13 +30,11 @@ export function OddsBar({ status, last, colors, onOpen }: Props) {
     ? `Win odds: lower fleet ${pct(a)}, upper fleet ${pct(d)}${draw > 0.0005 ? `, both destroyed ${pct(draw)}` : ''}. Show details`
     : (message ?? 'Solving');
   return (
-    <button
+    <div
       className={'odds-bar' + (status.kind === 'running' ? ' solving' : '')}
       style={{ '--a': colors.attacker, '--d': colors.defender } as React.CSSProperties}
-      onClick={onOpen}
-      disabled={!result}
-      aria-label={label}
     >
+      <button className="odds-open" onClick={onOpen} disabled={!result} aria-label={label} />
       <span className="odds-hair">
         <i className="fill-a" style={{ width: a * 100 + '%' }} />
         <i className="fill-d" style={{ width: d * 100 + '%' }} />
@@ -42,7 +45,7 @@ export function OddsBar({ status, last, colors, onOpen }: Props) {
           {approx}
           {result ? pct(a) : '…'}
         </b>
-        <small>Lower fleet</small>
+        <Who side="attacker" name={names.attacker} onSide={onSide} />
       </span>
       <span className="odds-mid">
         <span className="brand">SAROS</span>
@@ -53,8 +56,19 @@ export function OddsBar({ status, last, colors, onOpen }: Props) {
           {approx}
           {result ? pct(d) : '…'}
         </b>
-        <small>Upper fleet</small>
+        <Who side="defender" name={names.defender} onSide={onSide} />
       </span>
+    </div>
+  );
+}
+
+function Who({ side, name, onSide }: { side: SideId; name: string; onSide: (side: SideId) => void }) {
+  return (
+    <button className="who" onClick={() => onSide(side)} aria-label={`${side === 'attacker' ? 'Lower' : 'Upper'} fleet: ${name}. Change`}>
+      <span>{name}</span>
+      <svg viewBox="0 0 8 5" aria-hidden>
+        <path d="M1 1l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
     </button>
   );
 }

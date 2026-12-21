@@ -34,6 +34,8 @@ export interface BattleState {
   /** Neutrals always defend, so the attacker is always a player. */
   attacker: PlayerSide;
   defender: PlayerSide | NeutralSide;
+  /** The defender of the other kind, as it was when last switched away from. */
+  benched?: PlayerSide | NeutralSide;
 }
 
 export type SideId = 'attacker' | 'defender';
@@ -126,6 +128,7 @@ export type Action =
   | { type: 'prune' }
   | { type: 'setPart'; ref: GroupRef; slot: number; part: string | null }
   | { type: 'setOutside'; ref: GroupRef; parts: string[] }
+  /** On a neutral defender, also makes it a player. */
   | { type: 'setSpecies'; side: SideId; species: string }
   | { type: 'setDefenderKind'; kind: 'player' | 'neutral' }
   | { type: 'setSideOption'; side: SideId; option: 'antimatterSplitter'; value: boolean }
@@ -155,6 +158,12 @@ function setCountRaw(sd: PlayerSide | NeutralSide, key: string, count: number | 
   const groups = sd.groups.filter((g) => g.neutralId !== key);
   if (count !== undefined) groups.push({ neutralId: key, count });
   return { ...sd, groups };
+}
+
+/** Drops groups left at 0 ships. */
+function withoutEmpty(sd: PlayerSide | NeutralSide): PlayerSide | NeutralSide {
+  if (sd.kind === 'neutral') return { ...sd, groups: sd.groups.filter((g) => g.count > 0) };
+  return { ...sd, counts: Object.fromEntries(Object.entries(sd.counts).filter(([, n]) => n > 0)) };
 }
 
 export function reduce(s: BattleState, a: Action): BattleState {
@@ -192,8 +201,10 @@ export function reduce(s: BattleState, a: Action): BattleState {
         return bp ? { ...sd, blueprints: { ...sd.blueprints, [a.ref.key]: { ...bp, outside: a.parts.slice() } } } : sd;
       });
     case 'setSpecies':
+      if (!SPECIES.some((x) => x.id === a.species)) return s;
+      if (sideOf(s, a.side).kind === 'neutral') return reduce(reduce(s, { type: 'setDefenderKind', kind: 'player' }), a);
       return withPlayer(s, a.side, (sd) => {
-        if (sd.species === a.species || !SPECIES.some((x) => x.id === a.species)) return sd;
+        if (sd.species === a.species) return sd;
         const next = playerSide(a.species, sd.counts);
         // Keep the side from emptying when the new species lacks every ship type it had.
         if (!Object.values(next.counts).some((n) => n > 0)) next.counts = { interceptor: 1 };
@@ -203,7 +214,13 @@ export function reduce(s: BattleState, a: Action): BattleState {
       if (s.defender.kind === a.kind) return s;
       return {
         ...s,
-        defender: a.kind === 'player' ? playerSide('terran', { interceptor: 2 }) : { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] },
+        defender:
+          s.benched?.kind === a.kind
+            ? s.benched
+            : a.kind === 'player'
+              ? playerSide('terran', { interceptor: 2 })
+              : { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] },
+        benched: withoutEmpty(s.defender),
       };
     case 'setSideOption':
       return withPlayer(s, a.side, (sd) =>
@@ -218,23 +235,25 @@ export function reduce(s: BattleState, a: Action): BattleState {
 
 export const STORAGE_KEY = 'eclipse-calc/v2';
 
+/** Whether a saved side can be used. Blueprints saved before their board was corrected restart from the board. */
+function usable(sd: PlayerSide | NeutralSide): boolean {
+  if (sd.kind === 'neutral') return Array.isArray(sd.groups) && sd.groups.every((g) => NEUTRALS.some((n) => n.id === g.neutralId));
+  if (sd.kind !== 'player' || !SPECIES.some((x) => x.id === sd.species) || typeof sd.counts !== 'object' || typeof sd.blueprints !== 'object') return false;
+  for (const t of Object.keys(sd.counts)) if (!sd.blueprints[t as PlayerShip]) return false;
+  for (const [t, bp] of Object.entries(sd.blueprints) as [PlayerShip, Blueprint][])
+    if (bp && bp.slots.length !== templateFor(sd.species, t)?.slots.length) sd.blueprints[t] = newBlueprint(sd.species, t);
+  return true;
+}
+
 /** Reads a saved battle; anything missing, old or malformed gives the default battle. */
 export function loadBattle(raw: string | null): BattleState {
   if (!raw) return defaultBattle();
   try {
     const s = JSON.parse(raw) as BattleState;
     if (s?.version !== 2 || s.attacker?.kind !== 'player' || !s.defender || !s.expansions) return defaultBattle();
-    for (const sd of [s.attacker, s.defender]) {
-      if (sd.kind === 'player') {
-        if (!SPECIES.some((x) => x.id === sd.species) || typeof sd.counts !== 'object' || typeof sd.blueprints !== 'object') return defaultBattle();
-        for (const t of Object.keys(sd.counts)) if (!sd.blueprints[t as PlayerShip]) return defaultBattle();
-        // A blueprint saved before its board was corrected (slot count changed) restarts from the board.
-        for (const [t, bp] of Object.entries(sd.blueprints) as [PlayerShip, Blueprint][])
-          if (bp && bp.slots.length !== templateFor(sd.species, t)?.slots.length) sd.blueprints[t] = newBlueprint(sd.species, t);
-      } else if (sd.kind !== 'neutral' || !Array.isArray(sd.groups) || sd.groups.some((g) => !NEUTRALS.some((n) => n.id === g.neutralId))) {
-        return defaultBattle();
-      }
-    }
+    if (!usable(s.attacker) || !usable(s.defender)) return defaultBattle();
+    // The benched fleet is only a convenience: a broken one is dropped, not the whole battle.
+    if (s.benched && (s.benched.kind === s.defender.kind || !usable(s.benched))) delete s.benched;
     s.expansions = { ...defaultBattle().expansions, ...s.expansions };
     return s;
   } catch {

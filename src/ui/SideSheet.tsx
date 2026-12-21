@@ -1,6 +1,7 @@
-// Fleet settings: species, Antimatter Splitter, Lyra rerolls, player or neutral opponent; plus the
+// Fleet settings: who it is (a species or, for the upper fleet, neutral ships), Antimatter Splitter, Lyra rerolls; plus the
 // global expansion switches and a reset.
 import type { Dispatch } from 'react';
+import { SPECIES } from '../data/blueprints';
 import { sideOf, speciesAvailable, type Action, type BattleState, type SideId } from '../state/battle';
 import { Sheet } from './Sheet';
 
@@ -13,31 +14,26 @@ interface Props {
 
 export function SideSheet({ state, side, dispatch, onClose }: Props) {
   const sd = sideOf(state, side);
-  const species = speciesAvailable(state);
+  // A species whose expansion was since switched off stays listed while it is in use.
+  const offered = speciesAvailable(state);
+  const species = SPECIES.filter((sp) => offered.includes(sp) || (sd.kind === 'player' && sd.species === sp.id));
+  const who = sd.kind === 'player' ? sd.species : 'neutral';
   return (
     <Sheet title={side === 'attacker' ? 'Lower fleet' : 'Upper fleet'} onClose={onClose}>
-      {side === 'defender' && (
-        <div className="seg" role="radiogroup" aria-label="Opponent">
-          {(['player', 'neutral'] as const).map((k) => (
-            <button key={k} role="radio" aria-checked={sd.kind === k} className={sd.kind === k ? 'on' : ''} onClick={() => dispatch({ type: 'setDefenderKind', kind: k })}>
-              {k === 'player' ? 'Player' : 'Neutral ships'}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="who-list" role="radiogroup" aria-label="Who">
+        {[...(side === 'defender' ? [{ id: 'neutral', name: 'Neutral ships' }] : []), ...species].map((x) => (
+          <button
+            key={x.id}
+            role="radio"
+            aria-checked={who === x.id}
+            onClick={() => dispatch(x.id === 'neutral' ? { type: 'setDefenderKind', kind: 'neutral' } : { type: 'setSpecies', side, species: x.id })}
+          >
+            {x.name}
+          </button>
+        ))}
+      </div>
       {sd.kind === 'player' ? (
         <>
-          <label className="field-row">
-            <span>Species</span>
-            <select value={sd.species} onChange={(e) => dispatch({ type: 'setSpecies', side, species: e.target.value })}>
-              {species.some((s) => s.id === sd.species) ? null : <option value={sd.species}>{sd.species}</option>}
-              {species.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
           <p className="muted small">Changing species resets this fleet's blueprints.</p>
           <label className="field-row check">
             <input

@@ -17,8 +17,6 @@ interface Props {
   selected: GroupRef | null;
   onSelect: (ref: GroupRef | null) => void;
   onAdd: (side: SideId) => void;
-  /** Fleet settings (species, opponent…): no button on the battlefield for now. */
-  onSettings?: (side: SideId) => void;
   /** Overlays drawn on the field (the odds bar). */
   children?: ReactNode;
 }

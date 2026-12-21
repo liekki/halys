@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { Battlefield } from '../scene/Battlefield';
 import { glowCss, type Look } from '../scene/lighting';
-import { countOf, loadBattle, reduce, sameRef, STORAGE_KEY, type GroupRef, type PlayerShip, type SideId } from '../state/battle';
+import { SPECIES } from '../data/blueprints';
+import { countOf, loadBattle, reduce, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
 import { groupInfos, toBattle } from '../state/toBattle';
 import { AddSheet } from './AddSheet';
 import { BlueprintPanel } from './BlueprintPanel';
@@ -22,8 +23,9 @@ export default function App() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
-  // A group that no longer exists (species change, reset) can't stay selected.
+  // A group that no longer exists (species change, reset) can't stay selected, even if it comes back.
   const sel = selected && countOf(state, selected) !== undefined ? selected : null;
+  if (selected && !sel) setSelected(null);
 
   /** Selecting another group (or none) dismisses the panel: a group left at 0 ships goes. */
   const select = useCallback(
@@ -36,6 +38,8 @@ export default function App() {
 
   const looks: Record<SideId, Look> = { attacker: 'attacker', defender: state.defender.kind === 'neutral' ? 'neutral' : 'player' };
   const colors = { attacker: glowCss(looks.attacker), defender: glowCss(looks.defender) };
+  const nameOf = (sd: PlayerSide | NeutralSide) => (sd.kind === 'neutral' ? 'Neutrals' : SPECIES.find((x) => x.id === sd.species)!.name);
+  const names = { attacker: nameOf(state.attacker), defender: nameOf(state.defender) };
   const fleets = useMemo(
     () => ({
       attacker: { look: 'attacker' as Look, groups: groupInfos(state, 'attacker') },
@@ -56,9 +60,8 @@ export default function App() {
         selected={sel}
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
-        onSettings={(s) => setSheet({ kind: 'side', side: s })}
       >
-        <OddsBar status={status} last={last?.result ?? null} colors={colors} onOpen={() => setSheet({ kind: 'odds' })} />
+        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })} />
       </Battlefield>
       <section id="editor" className={sel ? '' : 'empty'}>
         {sel && side?.kind === 'player' && (
