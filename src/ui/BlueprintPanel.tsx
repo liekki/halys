@@ -2,7 +2,7 @@
 // ship count; the board with its part tiles; built-in extras and outside parts; the ship's totals.
 import { useCallback, useLayoutEffect, useState, type Dispatch } from 'react';
 import { computeStats, partsOf, requireTemplate } from '../blueprint/stats';
-import { BOARD, layoutFor } from '../data/boardLayout';
+import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { SPECIES } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
@@ -57,6 +57,7 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
 
   const template = requireTemplate(bp);
   const shape = BOARD[bp.shipType];
+  const label = labelOf(bp.species, bp.shipType);
   const cols = layoutFor(template);
   const stats = computeStats(bp);
   const species = SPECIES.find((s) => s.id === bp.species);
@@ -113,11 +114,11 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
   return (
     <div ref={setPanel} className="panel-inner">
       <div className="bp-head">
-        {shape.cost !== undefined && <span className="bp-cost">{shape.cost}</span>}
+        {label && <span className="bp-cost">{label.cost}</span>}
         <span className="bp-name">{SHIP_TYPE_NAMES[bp.shipType].toUpperCase()}</span>
         <span className="bp-class">
-          {shape.cls ? `${shape.cls.toUpperCase()} CLASS · ` : ''}
-          {(species?.name ?? bp.species).toUpperCase()}
+          {label?.cls && <span>{label.cls.toUpperCase()} CLASS</span>}
+          <span>{(species?.name ?? bp.species).toUpperCase()}</span>
         </span>
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>

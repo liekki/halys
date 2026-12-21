@@ -105,7 +105,8 @@ button, input, select { font: inherit; color: inherit; }
 .bp-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: #fff; }
 .bp-cost { flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #b5603c, #6e2f17); border: 2px solid #e9d2c4; display: grid; place-items: center; font: 700 17px 'Saira Extra Condensed', system-ui; box-shadow: 0 0 0 2px #2a1208; }
 .bp-name { font: 700 19px/1 'Oxanium', system-ui; letter-spacing: .01em; white-space: nowrap; }
-.bp-class { font: 600 9.5px 'Oxanium', system-ui; letter-spacing: .03em; opacity: .85; margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bp-class { font: 600 9.5px 'Oxanium', system-ui; letter-spacing: .03em; line-height: 1.25; opacity: .85; white-space: nowrap; min-width: 0; }
+.bp-class span { display: block; overflow: hidden; text-overflow: ellipsis; }
 .count { margin-left: auto; display: flex; align-items: center; flex: none; }
 .count button { flex: none; width: 27px; height: 27px; padding: 0; border: 1.5px solid #e9f1fa; color: #fff; cursor: pointer; display: grid; place-items: center;
   background: radial-gradient(ellipse at 50% 40%, #3a6d9c, #24507a 70%); box-shadow: 0 0 0 1px #0b0f16, 0 0 0 2.5px #e9f1fa66; }

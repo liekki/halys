@@ -1,9 +1,8 @@
 import type { BlueprintTemplate, ShipType, Species } from './types';
 
 // Species list and species modifiers: Rules pp. 26-27, Outcasts and Seekers species pack rules.
-// Slot layouts are only printed on the species boards. The Terran, Eridani and Planta boards are
-// checked against scans of the printed boards (TTS mod art, resources/reference/tts-eclipse/art/
-// player_board_{0,1,2}.jpg); the other species use the standard layout plus their rules modifiers.
+// Slot layouts are only printed on the species boards. Every species is checked against a scan of its
+// board (TTS mod art: the board images linked from resources/reference/tts-community/mod.bin).
 
 export const SPECIES: Species[] = [
   { id: 'terran', name: 'Terrans', expansion: 'base', source: 'Terran species board (scan)' },
@@ -12,7 +11,7 @@ export const SPECIES: Species[] = [
   { id: 'planta', name: 'Planta', expansion: 'base', note: 'Extra computer and energy, one fewer slot, reduced initiative.', source: 'Planta species board (scan)' },
   { id: 'draco', name: 'Descendants of Draco', expansion: 'base', source: 'Rules p. 27' },
   { id: 'mechanema', name: 'Mechanema', expansion: 'base', source: 'Rules p. 27' },
-  { id: 'orion', name: 'Orion Hegemony', expansion: 'base', note: '+1 initiative on every ship; +1/+2/+3 energy on Interceptor/Cruiser/Dreadnought.', source: 'Rules p. 27 (modifiers); initiative values unverified' },
+  { id: 'orion', name: 'Orion Hegemony', expansion: 'base', note: 'Starts with a Gauss Shield and +1 initiative on every ship; +1/+2/+3 energy on Interceptor/Cruiser/Dreadnought.', source: 'Orion species board (scan)' },
   { id: 'exiles', name: 'The Exiles', expansion: 'outcasts', note: 'Orbitals with Exiles population are ships. No Starbases.', source: 'Outcasts rules p. 1' },
   { id: 'rho_indi', name: 'Rho Indi Syndicate', expansion: 'outcasts', note: 'Built-in Gauss Shield; no Dreadnoughts; higher Interceptor/Cruiser initiative.', source: 'Outcasts rules p. 2' },
   { id: 'magellan', name: 'Wardens of Magellan', expansion: 'seekers', source: 'Seekers rules p. 1' },
@@ -107,7 +106,8 @@ export const TEMPLATES: BlueprintTemplate[] = [
   ...build('orion', {
     initiative: { interceptor: 3, cruiser: 2, dreadnought: 1, starbase: 5 },
     energy: { interceptor: 1, cruiser: 2, dreadnought: 3 },
-    source: 'Rules p. 27 (energy; "increased Initiative Bonuses"); values +1 per ship from Luminary, not seen on a board: unverified',
+    fill: { interceptor: 'gauss_shield', cruiser: 'gauss_shield', dreadnought: 'gauss_shield', starbase: 'gauss_shield' },
+    source: BOARD_SCAN('Orion'),
   }),
   ...build('exiles', {
     without: ['starbase'],
@@ -119,7 +119,7 @@ export const TEMPLATES: BlueprintTemplate[] = [
     without: ['dreadnought'],
     initiative: { interceptor: 3, cruiser: 2 },
     extras: { interceptor: ['gauss_shield'], cruiser: ['gauss_shield'], starbase: ['gauss_shield'] },
-    source: 'Outcasts rules p. 2 (Gauss Shields; "increased Initiative Bonuses"); initiative 3/2 from Luminary, not readable in the rules picture: unverified',
+    source: BOARD_SCAN('Rho Indi'),
   }),
   ...build('magellan', { source: STD_RULES('Seekers rules p. 1') }),
   ...build('lyra', { source: STD_RULES('Seekers rules p. 2') }),

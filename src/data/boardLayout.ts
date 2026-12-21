@@ -12,10 +12,6 @@ export interface BoardColumn {
 }
 
 export interface BoardShape {
-  /** Class name printed on the board; absent where there is none (Orbital). */
-  cls?: string;
-  /** Material cost printed on the board. */
-  cost?: number;
   cols: BoardColumn[];
   /** Columns [first x, width] with an indent under them in the outline. */
   notch?: [number, number];
@@ -25,8 +21,6 @@ export interface BoardShape {
 
 export const BOARD: Record<ShipType, BoardShape> = {
   interceptor: {
-    cls: 'Gladius',
-    cost: 3,
     cols: [
       { x: 0, y: 0.8, nodes: ['nuclear_source'] },
       { x: 1, y: 0, nodes: ['ion_cannon', 'nuclear_drive'] },
@@ -34,8 +28,6 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
   cruiser: {
-    cls: 'Pilum',
-    cost: 5,
     notch: [1, 1],
     cols: [
       { x: 0, y: 0.41, nodes: ['electron_computer', 'nuclear_source'] },
@@ -44,8 +36,6 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
   dreadnought: {
-    cls: 'Ballista',
-    cost: 8,
     notch: [1, 2],
     cols: [
       { x: 0, y: 0.41, nodes: ['electron_computer', 'nuclear_source'] },
@@ -55,8 +45,6 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
   starbase: {
-    cls: 'Scutum',
-    cost: 3,
     cols: [
       { x: 0, y: 0, nodes: ['electron_computer', 'hull'] },
       { x: 1, y: 0.5, nodes: [null] },
@@ -72,6 +60,39 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
 };
+
+export interface ShipLabel {
+  /** Class name printed on the board; absent for the Terrans, whose six factions each have their own. */
+  cls?: string;
+  /** Material cost printed on the board. */
+  cost: number;
+}
+
+const STANDARD_COST: Partial<Record<ShipType, number>> = { interceptor: 3, cruiser: 5, dreadnought: 8, starbase: 3 };
+
+/** Class names, and the costs that differ from the standard ones, as printed on each species board (scans). */
+const PRINTED: Record<string, { cls: Partial<Record<ShipType, string>>; cost?: Partial<Record<ShipType, number>> }> = {
+  eridani: { cls: { interceptor: 'Gladius', cruiser: 'Pilum', dreadnought: 'Ballista', starbase: 'Scutum' } },
+  hydran: { cls: { interceptor: 'Advance', cruiser: 'Discovery', dreadnought: 'Achievement', starbase: 'Knowledge' } },
+  planta: { cls: { interceptor: 'Seed', cruiser: 'Leaf', dreadnought: 'Branch', starbase: 'Root' } },
+  draco: { cls: { interceptor: 'Wight', cruiser: 'Banshee', dreadnought: 'Wraith', starbase: 'Revenant' } },
+  mechanema: {
+    cls: { interceptor: 'Gamma', cruiser: 'Beta', dreadnought: 'Alpha', starbase: 'Delta' },
+    cost: { interceptor: 2, cruiser: 4, dreadnought: 7, starbase: 2 },
+  },
+  orion: { cls: { interceptor: 'Contact', cruiser: 'Control', dreadnought: 'Dominate', starbase: 'Protect' } },
+  exiles: { cls: { interceptor: 'Bronze', cruiser: 'Silver', dreadnought: 'Gold', orbital: 'Steel' }, cost: { orbital: 5 } },
+  rho_indi: { cls: { interceptor: 'Privateer', cruiser: 'Corsair', starbase: 'Marauder' }, cost: { interceptor: 4, cruiser: 6, starbase: 4 } },
+  magellan: { cls: { interceptor: 'Mercury', cruiser: 'Xenon', dreadnought: 'Krypton', starbase: 'Rhodium' } },
+  lyra: { cls: { interceptor: 'Satori', cruiser: 'Bodhi', dreadnought: 'Nirvana', starbase: 'Void' } },
+};
+
+/** The class name and cost a species board prints for a ship; undefined if the species has no such ship. */
+export function labelOf(species: string, shipType: ShipType): ShipLabel | undefined {
+  const cost = PRINTED[species]?.cost?.[shipType] ?? STANDARD_COST[shipType];
+  if (cost === undefined || !templateFor(species, shipType)) return undefined;
+  return { cls: PRINTED[species]?.cls[shipType], cost };
+}
 
 export interface LaidColumn {
   x: number;

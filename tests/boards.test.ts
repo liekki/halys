@@ -2,7 +2,7 @@
 // tiles (see the source notes in src/data). Pinned here so they don't drift.
 import { describe, expect, it, test } from 'vitest';
 import { TEMPLATES, templateFor } from '../src/data/blueprints';
-import { layoutFor } from '../src/data/boardLayout';
+import { labelOf, layoutFor } from '../src/data/boardLayout';
 import { defaultBattle, loadBattle, playerSide } from '../src/state/battle';
 import { PART_BY_ID } from '../src/data/parts';
 
@@ -71,9 +71,31 @@ describe('expansion boards', () => {
     for (const t of TEMPLATES) expect(layoutFor(t).flatMap((c) => c.nodes).length, `${t.species} ${t.shipType}`).toBe(t.slots.length);
   });
 
-  test('only Orion and Rho Indi initiative stays unverified', () => {
-    const open = [...new Set(TEMPLATES.filter((t) => /unverified/i.test(t.source)).map((t) => t.species))];
-    expect(open.sort()).toEqual(['orion', 'rho_indi']);
+  test('no blueprint is unverified', () => {
+    expect(TEMPLATES.filter((t) => /unverified/i.test(t.source))).toEqual([]);
+  });
+
+  test('orion: a Gauss Shield in the usual empty slot, and initiative 3/2/1/5', () => {
+    const ships = (['interceptor', 'cruiser', 'dreadnought', 'starbase'] as const).map((s) => templateFor('orion', s)!);
+    expect(ships.map((t) => t.base.initiative)).toEqual([3, 2, 1, 5]);
+    for (const t of ships) {
+      expect(t.slots).not.toContain(null);
+      expect(t.slots.filter((p) => p === 'gauss_shield')).toHaveLength(1);
+    }
+  });
+
+  test('each species has its own class names and costs', () => {
+    expect(labelOf('rho_indi', 'interceptor')).toEqual({ cls: 'Privateer', cost: 4 });
+    expect(labelOf('rho_indi', 'cruiser')).toEqual({ cls: 'Corsair', cost: 6 });
+    expect(labelOf('rho_indi', 'starbase')).toEqual({ cls: 'Marauder', cost: 4 });
+    expect(labelOf('mechanema', 'dreadnought')).toEqual({ cls: 'Alpha', cost: 7 });
+    expect(labelOf('exiles', 'orbital')).toEqual({ cls: 'Steel', cost: 5 });
+    expect(labelOf('terran', 'cruiser')).toEqual({ cls: undefined, cost: 5 });
+    for (const t of TEMPLATES) {
+      const label = labelOf(t.species, t.shipType);
+      expect(label, `${t.species} ${t.shipType}`).toBeDefined();
+      if (t.species !== 'terran') expect(label!.cls, `${t.species} ${t.shipType}`).toBeTruthy();
+    }
   });
 });
 
