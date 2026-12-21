@@ -9,7 +9,7 @@ import { hull, inside, silhouettePath, type Zone } from './outline';
 
 export interface FleetSpec {
   look: Look;
-  groups: { key: string; model: string; count: number; initiative: number }[];
+  groups: { key: string; model: string; count: number }[];
 }
 
 export interface Box {
@@ -96,7 +96,7 @@ export class Stage {
       const plumeMat = plumeMaterial(side.glow);
       const groups = spec.groups.filter((g) => g.count > 0);
       const placed = layoutFleet(
-        groups.map((g) => ({ key: g.key, count: g.count, initiative: g.initiative, len: MODELS[g.model].len, still: !!MODELS[g.model].still })),
+        groups.map((g) => ({ key: g.key, count: g.count, len: MODELS[g.model].len, still: !!MODELS[g.model].still })),
       );
       for (const pg of placed) {
         const g = groups.find((x) => x.key === pg.key)!;

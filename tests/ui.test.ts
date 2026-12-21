@@ -4,7 +4,7 @@ import { TEMPLATES } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
-import { FORMATIONS, STATIC_FORMATIONS, layoutFleet, planRows, type FleetGroup } from '../src/scene/formation';
+import { SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
 import { defaultBattle, groupsOf, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
@@ -12,39 +12,46 @@ import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 const ALL_ON = { outcasts: true, seekers: true, rift: true };
 
 describe('formations', () => {
-  const tables = [...Object.entries(FORMATIONS), ...Object.entries(STATIC_FORMATIONS)];
-  it.each(tables)('%s ships: one slot per ship, none overlapping', (n, slots) => {
-    expect(slots).toHaveLength(Number(n));
-    for (let i = 0; i < slots.length; i++)
-      for (let j = i + 1; j < slots.length; j++) {
-        const [a, b] = [slots[i], slots[j]];
-        expect(Math.hypot(a[0] - b[0], a[1] - b[1]), `${n}: ${i}/${j}`).toBeGreaterThanOrEqual(0.9);
-      }
+  const g = (key: string, count: number, len = 1, still = false): FleetGroup => ({ key, count, len, still });
+  const minGap = (pts: { x: number; z: number }[]) => {
+    let min = Infinity;
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) min = Math.min(min, Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z));
+    return min;
+  };
+
+  it('has a slot for each of 8 ships, none overlapping', () => {
+    expect(SLOTS).toHaveLength(8);
+    expect(minGap(SLOTS.map(([x, z]) => ({ x, z })))).toBeGreaterThanOrEqual(1);
   });
 
-  const g = (key: string, count: number, initiative: number, still = false): FleetGroup => ({ key, count, initiative, len: 1, still });
-
-  it('ranks fastest first, immobile ships last', () => {
-    const rows = planRows([g('sb', 2, 4, true), g('cr', 2, 2), g('in', 3, 3)]);
-    expect(rows.map((r) => r.map((x) => x.group.key))).toEqual([['in'], ['cr'], ['sb']]);
+  it('adding a ship leaves the others in place', () => {
+    for (let n = 1; n < 8; n++) {
+      const [a] = layoutFleet([g('in', n)]);
+      const [b] = layoutFleet([g('in', n + 1)]);
+      expect(b.ships).toHaveLength(n + 1);
+      expect(b.ships.slice(0, n)).toEqual(a.ships);
+    }
   });
 
-  it('never trails a single ship straight behind another single-ship row', () => {
-    const rows = planRows([g('in', 1, 3), g('cr', 1, 2), g('dr', 1, 1)]);
-    expect(rows).toHaveLength(2);
-    expect(rows[1].map((x) => [x.group.key, x.wing])).toEqual([
-      ['cr', false],
-      ['dr', true],
-    ]);
+  it('puts smaller ships in front and immobile ones last, whatever the input order', () => {
+    const groups = [g('sb', 2, 1.25, true), g('dr', 1, 1.4), g('in', 3, 0.8), g('cr', 2, 1.05)];
+    const placed = layoutFleet(groups);
+    expect(placed.map((p) => p.key)).toEqual(['in', 'cr', 'dr', 'sb']);
+    expect(layoutFleet([...groups].reverse())).toEqual(placed);
   });
 
-  it('skips empty groups and lays groups out without overlap', () => {
-    const placed = layoutFleet([g('in', 8, 3), g('cr', 4, 2), g('dr', 0, 1)]);
-    expect(placed.map((p) => p.key)).toEqual(['in', 'cr']);
-    const pts = placed.flatMap((p) => p.ships.map((s) => [p.x + s.x, p.z + s.z]));
-    expect(pts).toHaveLength(12);
-    for (let i = 0; i < pts.length; i++)
-      for (let j = i + 1; j < pts.length; j++) expect(Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])).toBeGreaterThan(0.5);
+  it('skips empty groups, centres each row and keeps rows apart', () => {
+    const placed = layoutFleet([g('in', 8, 0.8), g('cr', 4, 1.05), g('dr', 0, 1.4), g('sb', 2, 1.25, true)]);
+    expect(placed.map((p) => p.key)).toEqual(['in', 'cr', 'sb']);
+    for (const p of placed) {
+      const zs = p.ships.map((s) => p.z + s.z);
+      expect(Math.min(...zs) + Math.max(...zs)).toBeCloseTo(0);
+    }
+    for (let i = 1; i < placed.length; i++) {
+      const rear = Math.min(...placed[i - 1].ships.map((s) => placed[i - 1].x + s.x));
+      const front = Math.max(...placed[i].ships.map((s) => placed[i].x + s.x));
+      expect(rear - front).toBeGreaterThan(1);
+    }
   });
 });
 

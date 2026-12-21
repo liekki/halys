@@ -42,7 +42,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   const specs = useMemo(() => {
     const spec = (f: FleetProps): FleetSpec => ({
       look: f.look,
-      groups: f.groups.map((g) => ({ key: keyOf(g.ref), model: g.model, count: g.count, initiative: g.initiative })),
+      groups: f.groups.map((g) => ({ key: keyOf(g.ref), model: g.model, count: g.count })),
     });
     return { a: spec(attacker), d: spec(defender) };
   }, [attacker, defender]);

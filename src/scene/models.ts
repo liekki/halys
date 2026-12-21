@@ -11,7 +11,7 @@ export interface ModelMeta {
   fwd: [number, number, number];
   /** Length in scene units. */
   len: number;
-  /** Doesn't move: rearmost rank, block formation, no exhaust. */
+  /** Doesn't move: rearmost row, no exhaust. */
   still?: boolean;
   /** Lies flat as on the table, yawed 45° so its arms point diagonally. */
   flat?: boolean;

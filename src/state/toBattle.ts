@@ -1,5 +1,5 @@
 // BattleState -> the solver's input, plus what the UI shows for each group.
-import { computeStats, toProfile } from '../blueprint/stats';
+import { toProfile } from '../blueprint/stats';
 import type { Battle, CombatProfile, Side } from '../combat/types';
 import { NEUTRALS } from '../data/neutrals';
 import { SHIP_TYPE_NAMES } from '../data/types';
@@ -14,7 +14,6 @@ export interface GroupInfo {
   label: string;
   /** Model to show: a ship type or a neutral base id. */
   model: string;
-  initiative: number;
   profile: CombatProfile;
   neutral: boolean;
 }
@@ -38,7 +37,6 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
         name,
         label: `${count}× ${plural(name, count)}`,
         model: bp.shipType,
-        initiative: computeStats(bp).initiative,
         profile: toProfile(bp),
         neutral: false,
       };
@@ -50,7 +48,6 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
       name: n.name,
       label: `${count}× ${plural(n.name, count)}`,
       model: n.id.replace(/_adv$/, ''),
-      initiative: n.profile.initiative,
       profile: n.profile,
       neutral: true,
     };
