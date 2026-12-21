@@ -1,0 +1,44 @@
+# Every push to main is linted, tested and then pushed on to the Dokku app `saros` on example.com.
+# DOKKU_SSH_KEY is a key added on the server with `dokku ssh-keys:add`.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Dokku refuses pushes from a shallow clone
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+      - name: Push to Dokku
+        env:
+          DOKKU_SSH_KEY: ${{ secrets.DOKKU_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DOKKU_SSH_KEY" > ~/.ssh/dokku && chmod 600 ~/.ssh/dokku
+          echo '[example.com]:2222 ssh-ed25519 HOST_KEY' >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes"
+          git push ssh://dokku@example.com:2222/saros HEAD:refs/heads/main

@@ -1,0 +1,12 @@
+.git
+.github
+.env*
+*.local
+node_modules
+dist
+resources
+public/models
+docs
+bench
+.superbrainstorming
+.claude

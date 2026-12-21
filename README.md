@@ -18,3 +18,12 @@ BENCH=1 npx vitest run tests/bench.test.ts --silent=false   # timings
 Data lives in `src/data/`. Every part and blueprint records its `source`; entries marked
 `unverified` (shown with ⚠ in the app) are not printed in the rulebooks and should be checked
 against your physical tiles and species boards. The rulebook PDFs in `resources/` are git-ignored.
+
+## Deployment
+
+Live at https://saros.example.com. Every push to `main` is tested and deployed to the Dokku app `saros`
+by `.github/workflows/deploy.yml`. To deploy the current commit by hand:
+
+```sh
+git push ssh://dokku@example.com:2222/saros HEAD:refs/heads/main
+```
