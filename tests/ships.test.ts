@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { loadModel, SPECIES_MODELS } from '../src/scene/models';
 import { SHIPS } from '../src/scene/ships';
 
+/** Lopsided on purpose, like their miniatures. */
+const UNEVEN = ['magellan-cruiser', 'magellan-starbase'];
+
 const geometryOf = (name: string) => {
   const found: THREE.BufferGeometry[] = [];
   SHIPS[name]().traverse((o) => o instanceof THREE.Mesh && found.push(o.geometry));
@@ -30,7 +33,7 @@ describe.each(Object.keys(SHIPS))('%s, built in code', (name) => {
     expect(wrong).toBe(0);
   });
 
-  it('is as wide to port as to starboard', () => {
+  it.skipIf(UNEVEN.includes(name))('is as wide to port as to starboard', () => {
     g.computeBoundingBox();
     expect(g.boundingBox!.max.z).toBeCloseTo(-g.boundingBox!.min.z, 5);
   });
@@ -43,7 +46,12 @@ describe.each(Object.keys(SHIPS))('%s, built in code', (name) => {
     if (m.meta.still) expect(m.nozzles).toEqual([]);
     else {
       expect(m.nozzles.length).toBeGreaterThan(0);
-      for (const n of m.nozzles) expect(n.x).toBeLessThan(-m.meta.len * 0.25);
+      const stern = new THREE.Box3().setFromObject(m.holder).min.x;
+      const own = SHIPS[name]().userData.engines;
+      for (const n of m.nozzles) {
+        if (own) expect(n.x).toBeLessThan(0);
+        else expect(n.x).toBeCloseTo(stern, 5);
+      }
     }
   });
 });

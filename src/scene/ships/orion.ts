@@ -1,8 +1,6 @@
 // The Orion Hegemony's ships: heavy flat-sided slabs. Modelled by eye after the miniatures.
 import * as THREE from 'three';
-import { block, hull, pair, plate, ship, skin, type Geo, type P2, type P3 } from './kit';
-
-const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+import { block, hull, pair, plate, range, ship, skin, type Geo, type P2, type P3 } from './kit';
 
 /** Contact class: a wide wedge with swept side wings, a slatted front and two engine housings. */
 export function interceptor() {

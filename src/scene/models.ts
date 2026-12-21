@@ -21,8 +21,6 @@ export interface ModelMeta {
   still?: boolean;
   /** Lies flat as on the table, yawed by this many degrees so its arms point diagonally (narrowest across a row). */
   flat?: number;
-  /** Degrees about the model's x axis that level a model saved at a slant (with `flat`). */
-  level?: number;
   /** Stand-in shape. */
   stand: 'wedge' | 'long' | 'ring';
   /** Builds the model in code (no file): used as is, `fwd` included. */
@@ -30,10 +28,10 @@ export interface ModelMeta {
 }
 
 export const MODELS: Record<string, ModelMeta> = {
-  interceptor: { file: 'Interceptor.obj', fwd: [0, 0, 1], len: 0.8, stand: 'wedge' },
-  cruiser: { file: 'Cruiser.obj', fwd: [0, 0, -1], len: 1.05, stand: 'long' },
-  dreadnought: { file: 'Dreadnought.obj', fwd: [0, 0, 1], len: 1.4, stand: 'long' },
-  starbase: { file: 'Starbase.obj', fwd: [0, 0, -1], len: 1.25, still: true, flat: 0, level: 14, stand: 'ring' },
+  interceptor: { file: null, fwd: [1, 0, 0], len: 0.8, stand: 'wedge' },
+  cruiser: { file: null, fwd: [1, 0, 0], len: 1.05, stand: 'long' },
+  dreadnought: { file: null, fwd: [1, 0, 0], len: 1.4, stand: 'long' },
+  starbase: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, stand: 'ring' },
   orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: 45, stand: 'ring' },
   ancient: { file: 'Ancient.obj', fwd: [1, 0, 0], len: 1.1, stand: 'wedge' },
   guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
@@ -46,10 +44,6 @@ export const MODELS: Record<string, ModelMeta> = {
  */
 const B: ModelMeta['fwd'] = [0, 0, -1], F: ModelMeta['fwd'] = [0, 0, 1], L: ModelMeta['fwd'] = [-1, 0, 0], R: ModelMeta['fwd'] = [1, 0, 0];
 export const SPECIES_MODELS: Record<string, Pick<ModelMeta, 'fwd' | 'up'>> = {
-  'eridani-interceptor': { fwd: B },
-  'eridani-cruiser': { fwd: B },
-  'eridani-dreadnought': { fwd: B },
-  'eridani-starbase': { fwd: B },
   'hydran-interceptor': { fwd: B },
   'hydran-cruiser': { fwd: B },
   'hydran-dreadnought': { fwd: B },
@@ -62,20 +56,9 @@ export const SPECIES_MODELS: Record<string, Pick<ModelMeta, 'fwd' | 'up'>> = {
   'draco-cruiser': { fwd: B },
   'draco-dreadnought': { fwd: B },
   'draco-starbase': { fwd: B },
-  'mechanema-interceptor': { fwd: F },
-  'mechanema-cruiser': { fwd: B },
-  'mechanema-dreadnought': { fwd: B },
-  'mechanema-starbase': { fwd: B },
   'exiles-interceptor': { fwd: R },
   'exiles-cruiser': { fwd: F },
   'exiles-dreadnought': { fwd: B },
-  'rho_indi-interceptor': { fwd: B },
-  'rho_indi-cruiser': { fwd: L },
-  'rho_indi-starbase': { fwd: B },
-  'magellan-interceptor': { fwd: F },
-  'magellan-cruiser': { fwd: F },
-  'magellan-dreadnought': { fwd: F },
-  'magellan-starbase': { fwd: B },
   'lyra-interceptor': { fwd: L },
   // A thin, tall hull: rolled halfway onto its side, so it shows from above.
   'lyra-cruiser': { fwd: L, up: [0, 1, 1] },
@@ -182,7 +165,7 @@ export function loadModel(name: string): Promise<ModelProto> {
       const own: Pick<ModelMeta, 'fwd' | 'up'> | undefined = build ? { fwd: R } : SPECIES_MODELS[name];
       if (!own && type !== name) return loadModel(type);
       const base = MODELS[type] ?? MODELS.interceptor;
-      const meta0: ModelMeta = own ? { ...base, file: build ? null : `${name}.obj`, build, flat: undefined, level: undefined, ...own } : base;
+      const meta0: ModelMeta = own ? { ...base, file: build ? null : `${name}.obj`, build, flat: undefined, ...own } : base;
       const obj = (meta0.file && (await fetchObj(meta0.file))) || meta0.build?.() || null;
       if (own && !obj) return loadModel(type);
       const meta: ModelMeta = obj ? meta0 : { ...meta0, fwd: [1, 0, 0] };
@@ -197,19 +180,21 @@ export function loadModel(name: string): Promise<ModelProto> {
       const k = meta.len / Math.max(size.x, size.z, own ? size.y : 0);
       holder.scale.setScalar(k);
       const turn = meta.flat !== undefined
-        ? new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(meta.level ?? 0), THREE.MathUtils.degToRad(meta.flat), 0, 'YXZ'))
+        ? new THREE.Quaternion().setFromEuler(new THREE.Euler(0, THREE.MathUtils.degToRad(meta.flat), 0))
         : own
           ? facing(own)
           : new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...meta.fwd).normalize(), new THREE.Vector3(1, 0, 0));
+      const placed = (v: THREE.Vector3) => v.add(model.position).multiplyScalar(k).applyQuaternion(turn);
       // Sampled vertices in the holder's space, turned, for finding the engine nozzles and the reach.
       const verts: THREE.Vector3[] = [];
       model.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
         const a = o.geometry.attributes.position;
         for (let i = 0; i < a.count; i += 3)
-          verts.push(new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i)).add(model.position).multiplyScalar(k).applyQuaternion(turn));
+          verts.push(placed(new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i))));
       });
-      const nozzles = meta.still ? [] : findNozzles(verts, meta.len);
+      const engines = model.userData.engines as [number, number, number][] | undefined;
+      const nozzles = meta.still ? [] : (engines?.map((p) => placed(new THREE.Vector3(...p))) ?? findNozzles(verts, meta.len));
       return { holder, meta, turn, nozzles, reach: reachOf(verts, nozzles, meta.len) };
     })();
     cache.set(name, p);

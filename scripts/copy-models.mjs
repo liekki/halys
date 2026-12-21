@@ -13,10 +13,6 @@ const out = join(root, 'public/models');
 
 // [source under resources/reference, file name in public/models]
 const FILES = [
-  ['tts-eclipse/models/Interceptor.obj', 'Interceptor.obj'],
-  ['tts-eclipse/models/Cruiser.obj', 'Cruiser.obj'],
-  ['tts-eclipse/models/Dreadnought.obj', 'Dreadnought.obj'],
-  ['tts-eclipse/models/Starbase.obj', 'Starbase.obj'],
   ['tts-community/models/Ancient.obj', 'Ancient.obj'],
   ['tts-community/models/Guardian.obj', 'Guardian.obj'],
   ['tts-eclipse/models/Ancient.jpg', 'tiles/ancient.jpg'],

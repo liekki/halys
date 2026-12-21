@@ -34,15 +34,15 @@ describe('fleet colours', () => {
 });
 
 describe('species models', () => {
-  it('covers every ship of every species but Terrans, except Orbitals', () => {
-    const want = ids.filter((s) => s !== 'terran').flatMap((s) => shipTypesOf(s).filter((t) => t !== 'orbital').map((t) => `${s}-${t}`));
+  it('covers every ship of every species, except Orbitals', () => {
+    const want = ids.flatMap((s) => shipTypesOf(s).filter((t) => t !== 'orbital').map((t) => (s === 'terran' ? t : `${s}-${t}`)));
     // Each ship is either built in code or loaded from a file, never both.
     expect([...Object.keys(SPECIES_MODELS), ...Object.keys(SHIPS)].sort()).toEqual(want.sort());
   });
 
   it('falls back to the Terran ship when a file is missing', async () => {
     // No files are served in tests, so every species model is missing.
-    expect(await loadModel('eridani-cruiser')).toBe(await loadModel('cruiser'));
+    expect(await loadModel('hydran-cruiser')).toBe(await loadModel('cruiser'));
     expect(await loadModel('exiles-orbital')).toBe(await loadModel('orbital'));
   });
 });

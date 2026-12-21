@@ -1,11 +1,13 @@
 // Shapes for building ships in code. Ship space: bow towards +x, y up, z to starboard; any size, since
 // the loader centres and scales. Every shape is a plain triangle list with its own normals.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export type Geo = THREE.BufferGeometry;
 export type P2 = [number, number];
 export type P3 = [number, number, number];
+
+export const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 
 const V = (p: P3) => new THREE.Vector3(...p);
 
@@ -65,12 +67,54 @@ export const hull = (sections: Section[]): Geo =>
     ]),
   );
 
+/** The outline drawn in by `d` along every edge. */
+function shrink(outline: P2[], d: number): P2[] {
+  const area = outline.reduce((t, [x, z], i) => { const [u, w] = outline[(i + 1) % outline.length]; return t + x * w - u * z; }, 0);
+  const n = outline.length, side = Math.sign(area);
+  /** Inward normal of the edge from a to b. */
+  const inward = (a: P2, b: P2): P2 => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(-(b[1] - a[1]) / l) * side, ((b[0] - a[0]) / l) * side]; };
+  return outline.map((p, i): P2 => {
+    const u = inward(outline[(i + n - 1) % n], p), v = inward(p, outline[(i + 1) % n]);
+    // Along the corner's bisector; sharp corners are held back so they don't shoot across.
+    const k = d / Math.max(0.35, 1 + u[0] * v[0] + u[1] * v[1]);
+    return [p[0] + (u[0] + v[0]) * k, p[1] + (u[1] + v[1]) * k];
+  });
+}
+
 /** A plate from an outline seen from above ([x, z]), whose top edge is drawn in by `inset`. */
 export function plate(outline: P2[], y: P2, inset = 0): Geo {
-  const cx = outline.reduce((t, p) => t + p[0], 0) / outline.length, cz = outline.reduce((t, p) => t + p[1], 0) / outline.length;
-  const pull = (v: number, c: number) => v - Math.sign(v - c) * Math.min(inset, Math.abs(v - c));
-  return skin([outline.map(([x, z]): P3 => [x, y[0], z]), outline.map(([x, z]): P3 => [pull(x, cx), y[1], pull(z, cz)])]);
+  return skin([outline.map(([x, z]): P3 => [x, y[0], z]), shrink(outline, inset).map(([x, z]): P3 => [x, y[1], z])]);
 }
+
+/** A plate whose corners each have their own bottom and top: [x, z, bottom, top]. For wings and sloping hulls. */
+export const sheet = (corners: [number, number, number, number][]): Geo =>
+  skin([corners.map(([x, z, b]): P3 => [x, b, z]), corners.map(([x, z, , t]): P3 => [x, t, z])]);
+
+/** An upright plate from its outline seen from the side ([x, y]), between two z values. */
+export const fin = (profile: P2[], z: P2): Geo => skin(z.map((at) => profile.map(([x, y]): P3 => [x, y, at])));
+
+/** A round (or few-sided) tube along x, from one x and radius to another. */
+export function tube(x: P2, r: P2, y: number, z: number, sides = 10): Geo {
+  const ring = (at: number, rad: number): P3[] =>
+    Array.from({ length: sides }, (_, i) => { const a = ((i + 0.5) / sides) * Math.PI * 2; return [at, y + Math.cos(a) * rad, z + Math.sin(a) * rad]; });
+  const g = skin([ring(x[0], r[0]), ring(x[1], r[1])]);
+  return sides < 9 ? g : toCreasedNormals(g, 0.9);
+}
+
+/** An upright drum: y from bottom to top, with its radius at each. */
+export function drum(y: P2, r: P2, x: number, z: number, sides = 24): Geo {
+  const ring = (at: number, rad: number): P3[] =>
+    Array.from({ length: sides }, (_, i) => { const a = ((i + 0.5) / sides) * Math.PI * 2; return [x + Math.cos(a) * rad, at, z + Math.sin(a) * rad]; });
+  const g = skin([ring(y[0], r[0]), ring(y[1], r[1])]);
+  return sides < 9 ? g : toCreasedNormals(g, 0.6);
+}
+
+/** A ball, or a flattened one. */
+export const ball = (r: number, x: number, y: number, z: number, flat = 1): Geo =>
+  new THREE.SphereGeometry(r, 16, 10).scale(1, flat, 1).translate(x, y, z);
+
+/** Copies of a shape turned evenly around the upright axis. */
+export const around = (n: number, g: Geo, start = 0): Geo[] => Array.from({ length: n }, (_, i) => g.clone().rotateY(start + (i / n) * Math.PI * 2));
 
 /** A box by its size and centre, with the top narrowed by `taper` on every side. */
 export function block(size: P3, at: P3, taper = 0): Geo {
@@ -80,7 +124,8 @@ export function block(size: P3, at: P3, taper = 0): Geo {
 }
 
 /** The shape and its mirror image on the port side. */
-export function pair(g: Geo): Geo[] {
+export function pair(shape: Geo): Geo[] {
+  const g = shape.index ? shape.toNonIndexed() : shape;
   const m = g.clone().scale(1, 1, -1);
   for (const name of ['position', 'normal']) {
     const a = m.getAttribute(name);
@@ -93,8 +138,8 @@ export function pair(g: Geo): Geo[] {
   return [g, m];
 }
 
-/** One mesh from all the parts. */
-export function ship(parts: Geo[]): THREE.Object3D {
+/** One mesh from all the parts. `engines`: where the exhaust comes out, if not simply at the rearmost points. */
+export function ship(parts: Geo[], engines?: P3[]): THREE.Object3D {
   const plain = parts.map((p) => {
     const g = p.index ? p.toNonIndexed() : p.clone();
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
@@ -102,5 +147,6 @@ export function ship(parts: Geo[]): THREE.Object3D {
   });
   const group = new THREE.Group();
   group.add(new THREE.Mesh(mergeGeometries(plain)!, new THREE.MeshStandardMaterial()));
+  if (engines) group.userData.engines = engines;
   return group;
 }
