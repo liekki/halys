@@ -40,6 +40,13 @@ describe('formations', () => {
     expect(layoutFleet([...groups].reverse())).toEqual(placed);
   });
 
+  it('leaves extra space in front of a group that asks for it, unless it leads', () => {
+    const deep = { ...g('gcds', 1, 2.8, true), clear: 1.1 };
+    const x = (gs: FleetGroup[]) => layoutFleet(gs).find((p) => p.key === 'gcds')!.x;
+    expect(x([g('an', 1), deep])).toBeCloseTo(x([g('an', 1), { ...deep, clear: 0 }]) - 1.1);
+    expect(x([deep])).toBeCloseTo(0);
+  });
+
   it('skips empty groups, centres each row and keeps rows apart', () => {
     const placed = layoutFleet([g('in', 8, 0.8), g('cr', 4, 1.05), g('dr', 0, 1.4), g('sb', 2, 1.25, true)]);
     expect(placed.map((p) => p.key)).toEqual(['in', 'cr', 'sb']);

@@ -96,7 +96,7 @@ export class Stage {
       const plumeMat = plumeMaterial(side.glow);
       const groups = spec.groups.filter((g) => g.count > 0);
       const placed = layoutFleet(
-        groups.map((g) => ({ key: g.key, count: g.count, len: MODELS[g.model].len, still: !!MODELS[g.model].still })),
+        groups.map((g) => ({ key: g.key, count: g.count, len: MODELS[g.model].len, still: !!MODELS[g.model].still, clear: MODELS[g.model].clear })),
       );
       for (const pg of placed) {
         const g = groups.find((x) => x.key === pg.key)!;

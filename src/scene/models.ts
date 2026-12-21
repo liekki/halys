@@ -17,6 +17,11 @@ export interface ModelMeta {
   flat?: number;
   /** Degrees about the model's x axis that level a model saved at a slant (with `flat`). */
   level?: number;
+  /**
+   * Extra space in front of its row, in scene units: a deep hull hangs far below the other ships, and
+   * from the camera's angle that part shows in front of it, over the row ahead.
+   */
+  clear?: number;
   /** Stand-in shape. */
   stand: 'wedge' | 'long' | 'ring';
   /** Builds the model in code (no file): used as is, `fwd` included. */
@@ -31,7 +36,7 @@ export const MODELS: Record<string, ModelMeta> = {
   orbital: { file: null, fwd: [1, 0, 0], len: 1.25, still: true, flat: 45, stand: 'ring' },
   ancient: { file: 'Ancient.obj', fwd: [1, 0, 0], len: 1.1, stand: 'wedge' },
   guardian: { file: 'Guardian.obj', fwd: [-1, 0, 0], len: 1.35, stand: 'long' },
-  gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, stand: 'long' },
+  gcds: { file: null, build: buildGcds, fwd: [1, 0, 0], len: 2.8, still: true, clear: 1.1, stand: 'long' },
 };
 
 export interface ModelProto {

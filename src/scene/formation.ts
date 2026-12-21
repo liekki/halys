@@ -25,6 +25,8 @@ export interface FleetGroup {
   len: number;
   /** Immobile (Starbase, Orbital, GCDS): always behind the ships that move. */
   still: boolean;
+  /** Extra space in front of its row, in scene units. */
+  clear?: number;
 }
 
 export interface PlacedGroup {
@@ -45,7 +47,8 @@ export function layoutFleet(groups: FleetGroup[]): PlacedGroup[] {
     .filter((g) => g.count > 0)
     .sort((a, b) => Number(a.still) - Number(b.still) || a.len - b.len || a.key.localeCompare(b.key));
   let back = 0;
-  return rows.map(({ key, count, len }) => {
+  return rows.map(({ key, count, len, clear = 0 }, i) => {
+    if (i > 0) back += clear;
     const slots = SLOTS.slice(0, count);
     const sides = slots.map(([, side]) => side);
     const mid = (Math.min(...sides) + Math.max(...sides)) / 2;

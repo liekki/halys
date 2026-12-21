@@ -9,7 +9,7 @@ type Counts = Record<string, number>;
 /** A fleet of boxes as long as the real models. */
 function fleet(counts: Counts) {
   const f = new THREE.Group();
-  for (const g of layoutFleet(Object.entries(counts).map(([key, count]) => ({ key, count, len: MODELS[key].len, still: !!MODELS[key].still })))) {
+  for (const g of layoutFleet(Object.entries(counts).map(([key, count]) => ({ key, count, len: MODELS[key].len, still: !!MODELS[key].still, clear: MODELS[key].clear })))) {
     const squad = new THREE.Group();
     const len = MODELS[g.key].len;
     for (const s of g.ships) {
