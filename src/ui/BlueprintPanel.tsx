@@ -1,18 +1,24 @@
 // The selected group's blueprint, rebuilt after the player board: header with cost, name, class and
 // ship count; the board with its part tiles; built-in extras and outside parts; the ship's totals.
-import { useCallback, useLayoutEffect, useState, type Dispatch } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState, type Dispatch } from 'react';
+import { createPortal } from 'react-dom';
 import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
 import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
-import { Bolt, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
+import { Bolt, CameraIcon, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
 import { PartTile } from './board/PartTile';
 import { OUTSIDE_PARTS, pickerOrder } from './board/parts';
 import { Tally } from './board/Tally';
+import { boardOf } from '../scan/geometry';
 import { PartPicker } from './PartPicker';
+import { CameraView } from './scan/CameraView';
+import { CornerEditor } from './scan/CornerEditor';
+import { ScanReview } from './scan/ScanReview';
+import { useScan } from './scan/useScan';
 
 export function Stepper({ state, refG, dispatch }: { state: BattleState; refG: GroupRef; dispatch: Dispatch<Action> }) {
   const n = countOf(state, refG) ?? 0;
@@ -52,17 +58,27 @@ export function useSlotSize(area: HTMLElement | null, cols: number, rows: number
 
 type Sel = number | 'out' | null;
 
-export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleState; refG: GroupRef; bp: Blueprint; dispatch: Dispatch<Action> }) {
+/** `saved` is the blueprint in the battle; while a scan is reviewed the panel shows its draft instead. */
+export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { state: BattleState; refG: GroupRef; bp: Blueprint; dispatch: Dispatch<Action> }) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setSel(null), []);
 
-  const template = requireTemplate(bp);
+  const template = requireTemplate(saved);
+  const cols = useMemo(() => layoutFor(template), [template]);
+  const boardShape = useMemo(() => boardOf(cols), [cols]);
+  const parts = pickerOrder(template, null, battle.expansions);
+  const scan = useScan(
+    boardShape,
+    template.slots.map((printed) => [...new Set([...parts, printed, null])]),
+  );
+  const draft = scan.stage?.at === 'review' ? scan.stage.draft : null;
+  const state = draft ? reduce(battle, { type: 'setSlots', ref: refG, slots: draft.slots }) : battle;
+  const bp = draft ? { ...saved, slots: draft.slots } : saved;
   const shape = BOARD[bp.shipType];
   const label = labelOf(bp.species, bp.shipType);
-  const cols = layoutFor(template);
   const stats = computeStats(bp);
 
   const ncols = Math.max(...cols.map((c) => c.x)) + 1;
@@ -91,15 +107,20 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
 
   const pick = (id: string | null) => {
     if (sel === 'out') dispatch({ type: 'setOutside', ref: refG, parts: id ? [id] : [] });
+    else if (sel !== null && draft) scan.setPart(sel, id);
     else if (sel !== null) dispatch({ type: 'setPart', ref: refG, slot: sel, part: id });
     setSel(null);
   };
   const tap = (s: Sel, el: HTMLElement) => {
     setAnchor(el);
+    if (draft && typeof s === 'number') scan.seen(s);
     setSel((cur) => (cur === s ? null : s));
   };
   const current = sel === 'out' ? (bp.outside[0] ?? null) : sel !== null ? bp.slots[sel] : null;
-  const options = sel === 'out' ? OUTSIDE_PARTS : sel !== null ? pickerOrder(template, current, state.expansions) : [];
+  let options = sel === 'out' ? OUTSIDE_PARTS : sel !== null ? pickerOrder(template, current, state.expansions) : [];
+  const second = draft && typeof sel === 'number' ? draft.runnerUp[sel] : null; // the scan's second guess goes first
+  if (second && options.includes(second)) options = [second, ...options.filter((id) => id !== second)];
+  const name = SHIP_TYPE_NAMES[bp.shipType];
 
   const strip = baseEnergy && !energyAt ? [{ k: 'e', el: <><b>{baseEnergy}</b><Bolt /></> }] : [];
   if (template.base.computer) strip.push({ k: 'c', el: <span className="tcomp">+{template.base.computer}</span> });
@@ -111,8 +132,51 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
         {label && <span className="bp-cost">{label.cost}</span>}
         <span className="bp-name">{SHIP_TYPE_NAMES[bp.shipType].toUpperCase()}</span>
         {label?.cls && <span className="bp-class">{label.cls.toUpperCase()} CLASS</span>}
+        {scan.available && (
+          <button className="scan-open" disabled={!!draft} onClick={() => (setSel(null), scan.start())} aria-label={`Scan the ${name} blueprint with the camera`}>
+            <CameraIcon />
+          </button>
+        )}
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>
+      {draft && (
+        <ScanReview
+          draft={draft}
+          onAccept={() => {
+            dispatch({ type: 'setSlots', ref: refG, slots: draft.slots });
+            setSel(null);
+            scan.close();
+          }}
+          onCancel={() => (setSel(null), scan.close())}
+          onAdjust={() => (setSel(null), scan.adjust())}
+          onRetake={() => (setSel(null), scan.start())}
+        />
+      )}
+      {scan.stage &&
+        scan.stage.at !== 'review' &&
+        createPortal(
+          scan.stage.at === 'camera' ? (
+            <CameraView board={boardShape} name={name} motion={scan.stage.motion} onPhoto={scan.photo} onClose={scan.close} />
+          ) : scan.stage.at === 'corners' ? (
+            <CornerEditor
+              board={boardShape}
+              photo={scan.stage.photo}
+              start={scan.stage.corners}
+              note={scan.stage.note}
+              onDone={(c) => scan.stage?.at === 'corners' && scan.confirmCorners(scan.stage.photo, c)}
+              onRetake={scan.start}
+              onClose={scan.close}
+            />
+          ) : (
+            <div className="scan-full busy" role="status">
+              Reading the parts…
+              <button className="scan-btn" onClick={scan.close}>
+                Cancel
+              </button>
+            </div>
+          ),
+          document.body,
+        )}
       <div ref={setArea} className="bp-area">
         <div className="bp" style={{ '--u': U + 'px', width: W, height: H * U + 4 } as React.CSSProperties}>
           {cols.map((c) => {
@@ -127,11 +191,11 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
                 {c.nodes.map((n) => (
                   <div
                     key={n.slot}
-                    className={'slot' + (sel === n.slot ? ' sel' : '')}
+                    className={'slot' + (sel === n.slot ? ' sel' : draft?.unsure.includes(n.slot) ? ' unsure' : '')}
                     style={{ top: (n.dy - minDy) * U, height: U }}
                     role="button"
                     tabIndex={0}
-                    aria-label={`Slot: ${bp.slots[n.slot] ? PART_BY_ID[bp.slots[n.slot]!].name : 'empty'}`}
+                    aria-label={`Slot: ${bp.slots[n.slot] ? PART_BY_ID[bp.slots[n.slot]!].name : 'empty'}${draft?.unsure.includes(n.slot) ? ', check this' : ''}`}
                     onClick={(e) => tap(n.slot, e.currentTarget)}
                     onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap(n.slot, e.currentTarget)}
                   >
@@ -155,44 +219,47 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
           <InitBracket cols={cols} n={template.base.initiative} U={U} />
         </div>
       </div>
-      <div className="bp-foot">
-        <div className="strip">
-          {strip.map((s) => (
-            <span key={s.k} className="badge static" title="Built into the blueprint">
-              {s.el}
-            </span>
-          ))}
-          {template.extras.map((id, i) => (
-            <div key={id + i} className="mini fixed" style={{ '--u': '46px' } as React.CSSProperties} title="Printed on the blueprint">
-              <PartTile id={id} />
+      {/* The totals, outside part and reset belong to the saved blueprint: hidden while a draft shows. */}
+      {!draft && (
+        <div className="bp-foot">
+          <div className="strip">
+            {strip.map((s) => (
+              <span key={s.k} className="badge static" title="Built into the blueprint">
+                {s.el}
+              </span>
+            ))}
+            {template.extras.map((id, i) => (
+              <div key={id + i} className="mini fixed" style={{ '--u': '46px' } as React.CSSProperties} title="Printed on the blueprint">
+                <PartTile id={id} />
+              </div>
+            ))}
+            <div
+              className={'mini outside' + (bp.outside.length ? '' : ' empty') + (sel === 'out' ? ' sel' : '')}
+              style={{ '--u': '46px' } as React.CSSProperties}
+              role="button"
+              tabIndex={0}
+              aria-label="Part outside the grid"
+              onClick={(e) => tap('out', e.currentTarget)}
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap('out', e.currentTarget)}
+            >
+              {bp.outside.length ? <PartTile id={bp.outside[0]} /> : <span className="outside-hint">OUTSIDE</span>}
             </div>
-          ))}
-          <div
-            className={'mini outside' + (bp.outside.length ? '' : ' empty') + (sel === 'out' ? ' sel' : '')}
-            style={{ '--u': '46px' } as React.CSSProperties}
-            role="button"
-            tabIndex={0}
-            aria-label="Part outside the grid"
-            onClick={(e) => tap('out', e.currentTarget)}
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap('out', e.currentTarget)}
-          >
-            {bp.outside.length ? <PartTile id={bp.outside[0]} /> : <span className="outside-hint">OUTSIDE</span>}
           </div>
+          <Tally s={stats} noDrive={template.requiresDrive && !partsOf(bp, template).some((p) => p.isDrive)} />
+          <button
+            className="bp-reset"
+            disabled={isDefaultBlueprint(bp)}
+            onClick={() => {
+              dispatch({ type: 'resetBlueprint', ref: refG });
+              close();
+            }}
+            title="Reset to default blueprint"
+            aria-label="Reset to default blueprint"
+          >
+            <Reset />
+          </button>
         </div>
-        <Tally s={stats} noDrive={template.requiresDrive && !partsOf(bp, template).some((p) => p.isDrive)} />
-        <button
-          className="bp-reset"
-          disabled={isDefaultBlueprint(bp)}
-          onClick={() => {
-            dispatch({ type: 'resetBlueprint', ref: refG });
-            close();
-          }}
-          title="Reset to default blueprint"
-          aria-label="Reset to default blueprint"
-        >
-          <Reset />
-        </button>
-      </div>
+      )}
       {sel !== null && anchor && panel && (
         <PartPicker
           key={String(sel)}

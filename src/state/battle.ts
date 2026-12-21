@@ -133,6 +133,8 @@ export type Action =
   /** Removes every group left at 0 ships (the panel that kept them open was dismissed). */
   | { type: 'prune' }
   | { type: 'setPart'; ref: GroupRef; slot: number; part: string | null }
+  /** Every slot at once (an accepted scan). */
+  | { type: 'setSlots'; ref: GroupRef; slots: (string | null)[] }
   | { type: 'setOutside'; ref: GroupRef; parts: string[] }
   /** Puts one ship type back to its species' printed layout, with nothing outside the grid. */
   | { type: 'resetBlueprint'; ref: GroupRef }
@@ -202,6 +204,12 @@ export function reduce(s: BattleState, a: Action): BattleState {
         const slots = bp.slots.slice();
         slots[a.slot] = a.part;
         return { ...sd, blueprints: { ...sd.blueprints, [a.ref.key]: { ...bp, slots } } };
+      });
+    case 'setSlots':
+      return withPlayer(s, a.ref.side, (sd) => {
+        const bp = sd.blueprints[a.ref.key as PlayerShip];
+        if (!bp || a.slots.length !== bp.slots.length) return sd;
+        return { ...sd, blueprints: { ...sd.blueprints, [a.ref.key]: { ...bp, slots: a.slots.slice() } } };
       });
     case 'setOutside':
       return withPlayer(s, a.ref.side, (sd) => {

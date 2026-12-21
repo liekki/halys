@@ -42,3 +42,16 @@ export function readTiles(file: unknown): References | null {
     return null;
   }
 }
+
+let tiles: Promise<TilesFile | null> | undefined;
+
+/** The measurements file, fetched once; null when it wasn't made for this build. */
+export function loadTiles(): Promise<TilesFile | null> {
+  tiles ??= fetch(`${import.meta.env.BASE_URL}scan/tiles.json`)
+    .then(async (r) => {
+      const file = r.ok ? ((await r.json()) as TilesFile) : null;
+      return file?.version === TILES_VERSION ? file : null;
+    })
+    .catch(() => null);
+  return tiles;
+}

@@ -85,7 +85,7 @@ export default function App() {
       </Battlefield>
       <section id="editor">
         {side.kind === 'player' && (
-          <BlueprintPanel key={sel.side + sel.key} state={state} refG={sel} bp={side.blueprints[sel.key as PlayerShip]!} dispatch={dispatch} />
+          <BlueprintPanel key={sel.side + sel.key + side.species} state={state} refG={sel} bp={side.blueprints[sel.key as PlayerShip]!} dispatch={dispatch} />
         )}
         {side.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
       </section>

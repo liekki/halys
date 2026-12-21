@@ -283,3 +283,22 @@ describe('toBattle', () => {
     expect(toBattle(s)).toBe('Add ships to both sides');
   });
 });
+
+describe('accepting a scan', () => {
+  const ref: GroupRef = { side: 'attacker', key: 'interceptor' };
+  const slotsOf = (s: BattleState) => s.attacker.blueprints.interceptor!.slots;
+
+  it('replaces every slot at once and nothing else', () => {
+    const s = defaultBattle(), slots = slotsOf(s).map(() => 'hull');
+    const next = reduce(s, { type: 'setSlots', ref, slots });
+    expect(slotsOf(next)).toEqual(slots);
+    expect(next.attacker.blueprints.cruiser).toBe(s.attacker.blueprints.cruiser);
+    expect(next.attacker.counts).toEqual(s.attacker.counts);
+  });
+
+  it('ignores a scan of a different blueprint', () => {
+    const s = defaultBattle();
+    expect(slotsOf(reduce(s, { type: 'setSlots', ref, slots: ['hull'] }))).toEqual(slotsOf(s));
+    expect(reduce(s, { type: 'setSlots', ref: { side: 'defender', key: 'ancient' }, slots: [] }).defender).toEqual(s.defender);
+  });
+});

@@ -1,5 +1,5 @@
 // npm run tiles: measures the part tile scans in resources/reference/ and writes the measurements (not
-// the pictures) to public/scan/tiles.json, for the blueprint scanner. Gitignored, like the models.
+// the pictures) to public/scan/tiles.json, for the blueprint scanner. Gitignored.
 // Another reference folder can be given as an argument (a git worktree has none of its own).
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

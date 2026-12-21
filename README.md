@@ -35,6 +35,7 @@ Needs Node 22.12 or newer.
 
 ```sh
 npm install
+npm run tiles    # optional: tile data for the blueprint scanner (see below)
 npm run dev      # http://localhost:5173
 npm run lint
 npm test         # unit tests, including a Monte Carlo cross-check
@@ -50,6 +51,7 @@ It's built with React, TypeScript, three.js and Vite.
 | `src/blueprint/` | ship stats from the fitted parts |
 | `src/data/` | parts, species blueprints, board layouts and neutral ships |
 | `src/scene/` | the 3D battlefield and ship models |
+| `src/scan/` | reading a photographed blueprint |
 | `src/state/` | the battle being planned |
 | `src/ui/` | the rest of the interface |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
@@ -59,6 +61,16 @@ board.
 
 Every push to `main` is linted, tested and deployed to https://halys.app by
 `.github/workflows/deploy.yml`.
+
+### Blueprint scanner (experimental)
+
+The camera button on a blueprint fills it in from a photo, which is read on the phone and never
+uploaded. It has only been measured on artificial photos (`tests/scan-*.test.ts`), not real ones.
+
+The button is hidden unless `npm run tiles` was run before the build. That needs the tile pictures in
+`resources/reference/`, which aren't in git, so the deployed site doesn't have it. Phones only allow
+the camera over HTTPS. In a git worktree, pass the resources folder:
+`npm run tiles -- <path>/resources/reference` and `SAROS_RESOURCES=<path>/resources npm test`.
 
 ## License
 

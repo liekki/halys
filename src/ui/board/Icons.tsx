@@ -114,3 +114,10 @@ export const TabEdge = () => (
     <path d="M0 1 H94 L99.5 50 L94 99 H0" fill="none" stroke="#e9f1fa" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
   </svg>
 );
+
+export const CameraIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+    <path d="M3 7.5h4L8.8 5h6.4L17 7.5h4V19H3Z" />
+    <circle cx="12" cy="13" r="3.6" />
+  </svg>
+);

@@ -1,0 +1,94 @@
+// A scan from camera to accepted blueprint: which screen is showing, and the draft being reviewed.
+// Nothing here touches the battle; the panel applies the draft when the user accepts it.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { askForMotion } from '../../scan/camera';
+import { cornersOf, type Board, type Point, type Rgba } from '../../scan/geometry';
+import { loadTiles, type TilesFile } from '../../scan/references';
+import type { ReadRequest, ReadResponse } from '../../scan/worker';
+
+export interface Draft {
+  slots: (string | null)[];
+  /** Slots the user should check; a slot leaves the list once tapped. */
+  unsure: number[];
+  runnerUp: (string | null)[];
+  /** The photographed blueprint, straightened. */
+  flat: Rgba;
+}
+
+export type Stage =
+  | { at: 'camera'; motion: Promise<boolean> }
+  | { at: 'reading' }
+  | { at: 'corners'; photo: Rgba; corners: Point[]; note: string }
+  | { at: 'review'; photo: Rgba; corners: Point[]; draft: Draft };
+
+/** Where to start the corners on a photo taken without the outline. */
+function middleOf(photo: Rgba, b: Board): Point[] {
+  const s = Math.min((photo.width * 0.8) / b.w, (photo.height * 0.8) / b.h);
+  return cornersOf(b).map(([x, y]) => [(photo.width - b.w * s) / 2 + x * s, (photo.height - b.h * s) / 2 + y * s]);
+}
+
+export function useScan(board: Board, candidates: (string | null)[][]) {
+  const [tiles, setTiles] = useState<TilesFile | null>(null);
+  const [stage, setStage] = useState<Stage | null>(null);
+  const worker = useRef<Worker | null>(null);
+  const lastId = useRef(0);
+
+  useEffect(() => {
+    let on = true;
+    void loadTiles().then((t) => on && setTiles(t));
+    return () => {
+      on = false;
+      worker.current?.terminate();
+      worker.current = null;
+    };
+  }, []);
+
+  const read = (photo: Rgba, corners: Point[], first: boolean) => {
+    if (!tiles) return;
+    const id = ++lastId.current, failed = (why: string) => setStage({ at: 'corners', photo, corners, note: `Couldn’t read the photo: ${why}` });
+    setStage({ at: 'reading' });
+    const w = (worker.current ??= new Worker(new URL('../../scan/worker.ts', import.meta.url), { type: 'module' }));
+    w.onerror = () => {
+      w.terminate();
+      worker.current = null;
+      if (id === lastId.current) failed('something went wrong. Try again.');
+    };
+    w.onmessage = (e: MessageEvent<ReadResponse>) => {
+      const r = e.data;
+      if (r.id !== lastId.current) return;
+      if ('error' in r) return failed(r.error);
+      const unsure = r.readings.filter((x) => !x.sure).map((x) => x.slot);
+      // Mostly guesses usually means the outline was off: fix that before checking parts.
+      if (first && unsure.length > r.readings.length / 2) return setStage({ at: 'corners', photo, corners, note: 'Hard to read. Drag the corners so the lines sit on the slot edges.' });
+      const slots: (string | null)[] = [], runnerUp: (string | null)[] = [];
+      for (const x of r.readings) {
+        slots[x.slot] = x.part;
+        runnerUp[x.slot] = x.runnerUp;
+      }
+      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, flat: r.flat } });
+    };
+    w.postMessage({ id, tiles, photo, corners, board, candidates } satisfies ReadRequest);
+  };
+
+  const close = useCallback(() => {
+    lastId.current++; // an answer still on its way is ignored
+    setStage(null);
+  }, []);
+
+  const inDraft = (f: (d: Draft) => Draft) => setStage((s) => (s?.at === 'review' ? { ...s, draft: f(s.draft) } : s));
+
+  return {
+    available: !!tiles,
+    stage,
+    /** Call straight from the tap: iPhones only then allow asking for tilt. */
+    start: () => setStage({ at: 'camera', motion: askForMotion() }),
+    close,
+    /** `corners` is null when the photo was taken without the outline. */
+    photo: (photo: Rgba, corners: Point[] | null) =>
+      corners ? read(photo, corners, true) : setStage({ at: 'corners', photo, corners: middleOf(photo, board), note: 'Drag the corners so the lines sit on the slot edges.' }),
+    confirmCorners: (photo: Rgba, corners: Point[]) => read(photo, corners, false),
+    adjust: () => setStage((s) => (s?.at === 'review' ? { at: 'corners', photo: s.photo, corners: s.corners, note: 'Drag the corners so the lines sit on the slot edges.' } : s)),
+    seen: (slot: number) => inDraft((d) => ({ ...d, unsure: d.unsure.filter((x) => x !== slot) })),
+    setPart: (slot: number, part: string | null) => inDraft((d) => ({ ...d, slots: d.slots.map((p, i) => (i === slot ? part : p)) })),
+  };
+}

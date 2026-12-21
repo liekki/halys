@@ -37,3 +37,9 @@ docs/mockups/*.obj
 
 # TTS models and tile images the app used to load (personal use only); the build fails if they are there
 public/models/
+
+# tile measurements for the scanner, made locally by `npm run tiles`
+public/scan/
+
+# photos of physical boards and tiles, for testing the scanner; keep them local only
+resources/scans/
