@@ -32,6 +32,13 @@ export function OddsSheet({ result, ms, built, colors, onClose }: Props) {
       <h4>Most likely endings</h4>
       <ul className="endings">
         {top.map((o, i) => {
+          if (o.winner === 'draw')
+            return (
+              <li key={i}>
+                <span className="pills muted">Both fleets destroyed</span>
+                <span className="num">{pct(o.probability)}</span>
+              </li>
+            );
           const labels = o.winner === 'attacker' ? built.attackerLabels : built.defenderLabels;
           const c = o.winner === 'attacker' ? colors.attacker : colors.defender;
           return (

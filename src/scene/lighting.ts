@@ -5,7 +5,6 @@ import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
 export type Look = 'attacker' | 'player' | 'neutral';
@@ -27,26 +26,35 @@ export const BACKDROP = { w: 2400, h: 900 };
  * Painted nebula, once, at a fixed size (BACKDROP × device pixel ratio, capped): dark base, attacker
  * tint lower-left of the centre, defender tint upper-right, soft clouds, crisp stars. It is shown 1:1
  * in pixels, centred (see `fitBackdrop`), so it never stretches with the window.
+ *
+ * The clouds are ~110 faint radial blobs. They are summed here in floating point and rounded once,
+ * not painted as canvas gradients: GPU-rasterised canvas gradients carry a fixed dither pattern, and
+ * stacking a hundred of them adds it up into visible stripes on some machines.
  */
 export function nebula(defTint: [number, number, number], seed: number, dpr: number): THREE.CanvasTexture {
   const k = Math.min(dpr, 4096 / BACKDROP.w); // texture px per CSS px
   const W = Math.round(BACKDROP.w * k), H = Math.round(BACKDROP.h * k);
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#04060c';
-  g.fillRect(0, 0, W, H);
-  const blob = (x: number, y: number, r: number, rgb: string, a: number) => {
-    const gr = g.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, `rgba(${rgb},${a})`);
-    gr.addColorStop(1, `rgba(${rgb},0)`);
-    g.fillStyle = gr;
-    g.fillRect(x - r, y - r, r * 2, r * 2);
+  const buf = new Float32Array(W * H * 3);
+  for (let i = 0; i < W * H; i++) buf.set([4, 6, 12], i * 3); // #04060c
+  /** Source-over of a radial blob whose alpha falls linearly from `a` at the centre to 0 at `r`. */
+  const blob = (x: number, y: number, r: number, rgb: readonly number[], a: number) => {
+    const y0 = Math.max(0, Math.floor(y - r)), y1 = Math.min(H - 1, Math.ceil(y + r));
+    const x0 = Math.max(0, Math.floor(x - r)), x1 = Math.min(W - 1, Math.ceil(x + r));
+    for (let py = y0; py <= y1; py++) {
+      const dy = py + 0.5 - y;
+      for (let px = x0; px <= x1; px++) {
+        const dx = px + 0.5 - x, d = Math.sqrt(dx * dx + dy * dy) / r;
+        if (d >= 1) continue;
+        const al = a * (1 - d), i = (py * W + px) * 3;
+        buf[i] += (rgb[0] - buf[i]) * al;
+        buf[i + 1] += (rgb[1] - buf[i + 1]) * al;
+        buf[i + 2] += (rgb[2] - buf[i + 2]) * al;
+      }
+    }
   };
   // Design units are CSS px, origin at the centre; the original 600×640 composition sits in the middle.
   const X = (x: number) => W / 2 + x * k, Y = (y: number) => H / 2 + y * k;
-  const att = SIDES.attacker.tint.join(','), def = defTint.join(',');
+  const att = SIDES.attacker.tint, def = defTint, halo = [200, 220, 255];
   blob(X(-210), Y(240), 420 * k, att, 0.28);
   blob(X(220), Y(-240), 420 * k, def, 0.24);
   const r = rng(seed);
@@ -59,17 +67,35 @@ export function nebula(defTint: [number, number, number], seed: number, dpr: num
     const x = r() * BACKDROP.w * 0.5, y = r() * BACKDROP.h * 0.5;
     blob(X(x), Y(y), (90 + Math.abs(r()) * 220) * k, x < 0 ? att : def, 0.035);
   }
-  // Stars: fixed density per CSS px², 1-2.5 px, a few brighter ones with a soft halo.
-  const stars = Math.round((BACKDROP.w * BACKDROP.h) / 600);
-  for (let i = 0; i < stars; i++) {
+  // Stars: fixed density per CSS px², 1-2.5 px, a few brighter ones with a soft halo. None too faint:
+  // a field of barely-visible dots reads as noise on sharp (OLED) screens. Halos go into the sum,
+  // the dots are drawn on the canvas afterwards (solid fills, no gradients).
+  const stars: { x: number; y: number; a: number; sz: number }[] = [];
+  const n = Math.round((BACKDROP.w * BACKDROP.h) / 1200);
+  for (let i = 0; i < n; i++) {
     const x = ((r() + 1) / 2) * W, y = ((r() + 1) / 2) * H;
-    const a = 0.15 + Math.abs(r()) * 0.65;
+    const a = 0.35 + Math.abs(r()) * 0.5;
     const big = Math.abs(r()) < 0.06;
     const sz = (big ? 2.2 : 1.1 + Math.abs(r()) * 0.6) * (k / dpr);
-    if (big) blob(x, y, sz * 3, '200,220,255', a * 0.35);
-    g.fillStyle = `rgba(255,255,255,${a})`;
+    if (big) blob(x, y, sz * 3, halo, a * 0.35);
+    stars.push({ x, y, a, sz });
+  }
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(W, H);
+  for (let i = 0, j = 0; i < W * H * 3; i += 3, j += 4) {
+    img.data[j] = Math.round(buf[i]);
+    img.data[j + 1] = Math.round(buf[i + 1]);
+    img.data[j + 2] = Math.round(buf[i + 2]);
+    img.data[j + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  for (const st of stars) {
+    g.fillStyle = `rgba(255,255,255,${st.a})`;
     g.beginPath();
-    g.arc(x, y, sz / 2, 0, Math.PI * 2);
+    g.arc(st.x, st.y, st.sz / 2, 0, Math.PI * 2);
     g.fill();
   }
   const t = new THREE.CanvasTexture(c);
@@ -128,16 +154,7 @@ export function glowTex() {
   return glowTexture;
 }
 
-/** Film grain + slight chromatic fringe at the edges. */
-const GrainShader = {
-  uniforms: { tDiffuse: { value: null }, seed: { value: Math.random() } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float seed; varying vec2 vUv;
-    float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)) + seed) * 43758.5453); }
-    void main(){ vec2 d = (vUv - 0.5) * 0.004;
-      vec3 c = vec3(texture2D(tDiffuse, vUv + d).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - d).b);
-      c += (h(vUv * 800.0) - 0.5) * 0.045; gl_FragColor = vec4(c, 1.0); }`,
-};
+
 
 export interface Rig {
   key: THREE.DirectionalLight;
@@ -181,7 +198,10 @@ export interface Post {
   bokeh: BokehPass;
 }
 
-/** Depth of field on the battle's focal plane, bloom for engines, filmic output, grain. */
+/**
+ * Depth of field on the battle's focal plane, bloom for engines, filmic output. No grain, dither or
+ * colour fringe: on large and OLED screens they read as noise over the near-black backdrop.
+ */
 export function makePost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, W: number, H: number): Post {
   const composer = new EffectComposer(renderer);
   composer.setPixelRatio(renderer.getPixelRatio());
@@ -191,7 +211,6 @@ export function makePost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, came
   composer.addPass(bokeh);
   composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.3, 0.4, 1.25));
   composer.addPass(new OutputPass());
-  composer.addPass(new ShaderPass(GrainShader));
   return { composer, bokeh };
 }
 

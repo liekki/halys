@@ -1,7 +1,7 @@
 // The battle being built: two sides, each a player board (species + one blueprint per ship type) or,
 // for the defender only, a set of neutral ships. All edits go through `reduce`.
 import { newBlueprint } from '../blueprint/stats';
-import { SPECIES, TEMPLATES } from '../data/blueprints';
+import { SPECIES, TEMPLATES, templateFor } from '../data/blueprints';
 import { NEUTRALS } from '../data/neutrals';
 import type { Blueprint, Expansion, ShipType } from '../data/types';
 
@@ -73,7 +73,7 @@ export function playerSide(species: string, counts: PlayerSide['counts'] = {}): 
 export function defaultBattle(): BattleState {
   return {
     version: 2,
-    expansions: { outcasts: true, seekers: true },
+    expansions: { outcasts: true, seekers: true, rift: true },
     attacker: playerSide('terran', { interceptor: 2, cruiser: 1 }),
     defender: { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] },
   };
@@ -228,10 +228,14 @@ export function loadBattle(raw: string | null): BattleState {
       if (sd.kind === 'player') {
         if (!SPECIES.some((x) => x.id === sd.species) || typeof sd.counts !== 'object' || typeof sd.blueprints !== 'object') return defaultBattle();
         for (const t of Object.keys(sd.counts)) if (!sd.blueprints[t as PlayerShip]) return defaultBattle();
+        // A blueprint saved before its board was corrected (slot count changed) restarts from the board.
+        for (const [t, bp] of Object.entries(sd.blueprints) as [PlayerShip, Blueprint][])
+          if (bp && bp.slots.length !== templateFor(sd.species, t)?.slots.length) sd.blueprints[t] = newBlueprint(sd.species, t);
       } else if (sd.kind !== 'neutral' || !Array.isArray(sd.groups) || sd.groups.some((g) => !NEUTRALS.some((n) => n.id === g.neutralId))) {
         return defaultBattle();
       }
     }
+    s.expansions = { ...defaultBattle().expansions, ...s.expansions };
     return s;
   } catch {
     return defaultBattle();

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
+import { Fingerprint } from '../ui/board/Fingerprint';
 import { glowCss, type Look } from './lighting';
 import { Stage, type FleetSpec, type StageLayout } from './stage';
 
@@ -26,7 +27,7 @@ const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
 const FADE = 150;
 /** Width of the app column (CSS .app): ships stay inside it, the backdrop spans the window. */
 const COLUMN = 460;
-const ODDS_BAR = 62; // brand line + odds bar over the top of the field
+const ODDS_BAR = 62; // the header (odds and wordmark) over the top of the field, until it can be measured
 
 export function Battlefield({ attacker, defender, selected, onSelect, onAdd, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
@@ -52,6 +53,27 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     if (!f || !bar) return ODDS_BAR + 8;
     return bar.getBoundingClientRect().bottom - f.getBoundingClientRect().top + 8;
   };
+  // A label shows while its group is hovered or selected, so two can be up at once: after each Label
+  // has placed itself (child layout effects run first), push a shown label that overlaps one higher
+  // up to just below it. Hidden labels don't count.
+  useLayoutEffect(() => {
+    const els = [...(field.current?.querySelectorAll<HTMLElement>('.label.hot') ?? [])];
+    const boxes = els.map((e) => ({ e, x0: e.offsetLeft, x1: e.offsetLeft + e.offsetWidth, y0: e.offsetTop, h: e.offsetHeight }));
+    boxes.sort((a, b) => a.y0 - b.y0);
+    const placed: typeof boxes = [];
+    for (const b of boxes) {
+      for (let moved = true; moved; ) {
+        moved = false;
+        for (const p of placed)
+          if (b.x0 < p.x1 + 6 && b.x1 > p.x0 - 6 && b.y0 < p.y0 + p.h + 3 && b.y0 + b.h > p.y0 - 3) {
+            b.y0 = p.y0 + p.h + 3;
+            moved = true;
+          }
+      }
+      b.e.style.top = b.y0 + 'px';
+      placed.push(b);
+    }
+  });
   /** True once the first build has finished. */
   const built = useRef(false);
 
@@ -130,7 +152,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
             return (
               <div key={side} className="flat-side" style={{ '--c': glowCss(f.look) } as React.CSSProperties}>
                 {f.groups.map((g) => (
-                  <button key={g.ref.key} className={'label hot' + (sameRef(g.ref, selected) ? ' sel' : '')} onClick={() => onSelect(sameRef(g.ref, selected) ? null : g.ref)}>
+                  <button key={g.ref.key} className={'flat-group' + (sameRef(g.ref, selected) ? ' sel' : '')} onClick={() => onSelect(sameRef(g.ref, selected) ? null : g.ref)}>
                     <b>{g.count}×</b>
                     {g.label.replace(/^\d+× /, '')}
                   </button>
@@ -192,20 +214,22 @@ function Label({ g, box, W, H, color, hot }: { g: GroupInfo; box: { x0: number; 
     const e = el.current;
     if (!e) return;
     const lw = e.offsetWidth, lh = e.offsetHeight;
-    let top = box.y1 + 14;
-    if (top + lh > H - 6) top = box.y0 - lh - 14;
+    let top = box.y1 + LABEL_GAP;
+    if (top + lh > H - 6) top = box.y0 - lh - LABEL_GAP;
     e.style.left = Math.max(6, Math.min(W - lw - 6, (box.x0 + box.x1) / 2 - lw / 2)) + 'px';
     e.style.top = Math.max(6, top) + 'px';
   });
   return (
     <div ref={el} className={'label' + (hot ? ' hot' : '')} style={{ '--c': color } as React.CSSProperties}>
-      <b>{g.count}×</b>
-      {g.label.replace(/^\d+× /, '')}
+      <span className="label-name">{g.name}</span>
+      <Fingerprint p={g.profile} />
     </div>
   );
 }
 
 const BTN = 36;
+/** Space between a group's ships and its label (below them, or above when there's no room). */
+const LABEL_GAP = 36;
 type Rect = { x0: number; x1: number; y0: number; y1: number };
 
 /**
@@ -225,7 +249,7 @@ function AddButton({ side, box, groups, W, H, top, onAdd }: { side: SideId; box:
   const back = side === 'attacker' ? 1 : -1; // screen direction of the fleet's rear
   const want = box ? (side === 'attacker' ? box.y1 - BTN / 2 : box.y0 - BTN / 2) : (lo + hi) / 2;
   // Groups grown by a margin, and downward by the label that shows under them.
-  const blocked = groups.map((g) => ({ x0: g.x0 - 8, x1: g.x1 + 8, y0: g.y0 - 8, y1: g.y1 + 44 }));
+  const blocked = groups.map((g) => ({ x0: g.x0 - 8, x1: g.x1 + 8, y0: g.y0 - 8, y1: g.y1 + LABEL_GAP + 30 }));
   const clear = (y: number) => !blocked.some((b) => left < b.x1 && left + BTN > b.x0 && y < b.y1 && y + BTN > b.y0);
   let y = Math.max(lo, Math.min(hi, want));
   for (let d = 0; d < H; d += 4) {

@@ -9,7 +9,7 @@ import { defaultBattle, groupsOf, loadBattle, reduce, type BattleState, type Gro
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 
-const ALL_ON = { outcasts: true, seekers: true };
+const ALL_ON = { outcasts: true, seekers: true, rift: true };
 
 describe('formations', () => {
   const tables = [...Object.entries(FORMATIONS), ...Object.entries(STATIC_FORMATIONS)];

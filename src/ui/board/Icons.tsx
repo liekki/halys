@@ -68,6 +68,8 @@ const PIPS: Record<number, [number, number][]> = {
 };
 const pip = starPoints(7, 19, 12.5);
 export function DieFace({ dmg }: { dmg: number }) {
+  // dmg 0: a Rift die, plain pink with no marks.
+  if (dmg === 0) return <svg viewBox="0 0 100 100" />;
   return (
     <svg viewBox="0 0 100 100">
       {PIPS[Math.min(Math.max(dmg, 1), 4)].map(([x, y], i) => (

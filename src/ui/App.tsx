@@ -50,7 +50,6 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="brand">SAROS</header>
       <Battlefield
         attacker={fleets.attacker}
         defender={fleets.defender}

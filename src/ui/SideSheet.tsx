@@ -64,10 +64,10 @@ export function SideSheet({ state, side, dispatch, onClose }: Props) {
         <p className="muted small">Neutral ships always defend and use their printed tiles. Add them with +.</p>
       )}
       <h4>Expansions</h4>
-      {(['outcasts', 'seekers'] as const).map((id) => (
+      {(['outcasts', 'seekers', 'rift'] as const).map((id) => (
         <label key={id} className="field-row check">
           <input type="checkbox" checked={state.expansions[id]} onChange={(e) => dispatch({ type: 'setExpansion', id, on: e.target.checked })} />
-          <span>{id === 'outcasts' ? 'Outcasts' : 'Seekers'}</span>
+          <span>{{ outcasts: 'Outcasts', seekers: 'Seekers', rift: 'Rift Cannon' }[id]}</span>
         </label>
       ))}
       <button

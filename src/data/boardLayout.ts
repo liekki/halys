@@ -63,11 +63,12 @@ export const BOARD: Record<ShipType, BoardShape> = {
       { x: 2, y: 0, nodes: ['ion_cannon', 'hull'] },
     ],
   },
+  // Exiles Orbital (Outcasts rules p. 1): a diagonal of three slots, hull at the bottom left.
   orbital: {
-    unverified: true,
     cols: [
-      { x: 0, y: 0, nodes: [null, 'electron_computer'] },
-      { x: 1, y: 0, nodes: ['ion_turret', 'hull'] },
+      { x: 0, y: 1, nodes: ['hull'] },
+      { x: 1, y: 0.5, nodes: ['ion_turret_exile'] },
+      { x: 2, y: 0, nodes: ['electron_computer'] },
     ],
   },
 };
@@ -81,23 +82,24 @@ export interface LaidColumn {
 
 /**
  * Lays a template's slots onto the board: each board node takes the first unused template slot whose
- * printed part matches the node's. A node with no match (Planta's removed slot) is left out, and a
- * column left with no nodes disappears.
+ * printed part matches the node's; slots left over then fill the unmatched nodes in order (the Exiles'
+ * extra Electron Computer sits where other boards have an empty slot). Nodes still unfilled (Planta's
+ * removed slot) are left out, and a column left with no nodes disappears.
  */
 export function layoutFor(template: BlueprintTemplate): LaidColumn[] {
   const used = new Set<number>();
-  const out: LaidColumn[] = [];
-  for (const col of BOARD[template.shipType].cols) {
-    const nodes: LaidColumn['nodes'] = [];
-    col.nodes.forEach((printed, dy) => {
+  const cols = BOARD[template.shipType].cols.map((col) =>
+    col.nodes.map((printed) => {
       const slot = template.slots.findIndex((p, i) => !used.has(i) && p === printed);
-      if (slot < 0) return;
-      used.add(slot);
-      nodes.push({ dy, slot });
-    });
-    if (nodes.length) out.push({ x: col.x, y: col.y, nodes });
-  }
-  return out;
+      if (slot >= 0) used.add(slot);
+      return slot;
+    }),
+  );
+  const left = template.slots.map((_, i) => i).filter((i) => !used.has(i));
+  for (const col of cols) col.forEach((slot, dy) => slot < 0 && left.length && (col[dy] = left.shift()!));
+  return BOARD[template.shipType].cols
+    .map((col, c) => ({ x: col.x, y: col.y, nodes: cols[c].flatMap((slot, dy) => (slot < 0 ? [] : [{ dy, slot }])) }))
+    .filter((col) => col.nodes.length);
 }
 
 export function layoutOf(species: string, shipType: ShipType): LaidColumn[] {

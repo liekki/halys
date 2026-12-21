@@ -1,6 +1,7 @@
 // One part tile, as printed: name on a pointed tab, initiative chevrons, the part's icon (dice, hull,
 // computer, shield, drive, source), energy corner, and the rare / discovery marks.
 import { PART_BY_ID } from '../../data/parts';
+import type { ShipPart } from '../../data/types';
 import { Bolt, Chevron, Die, Hex, HullIcon, Rocket } from './Icons';
 import { diceOf, isSource, kindOf } from './parts';
 
@@ -11,8 +12,9 @@ const Edge = () => (
   </svg>
 );
 
-export function PartTile({ id }: { id: string | null }) {
-  const p = id ? PART_BY_ID[id] : undefined;
+/** A part by id, or a given part object (neutral ships' tiles aren't in the part list). */
+export function PartTile({ id, part }: { id?: string | null; part?: ShipPart }) {
+  const p = part ?? (id ? PART_BY_ID[id] : undefined);
   if (!p) return null;
   const kind = kindOf(p);
   const dice = diceOf(p);
@@ -27,6 +29,15 @@ export function PartTile({ id }: { id: string | null }) {
         <Rocket color={dice.color} />
         <div className="row">{row}</div>
       </div>
+    ) : p.hull > 0 ? (
+      // Rift Conductor: a die and a hull point.
+      <>
+        {row}
+        <span className="num">
+          {p.hull}
+          <HullIcon />
+        </span>
+      </>
     ) : (
       row
     );

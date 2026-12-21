@@ -1,6 +1,6 @@
 import type { DieColour } from '../combat/types';
 
-export type Expansion = 'base' | 'outcasts' | 'seekers';
+export type Expansion = 'base' | 'outcasts' | 'seekers' | 'rift';
 
 export interface DiceSpec {
   colour: DieColour;
@@ -15,6 +15,8 @@ export interface ShipPart {
   /** Tech that unlocks it (informational only; the tool does not track research). */
   tech: string | null;
   dice: DiceSpec[];
+  /** Rift dice (Rift Cannon expansion): pink, ignore computers and shields, can hurt the shooter. */
+  rift?: number;
   computer: number;
   /** Positive number: Gauss Shield = 1 (the tile prints "-1"). */
   shield: number;

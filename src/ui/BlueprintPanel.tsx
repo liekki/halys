@@ -33,7 +33,7 @@ export function Stepper({ state, refG, dispatch }: { state: BattleState; refG: G
   );
 }
 
-function useWidth(e: HTMLElement | null) {
+export function useWidth(e: HTMLElement | null) {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     if (!e) return;

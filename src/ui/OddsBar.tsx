@@ -1,4 +1,7 @@
-// Win odds over the top of the battlefield: lower fleet's share on the left, upper fleet's on the right.
+// The header over the top of the battlefield: the lower fleet's win odds in the top-left corner, the
+// upper fleet's in the top-right, the wordmark between them, and the split as a glowing hairline along
+// the top edge. A draw (both fleets destroyed, Rift weapons only) is the dotted gap left between the
+// two fills; the odds sheet gives its number. The whole header opens the odds sheet.
 import type { BattleResult } from '../combat/types';
 import type { SolveStatus } from './useSolver';
 
@@ -17,33 +20,41 @@ export function OddsBar({ status, last, colors, onOpen }: Props) {
   const message = status.kind === 'idle' || status.kind === 'error' ? status.message : null;
   const approx = result?.approximate ? '≈' : '';
   const a = result?.attackerWin ?? 0, d = result?.defenderWin ?? 0;
+  const draw = result ? Math.max(0, 1 - a - d) : 0;
+  const label = result
+    ? `Win odds: lower fleet ${pct(a)}, upper fleet ${pct(d)}${draw > 0.0005 ? `, both destroyed ${pct(draw)}` : ''}. Show details`
+    : (message ?? 'Solving');
   return (
     <button
-      className={'odds-bar' + (status.kind === 'running' ? ' solving' : '') + (message ? ' msg' : '')}
+      className={'odds-bar' + (status.kind === 'running' ? ' solving' : '')}
       style={{ '--a': colors.attacker, '--d': colors.defender } as React.CSSProperties}
       onClick={onOpen}
       disabled={!result}
-      aria-label={result ? `Win odds: lower fleet ${pct(a)}, upper fleet ${pct(d)}. Show details` : (message ?? 'Solving')}
+      aria-label={label}
     >
-      {message ? (
-        <span className="odds-msg">{message}</span>
-      ) : (
-        <>
-          <span className="odds-num a">
-            {approx}
-            {result ? pct(a) : '…'}
-          </span>
-          <span className="odds-track">
-            <i className="fill-a" style={{ width: a * 100 + '%' }} />
-            <i className="fill-d" style={{ width: d * 100 + '%' }} />
-          </span>
-          <span className="odds-num d">
-            {approx}
-            {result ? pct(d) : '…'}
-          </span>
-        </>
-      )}
-      {status.kind === 'running' && <span className="odds-progress" />}
+      <span className="odds-hair">
+        <i className="fill-a" style={{ width: a * 100 + '%' }} />
+        <i className="fill-d" style={{ width: d * 100 + '%' }} />
+        {status.kind === 'running' && <span className="odds-progress" />}
+      </span>
+      <span className="odds-side a">
+        <b>
+          {approx}
+          {result ? pct(a) : '…'}
+        </b>
+        <small>Lower fleet</small>
+      </span>
+      <span className="odds-mid">
+        <span className="brand">SAROS</span>
+        {message && <small className="odds-msg">{message}</small>}
+      </span>
+      <span className="odds-side d">
+        <b>
+          {approx}
+          {result ? pct(d) : '…'}
+        </b>
+        <small>Upper fleet</small>
+      </span>
     </button>
   );
 }

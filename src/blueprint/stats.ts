@@ -14,6 +14,8 @@ export interface BlueprintStats {
   energyUsed: number;
   cannons: DiceCounts;
   missiles: DiceCounts;
+  /** Rift dice. */
+  rift: number;
   /** Parts whose data is not verified against a rules document. */
   unverified: string[];
 }
@@ -41,6 +43,7 @@ export function computeStats(bp: Blueprint): BlueprintStats {
     energyUsed: 0,
     cannons: noDice(),
     missiles: noDice(),
+    rift: 0,
     unverified: [],
   };
   for (const p of parts) {
@@ -51,6 +54,7 @@ export function computeStats(bp: Blueprint): BlueprintStats {
     s.movement += p.drive;
     if (p.energy > 0) s.energyProduced += p.energy;
     else s.energyUsed -= p.energy;
+    s.rift += p.rift ?? 0;
     for (const d of p.dice) (d.kind === 'cannon' ? s.cannons : s.missiles)[d.colour] += d.count;
     if (p.source === 'unverified' && !s.unverified.includes(p.name)) s.unverified.push(p.name);
   }
@@ -91,6 +95,7 @@ export function toProfile(bp: Blueprint): CombatProfile {
     initiative: s.initiative,
     cannons: s.cannons,
     missiles: s.missiles,
+    ...(s.rift ? { rift: s.rift } : {}),
   };
 }
 

@@ -21,7 +21,7 @@ const weapons = (d: DiceCounts) =>
   Object.fromEntries(Object.entries(d).filter(([, n]) => n > 0).map(([c, n]) => [WEAPON[c as DieColour], n]));
 const toConfig = (p: CombatProfile): ShipConfig => ({
   hull: p.hull, computers: p.computer, shields: p.shield, initiative: p.initiative,
-  cannons: weapons(p.cannons), missiles: weapons(p.missiles),
+  cannons: weapons(p.cannons), missiles: weapons(p.missiles), rift: p.rift ?? 0,
 });
 const toShips = (gs: Grp[]) => gs.flatMap((g) => Array.from({ length: g.count }, () => new Ship(g.type, toConfig(g.profile))));
 
@@ -35,6 +35,11 @@ const dreC = ship({ label: 'Dre+', cannons: { yellow: 2 }, computer: 1, initiati
 const missileCru = ship({ label: 'MCru', cannons: { yellow: 1 }, missiles: { orange: 2 }, computer: 2, initiative: 2, hull: 1, size: 4 });
 const shieldInt = ship({ label: 'SInt', cannons: { orange: 1 }, shield: 1, initiative: 4, size: 2 });
 const ancient = ship({ label: 'Anc', cannons: { yellow: 2 }, computer: 1, initiative: 2, hull: 1, size: 2 });
+// Rift weapons: one Rift die per ship, fired with the cannons; ignores computers and shields.
+const withRift = (p: CombatProfile, rift: number): CombatProfile => ({ ...p, rift });
+const riftCru = withRift(ship({ label: 'RCru', initiative: 2, hull: 1, size: 4 }), 1);
+const riftInt = withRift(ship({ label: 'RInt', initiative: 3, size: 2 }), 1);
+const riftDre = withRift(ship({ label: 'RDre', cannons: { yellow: 2 }, initiative: 1, hull: 2, size: 5 }), 1);
 
 const g = (profile: CombatProfile, count: number, type: ShipType): Grp => ({ profile, count, type });
 const mirror = (name: string, gs: Grp[]): Scenario => ({ name, attacker: gs, defender: gs });
@@ -50,6 +55,14 @@ const scenarios: Scenario[] = [
   { name: '4i2c1d vs 3i2c1d', attacker: [g(int, 4, I), g(cruC, 2, C), g(dreC, 1, D)], defender: [g(int, 3, I), g(cruC, 2, C), g(dreC, 1, D)] },
   mirror('8 int + 4 cru mirror', [g(int, 8, I), g(cru, 4, C)]),
   mirror('8i4c2d mirror', [g(int, 8, I), g(cru, 4, C), g(dre, 2, D)]),
+  // Rift weapons (self-damage, possible draws).
+  // Smallest known disagreement: a Rift ship fighting alongside a regular-cannon ship.
+  { name: '1 int + 1 rift cru vs 1 cru', attacker: [g(int, 1, I), g(riftCru, 1, C)], defender: [g(cruC, 1, C)] },
+  { name: 'rift cru vs 3 int', attacker: [g(riftCru, 1, C)], defender: [g(int, 3, I)] },
+  mirror('2 rift cru mirror', [g(riftCru, 2, C)]),
+  { name: 'rift+ion dre vs 2 cru', attacker: [g(riftDre, 1, D)], defender: [g(cruC, 2, C)] },
+  { name: '4 rift int vs 2 ancients (NPC)', attacker: [g(riftInt, 4, I)], defender: [g(ancient, 2, ShipType.Ancient)], neutralDefender: true },
+  { name: '3 int + 2 rift cru vs 2 cru + 1 dre', attacker: [g(int, 3, I), g(riftCru, 2, C)], defender: [g(cruC, 2, C), g(dreC, 1, D)] },
 ];
 
 function ours(s: Scenario) {
