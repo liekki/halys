@@ -5,6 +5,8 @@ import { installOffer, installWay } from '../src/ui/install';
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15';
 const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36';
+const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36';
+const MAC_CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36';
 const way = (ua: string, o: Partial<Parameters<typeof installWay>[0]> = {}) => installWay({ ua, standalone: false, touchPoints: 5, hasDialog: false, ...o });
 
 describe('installing', () => {
@@ -19,6 +21,11 @@ describe('installing', () => {
     expect(way(ANDROID)).toBeNull();
     expect(way(MAC, { touchPoints: 0 })).toBeNull();
     expect(way(IPHONE + ' Instagram 300.0')).toBeNull();
+  });
+  it('offers nothing on a desktop, even with a dialog or a touch screen', () => {
+    expect(way(WINDOWS, { hasDialog: true, touchPoints: 0 })).toBeNull();
+    expect(way(WINDOWS, { hasDialog: true, touchPoints: 10 })).toBeNull();
+    expect(way(MAC_CHROME, { hasDialog: true, touchPoints: 0 })).toBeNull();
   });
   it('asks until a "no", then leaves the button', () => {
     expect(installOffer('dialog', false)).toBe('ask');

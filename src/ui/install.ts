@@ -1,5 +1,5 @@
-// Installing Saros as an app. Chrome hands over its install dialog as an event, to be shown from a tap;
-// Safari on iPhone and iPad has none, so people get the steps instead. Elsewhere nothing is offered.
+// Installing Saros as an app, offered on phones and tablets only. Chrome on Android hands over its install
+// dialog as an event, to be shown from a tap; iPhone and iPad have none, so people get the steps instead.
 import { useSyncExternalStore } from 'react';
 
 interface InstallEvent extends Event {
@@ -11,7 +11,8 @@ export type InstallWay = 'dialog' | 'ios' | null;
 
 export function installWay(b: { standalone: boolean; ua: string; touchPoints: number; hasDialog: boolean }): InstallWay {
   if (b.standalone) return null;
-  if (b.hasDialog) return 'dialog';
+  // Desktop browsers have the dialog too, but there it's left to their own menus.
+  if (b.hasDialog && /Android/.test(b.ua)) return 'dialog';
   // An iPad calls itself a Mac, but no Mac has a touch screen.
   const ios = /iPhone|iPad|iPod/.test(b.ua) || (/Macintosh/.test(b.ua) && b.touchPoints > 1);
   // Browsers inside other apps can't add to the Home Screen.
