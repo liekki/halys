@@ -1,13 +1,51 @@
 // The ship's totals under the board, in the board's iconography.
+import { useLayoutEffect, useRef } from 'react';
 import type { BlueprintStats } from '../../blueprint/stats';
 import { DIE_COLOURS, DIE_DAMAGE } from '../../combat/types';
 import { Bolt, Chevron, DieFace, HullIcon, NoDrive } from './Icons';
 import { DIE_HEX, RIFT_HEX } from './parts';
 
+/** The smallest the totals shrink to before they wrap instead. */
+const MIN_SCALE = 0.75;
+
+/** Keeps the totals on one line: shrinks them to the room the row has left. */
+function useOneLine() {
+  const ref = useRef<HTMLDivElement>(null);
+  // After every render, since any part can change the width.
+  useLayoutEffect(() => {
+    const el = ref.current, row = el?.parentElement;
+    if (!el || !row) return;
+    const fit = () => {
+      el.classList.remove('wrap');
+      el.style.fontSize = '';
+      if (el.scrollWidth <= el.clientWidth) return;
+      const full = parseFloat(getComputedStyle(el).fontSize);
+      // Half-pixel steps, as rounding can leave the scaled width slightly over.
+      for (let size = full - 0.5; size >= full * MIN_SCALE; size -= 0.5) {
+        el.style.fontSize = size + 'px';
+        if (el.scrollWidth <= el.clientWidth) return;
+      }
+      el.style.fontSize = '';
+      el.classList.add('wrap');
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(row);
+    let live = true;
+    void document.fonts?.ready.then(() => live && fit());
+    return () => {
+      live = false;
+      ro.disconnect();
+    };
+  });
+  return ref;
+}
+
 export function Tally({ s, noDrive }: { s: BlueprintStats; noDrive: boolean }) {
   const dice = DIE_COLOURS.flatMap((c) => Array.from({ length: s.cannons[c] + s.missiles[c] }, (_, i) => ({ c, i })));
+  const ref = useOneLine();
   return (
-    <div className="tally">
+    <div ref={ref} className="tally">
       <span title="Initiative">
         <span className="chevs">
           <Chevron />

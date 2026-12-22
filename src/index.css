@@ -192,18 +192,20 @@ button, input, select { font: inherit; color: inherit; }
 .mini.outside.sel { overflow: visible; border-color: #ffd34d; border-style: solid; box-shadow: 0 0 3px #ffd34d, 0 0 12px 3px #ffd34d70, 0 0 24px 6px #ffd34d30; }
 .outside-hint { font: 600 7px 'Oxanium', system-ui; letter-spacing: .02em; color: #9fb0c8; }
 
-/* Totals */
-.tally { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; min-width: 0; color: #fff; font: 700 22px/1 'Saira Extra Condensed', system-ui; }
-.tally > span { display: flex; align-items: center; gap: 4px; }
-.tally svg { height: 20px; width: auto; display: block; }
-.tally .chevs svg { height: 12px; margin: -2px 0; }
+/* Totals, on one line: sized in em so Tally.tsx can shrink them to fit, and wrapped (.wrap) if that would make them too small */
+.tally { display: flex; align-items: center; gap: 4px .55em; min-width: 0; color: #fff; font: 700 22px/1 'Saira Extra Condensed', system-ui; }
+.tally.wrap { flex-wrap: wrap; justify-content: center; }
+.tally > span { flex: none; display: flex; align-items: center; gap: .18em; }
+.tally svg { height: .91em; width: auto; display: block; }
+.tally .chevs svg { height: .55em; margin: -2px 0; }
 .tally .chevs { flex-direction: column; justify-content: center; }
-.tally .tdie { display: block; width: 20px; height: 20px; border-radius: 4px; box-shadow: inset 0 0 0 1px #0003; }
+.tally .tdie { display: block; width: .91em; height: .91em; border-radius: .18em; box-shadow: inset 0 0 0 1px #0003; }
 .tally .tdie svg { display: block; width: 100%; height: 100%; }
-.tally .tcomp { min-width: 20px; height: 20px; padding: 0 2px; box-sizing: border-box; border-radius: 4px; background: #fff; color: #111; display: grid; place-items: center; font-size: 15px; }
+.tally .tcomp { min-width: 1.34em; height: 1.34em; padding: 0 .13em; box-sizing: border-box; border-radius: .27em; background: #fff; color: #111; display: grid; place-items: center; font-size: .68em; }
 .tally .tshield { background: #14171c; color: #fff; border: 1.5px solid #fff; }
 .tally .bad { color: #ff7a6b; } .tally .bad svg path, .tally .bad svg polygon { fill: #ff7a6b; stroke: #ff7a6b; }
-.tally .nodrive svg { height: 22px; }
+.tally .nodrive svg { height: 1em; }
+@media (max-width: 480px) { .bp-foot { gap: 10px; } .tally { column-gap: .4em; } }
 .unverified { flex: none; width: 32px; height: 32px; padding: 0; background: none; border: none; color: #c9a34a; font-size: 16px; cursor: pointer; }
 .unverified .sources { position: absolute; z-index: 5; right: 0; bottom: 100%; max-width: 100%; box-sizing: border-box; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; text-align: left; font-size: 11px; color: #b9c3d6;
   background: #0b0f16f5; border: 1.5px solid #c9a34a; box-shadow: 0 10px 30px #000c; }
