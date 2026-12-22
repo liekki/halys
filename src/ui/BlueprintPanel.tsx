@@ -33,23 +33,29 @@ export function Stepper({ state, refG, dispatch }: { state: BattleState; refG: G
   );
 }
 
-export function useWidth(e: HTMLElement | null) {
-  const [w, setW] = useState(0);
+/**
+ * Slot size (px) at which a board of `cols` × `rows` slots fits the area it is centred in: the room
+ * the panel has left, whatever the board. Leaves the sides free for the initiative bracket.
+ */
+export function useSlotSize(area: HTMLElement | null, cols: number, rows: number) {
+  const [size, setSize] = useState({ w: 362, h: 240 });
   useLayoutEffect(() => {
-    if (!e) return;
-    setW(e.clientWidth);
-    const ro = new ResizeObserver(() => setW(e.clientWidth));
-    ro.observe(e);
+    if (!area) return;
+    const read = () => setSize((s) => (s.w === area.clientWidth && s.h === area.clientHeight ? s : { w: area.clientWidth, h: area.clientHeight }));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(area);
     return () => ro.disconnect();
-  }, [e]);
-  return w;
+  }, [area]);
+  // 0.1 of a slot and 4px: the outline around the board.
+  return Math.max(40, Math.min(104, Math.floor((size.w - 44) / Math.max(cols, 3)), Math.floor((size.h - 4) / (rows + 0.1))));
 }
 
 type Sel = number | 'out' | null;
 
 export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleState; refG: GroupRef; bp: Blueprint; dispatch: Dispatch<Action> }) {
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
-  const width = useWidth(panel);
+  const [area, setArea] = useState<HTMLDivElement | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [showSources, setShowSources] = useState(false);
@@ -63,7 +69,6 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
   const species = SPECIES.find((s) => s.id === bp.species);
 
   const ncols = Math.max(...cols.map((c) => c.x)) + 1;
-  const U = Math.max(56, Math.min(104, Math.floor(((width || 362) - 44) / Math.max(ncols, 3))));
   const span = (c: (typeof cols)[number]) => {
     const dys = c.nodes.map((n) => n.dy);
     return { top: c.y + Math.min(...dys), h: Math.max(...dys) - Math.min(...dys) + 1 };
@@ -71,6 +76,7 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
   const bottom = (c: (typeof cols)[number]) => span(c).top + span(c).h;
   const inNotch = (c: (typeof cols)[number]) => !!shape.notch && c.x >= shape.notch[0] && c.x < shape.notch[0] + shape.notch[1];
   const H = Math.max(...cols.map(bottom), ...cols.filter(inNotch).map((c) => bottom(c) + 0.41));
+  const U = useSlotSize(area, ncols, H);
   const W = ncols * U + 2;
 
   // Built-in energy goes in the notch, else under a short column, else into the strip below.
@@ -122,48 +128,49 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
         </span>
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>
-      <div className="bp" style={{ '--u': U + 'px', width: W, height: H * U + 4 } as React.CSSProperties}>
-        {cols.map((c) => {
-          const { top, h } = span(c), o = Math.round(0.05 * U);
-          return <div key={'h' + c.x} className="bp-halo" style={{ left: c.x * U - o, top: top * U - o, width: U + 2 + 2 * o, height: h * U + 2 + 2 * o }} />;
-        })}
-        {cols.map((c) => {
-          const { top, h } = span(c);
-          const minDy = Math.min(...c.nodes.map((n) => n.dy));
-          return (
-            <div key={c.x} className="bp-col" style={{ left: c.x * U, top: top * U, width: U + 2, height: h * U + 2 }}>
-              {c.nodes.map((n) => (
-                <div
-                  key={n.slot}
-                  className={'slot' + (sel === n.slot ? ' sel' : '')}
-                  style={{ top: (n.dy - minDy) * U, height: U }}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Slot: ${bp.slots[n.slot] ? PART_BY_ID[bp.slots[n.slot]!].name : 'empty'}`}
-                  onClick={(e) => tap(n.slot, e.currentTarget)}
-                  onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap(n.slot, e.currentTarget)}
-                >
-                  <PartTile id={bp.slots[n.slot]} />
-                </div>
-              ))}
-            </div>
-          );
-        })}
-        {energyAt && (
-          <span className="badge" style={{ left: energyAt.x, top: energyAt.y }} title="Built-in energy">
-            {baseEnergy}
-            <Bolt />
-          </span>
-        )}
-        {!template.allowsDrives && bp.shipType === 'starbase' && (
-          <span className="nodrive-mark" style={{ left: 1.5 * U - 12, top: 0.08 * U }} title="Can't take drives">
-            <NoDrive />
-          </span>
-        )}
-        <InitBracket cols={cols} n={template.base.initiative} U={U} />
+      <div ref={setArea} className="bp-area">
+        <div className="bp" style={{ '--u': U + 'px', width: W, height: H * U + 4 } as React.CSSProperties}>
+          {cols.map((c) => {
+            const { top, h } = span(c), o = Math.round(0.05 * U);
+            return <div key={'h' + c.x} className="bp-halo" style={{ left: c.x * U - o, top: top * U - o, width: U + 2 + 2 * o, height: h * U + 2 + 2 * o }} />;
+          })}
+          {cols.map((c) => {
+            const { top, h } = span(c);
+            const minDy = Math.min(...c.nodes.map((n) => n.dy));
+            return (
+              <div key={c.x} className="bp-col" style={{ left: c.x * U, top: top * U, width: U + 2, height: h * U + 2 }}>
+                {c.nodes.map((n) => (
+                  <div
+                    key={n.slot}
+                    className={'slot' + (sel === n.slot ? ' sel' : '')}
+                    style={{ top: (n.dy - minDy) * U, height: U }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Slot: ${bp.slots[n.slot] ? PART_BY_ID[bp.slots[n.slot]!].name : 'empty'}`}
+                    onClick={(e) => tap(n.slot, e.currentTarget)}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap(n.slot, e.currentTarget)}
+                  >
+                    <PartTile id={bp.slots[n.slot]} />
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+          {energyAt && (
+            <span className="badge" style={{ left: energyAt.x, top: energyAt.y }} title="Built-in energy">
+              {baseEnergy}
+              <Bolt />
+            </span>
+          )}
+          {!template.allowsDrives && bp.shipType === 'starbase' && (
+            <span className="nodrive-mark" style={{ left: 1.5 * U - 12, top: 0.08 * U }} title="Can't take drives">
+              <NoDrive />
+            </span>
+          )}
+          <InitBracket cols={cols} n={template.base.initiative} U={U} />
+        </div>
       </div>
-      {(
-        
+      <div className="bp-foot">
         <div className="strip">
           {strip.map((s) => (
             <span key={s.k} className="badge static" title="Built into the blueprint">
@@ -171,13 +178,13 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
             </span>
           ))}
           {template.extras.map((id, i) => (
-            <div key={id + i} className="mini fixed" style={{ '--u': '58px' } as React.CSSProperties} title="Printed on the blueprint">
+            <div key={id + i} className="mini fixed" style={{ '--u': '46px' } as React.CSSProperties} title="Printed on the blueprint">
               <PartTile id={id} />
             </div>
           ))}
           <div
             className={'mini outside' + (bp.outside.length ? '' : ' empty') + (sel === 'out' ? ' sel' : '')}
-            style={{ '--u': bp.outside.length ? '58px' : '46px' } as React.CSSProperties}
+            style={{ '--u': '46px' } as React.CSSProperties}
             role="button"
             tabIndex={0}
             aria-label="Part outside the grid"
@@ -187,22 +194,23 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
             {bp.outside.length ? <PartTile id={bp.outside[0]} /> : <span className="outside-hint">OUTSIDE</span>}
           </div>
         </div>
-      )}
-      <Tally s={stats} noDrive={template.requiresDrive && !partsOf(bp, template).some((p) => p.isDrive)} />
-      {unverified.length > 0 && (
-        <button className="unverified" onClick={() => setShowSources((v) => !v)} title={unverified.map((u) => `${u.what}: ${u.src}`).join('\n')}>
-          ⚠ Unverified: {unverified.map((u) => u.what).join(', ')}
-          {showSources && (
-            <span className="sources">
-              {unverified.map((u) => (
-                <span key={u.what}>
-                  {u.what}: {u.src}
-                </span>
-              ))}
-            </span>
-          )}
-        </button>
-      )}
+        <Tally s={stats} noDrive={template.requiresDrive && !partsOf(bp, template).some((p) => p.isDrive)} />
+        {unverified.length > 0 && (
+          <button className="unverified" onClick={() => setShowSources((v) => !v)} aria-expanded={showSources} aria-label={`Unverified: ${unverified.map((u) => u.what).join(', ')}`} title={unverified.map((u) => `${u.what}: ${u.src}`).join('\n')}>
+            ⚠
+            {showSources && (
+              <span className="sources">
+                <b>Unverified</b>
+                {unverified.map((u) => (
+                  <span key={u.what}>
+                    {u.what}: {u.src}
+                  </span>
+                ))}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
       {sel !== null && anchor && panel && (
         <PartPicker
           key={String(sel)}

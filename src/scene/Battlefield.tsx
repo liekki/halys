@@ -22,8 +22,8 @@ interface Props {
 }
 
 const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
-/** Bottom band of the field where the space fades into the page; kept free of ships. Matches the CSS. */
-const FADE = 150;
+/** Clear space between the ships and the blueprint panel under the field. */
+const BOTTOM = 16;
 /** Width of the app column (CSS .app): ships stay inside it, the backdrop spans the window. */
 const COLUMN = 460;
 /** The + buttons sit in the column's corners; ships keep clear of the strips they stand in. */
@@ -57,28 +57,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     if (!f || !bar) return ODDS_BAR + 8;
     return bar.getBoundingClientRect().bottom - f.getBoundingClientRect().top + 8;
   };
-  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop(), bottom: FADE, side: columnEdge(W) + BTN_EDGE + BTN + 8 });
-  // A label shows while its group is hovered or selected, so two can be up at once: after each Label
-  // has placed itself (child layout effects run first), push a shown label that overlaps one higher
-  // up to just below it. Hidden labels don't count.
-  useLayoutEffect(() => {
-    const els = [...(field.current?.querySelectorAll<HTMLElement>('.label.hot') ?? [])];
-    const boxes = els.map((e) => ({ e, x0: e.offsetLeft, x1: e.offsetLeft + e.offsetWidth, y0: e.offsetTop, h: e.offsetHeight }));
-    boxes.sort((a, b) => a.y0 - b.y0);
-    const placed: typeof boxes = [];
-    for (const b of boxes) {
-      for (let moved = true; moved; ) {
-        moved = false;
-        for (const p of placed)
-          if (b.x0 < p.x1 + 6 && b.x1 > p.x0 - 6 && b.y0 < p.y0 + p.h + 3 && b.y0 + b.h > p.y0 - 3) {
-            b.y0 = p.y0 + p.h + 3;
-            moved = true;
-          }
-      }
-      b.e.style.top = b.y0 + 'px';
-      placed.push(b);
-    }
-  });
+  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop(), bottom: BOTTOM, side: columnEdge(W) + BTN_EDGE + BTN + 8 });
   /** True once the first build has finished. */
   const built = useRef(false);
 
@@ -178,7 +157,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   }
 
   return (
-    <div ref={field} className={'field' + (hover ? ' hover' : '') + (selected ? '' : ' idle')}>
+    <div ref={field} className={'field' + (hover ? ' hover' : '')}>
       <canvas
         ref={canvas}
         onPointerMove={(e) => {
@@ -203,11 +182,11 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           const box = layout.groups.find((x) => x.key === k)?.box;
           if (!box || g.count === 0) return null;
           const look = g.ref.side === 'attacker' ? attacker.look : defender.look;
-          return <Label key={k} g={g} box={box} W={W} H={H} color={look.glow} hot={k === hover || k === selKey} />;
+          return <Label key={k} g={g} box={box} W={W} H={H} color={look.glow} hot={k === hover && k !== selKey} />;
         })}
       {layout && (
         <>
-          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - FADE - BTN }} onAdd={onAdd} />
+          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - BOTTOM - BTN }} onAdd={onAdd} />
           <AddButton side="defender" style={{ right: columnEdge(W) + BTN_EDGE, top: safeTop() }} onAdd={onAdd} />
         </>
       )}
@@ -217,7 +196,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
 }
 
 /**
- * Name and stats, shown when hot: beside the group, on the side away from its fleet's + button, so it
+ * Name and stats, shown when hot (hovered, and its blueprint not open): beside the group, on the side away from its fleet's + button, so it
  * covers no ships. Without room there: centred under the group, or above it.
  */
 function Label({ g, box, W, H, color, hot }: { g: GroupInfo; box: { x0: number; x1: number; y0: number; y1: number }; W: number; H: number; color: string; hot: boolean }) {
@@ -226,8 +205,10 @@ function Label({ g, box, W, H, color, hot }: { g: GroupInfo; box: { x0: number; 
     const e = el.current;
     if (!e) return;
     const lw = e.offsetWidth, lh = e.offsetHeight;
-    const beside = g.ref.side === 'attacker' ? box.x1 + 10 : box.x0 - 10 - lw;
-    if (beside >= 6 && beside + lw <= W - 6) {
+    // The name is centred over the stats and may stick out on both sides.
+    const over = Math.max(0, ((e.firstElementChild as HTMLElement).offsetWidth - lw) / 2);
+    const beside = g.ref.side === 'attacker' ? box.x1 + 10 + over : box.x0 - 10 - over - lw;
+    if (beside - over >= 6 && beside + lw + over <= W - 6) {
       e.style.left = beside + 'px';
       e.style.top = (box.y0 + box.y1) / 2 - lh / 2 + 'px';
       return;

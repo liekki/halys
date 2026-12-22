@@ -54,10 +54,10 @@ const FLEETS: Record<string, [Counts, Counts]> = {
   full: [{ interceptor: 8, cruiser: 4, dreadnought: 2 }, { interceptor: 8, cruiser: 4, dreadnought: 2, starbase: 4 }],
 };
 const VIEWS: Record<string, View> = {
-  'small phone, blueprint open': { W: 320, H: 480, top: 70, bottom: 150, side: 56 },
-  'phone, blueprint open': { W: 393, H: 610, top: 70, bottom: 150, side: 56 },
-  phone: { W: 393, H: 746, top: 110, bottom: 150, side: 56 },
-  desktop: { W: 1280, H: 710, top: 70, bottom: 150, side: 466 },
+  'small phone': { W: 375, H: 360, top: 70, bottom: 16, side: 56 },
+  'phone, browser': { W: 412, H: 424, top: 70, bottom: 16, side: 56 },
+  'phone, installed': { W: 412, H: 470, top: 110, bottom: 16, side: 56 },
+  desktop: { W: 1280, H: 400, top: 70, bottom: 16, side: 466 },
 };
 
 describe.each(Object.entries(VIEWS))('framing: %s', (_, view) => {

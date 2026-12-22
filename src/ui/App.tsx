@@ -1,36 +1,57 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Battlefield } from '../scene/Battlefield';
 import { fleetLooks } from '../scene/looks';
 import { SPECIES } from '../data/blueprints';
-import { countOf, loadBattle, reduce, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
+import { countOf, loadBattle, openGroup, reduce, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
 import { groupInfos, toBattle } from '../state/toBattle';
 import { AddSheet } from './AddSheet';
 import { BlueprintPanel } from './BlueprintPanel';
+import { InstallSheet } from './InstallSheet';
+import { mayAsk, showInstallDialog, useInstallWay } from './install';
 import { NeutralCard } from './NeutralCard';
 import { OddsBar } from './OddsBar';
 import { OddsSheet } from './OddsSheet';
 import { SideSheet } from './SideSheet';
 import { useSolver } from './useSolver';
 
-type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | null;
+type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
+
+/** Pause after a change before offering to install, so the sheet doesn't cut into quick edits. */
+const ASK_AFTER = 2500;
 
 export default function App() {
   const [state, dispatch] = useReducer(reduce, null, () => loadBattle(localStorage.getItem(STORAGE_KEY)));
   const [selected, setSelected] = useState<GroupRef | null>(null);
+  const install = useInstallWay();
+  const first = useRef(state);
+  const asked = useRef(false);
   const [sheet, setSheet] = useState<SheetState>(null);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
-  // A group that no longer exists (species change, reset) can't stay selected, even if it comes back.
-  const sel = selected && countOf(state, selected) !== undefined ? selected : null;
-  if (selected && !sel) setSelected(null);
+  // Offer to install once the battle has been changed, when nothing else is open.
+  useEffect(() => {
+    if (!install || sheet || asked.current || state === first.current || !mayAsk()) return;
+    const t = setTimeout(() => {
+      if (document.querySelector('.picker')) return; // choosing a part: the next change asks
+      asked.current = true;
+      setSheet({ kind: 'install' });
+    }, ASK_AFTER);
+    return () => clearTimeout(t);
+  }, [install, sheet, state]);
 
-  /** Selecting another group (or none) dismisses the panel: a group left at 0 ships goes. */
+  // Some group's blueprint is always open. One that no longer exists (species change, reset) isn't
+  // picked again if it comes back.
+  const sel = openGroup(state, selected);
+  if (selected && !sameRef(sel, selected)) setSelected(null);
+
+  /** Opening another group's blueprint: a group left at 0 ships goes. A tap on empty space changes nothing. */
   const select = useCallback(
     (ref: GroupRef | null) => {
-      if (sel && !sameRef(sel, ref) && countOf(state, sel) === 0) dispatch({ type: 'prune' });
+      if (!ref) return;
+      if (!sameRef(sel, ref) && countOf(state, sel) === 0) dispatch({ type: 'prune' });
       setSelected(ref);
     },
     [sel, state],
@@ -44,7 +65,7 @@ export default function App() {
   const built = useMemo(() => toBattle(state), [state]);
   const { status, last } = useSolver(built);
 
-  const side = sel ? (sel.side === 'attacker' ? state.attacker : state.defender) : null;
+  const side = sel.side === 'attacker' ? state.attacker : state.defender;
 
   return (
     <div className="app">
@@ -55,14 +76,14 @@ export default function App() {
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
       >
-        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })} />
+        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })}
+          onInstall={install && (() => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })))} />
       </Battlefield>
-      <section id="editor" className={sel ? '' : 'empty'}>
-        {sel && side?.kind === 'player' && (
+      <section id="editor">
+        {side.kind === 'player' && (
           <BlueprintPanel key={sel.side + sel.key} state={state} refG={sel} bp={side.blueprints[sel.key as PlayerShip]!} dispatch={dispatch} />
         )}
-        {sel && side?.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
-        {!sel && <div className="hint">Tap a group of ships to open its blueprint</div>}
+        {side.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
       </section>
       {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} ms={last.ms} built={last.built} colors={colors} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'add' && (
@@ -77,6 +98,7 @@ export default function App() {
           onClose={() => setSheet(null)}
         />
       )}
+      {sheet?.kind === 'install' && install && <InstallSheet way={install} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'side' && <SideSheet state={state} side={sheet.side} dispatch={dispatch} onClose={() => setSheet(null)} />}
     </div>
   );
