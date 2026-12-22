@@ -28,8 +28,10 @@ interface Mark {
 }
 
 const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
-/** Clear space between the ships and the blueprint panel under the field. */
-const BOTTOM = 16;
+/** Clear space between the ships' hulls and the blueprint panel under the field; the exhaust reaches into it. */
+const BOTTOM = 40;
+/** Space between the lower + button and the panel. */
+const BTN_BOTTOM = 16;
 /** Width of the app column (CSS .app): ships stay inside it, the backdrop spans the window. */
 const COLUMN = 460;
 /** The + buttons sit in the column's corners; ships keep clear of the strips they stand in. */
@@ -199,7 +201,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
         })}
       {layout && (
         <>
-          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - BOTTOM - BTN }} onAdd={onAdd} />
+          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - BTN_BOTTOM - BTN }} onAdd={onAdd} />
           <AddButton side="defender" style={{ right: columnEdge(W) + BTN_EDGE, top: safeTop() }} onAdd={onAdd} />
         </>
       )}
