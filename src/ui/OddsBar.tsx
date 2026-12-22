@@ -20,9 +20,11 @@ interface Props {
   onSide: (side: SideId) => void;
   /** Installs the app; null where it can't be, or already is. */
   onInstall: (() => void) | null;
+  /** Loads the new version; null when this is the newest. Shown instead of installing. */
+  onUpdate: (() => void) | null;
 }
 
-export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall }: Props) {
+export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall, onUpdate }: Props) {
   const result = status.kind === 'done' ? status.result : status.kind === 'running' ? last : null;
   const message = status.kind === 'idle' || status.kind === 'error' ? status.message : null;
   const approx = result?.approximate ? '≈' : '';
@@ -53,6 +55,10 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
         <span className="brand">SAROS</span>
         {message ? (
           <small className="odds-msg">{message}</small>
+        ) : onUpdate ? (
+          <button className="install" onClick={onUpdate}>
+            Update
+          </button>
         ) : (
           onInstall && (
             <button className="install" onClick={onInstall}>

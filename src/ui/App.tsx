@@ -12,6 +12,7 @@ import { NeutralCard } from './NeutralCard';
 import { OddsBar } from './OddsBar';
 import { OddsSheet } from './OddsSheet';
 import { SideSheet } from './SideSheet';
+import { useUpdateReady } from './update';
 import { useSolver } from './useSolver';
 
 type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
@@ -23,6 +24,7 @@ export default function App() {
   const [state, dispatch] = useReducer(reduce, null, () => loadBattle(localStorage.getItem(STORAGE_KEY)));
   const [selected, setSelected] = useState<GroupRef | null>(null);
   const install = useInstallWay();
+  const updateReady = useUpdateReady();
   const first = useRef(state);
   const asked = useRef(false);
   const [sheet, setSheet] = useState<SheetState>(null);
@@ -77,7 +79,8 @@ export default function App() {
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
       >
         <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })}
-          onInstall={install && (() => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })))} />
+          onInstall={install && (() => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })))}
+          onUpdate={updateReady ? () => location.reload() : null} />
       </Battlefield>
       <section id="editor">
         {side.kind === 'player' && (
