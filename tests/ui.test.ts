@@ -5,7 +5,7 @@ import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
 import { ROW_GAP, SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
-import { defaultBattle, groupsOf, isDefaultBlueprint, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
+import { addable, defaultBattle, groupsOf, isDefaultBlueprint, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 
@@ -140,6 +140,23 @@ describe('battle state', () => {
     expect(count(s, 'attacker', 'cruiser')).toBe(0);
     s = reduce(s, { type: 'prune' });
     expect(count(s, 'attacker', 'cruiser')).toBeUndefined();
+  });
+
+  it('offers a 0-ship group again, and adding it gives it a ship', () => {
+    let s = reduce(defaultBattle(), { type: 'addGroup', side: 'attacker', key: 'starbase' });
+    s = reduce(s, { type: 'setCount', ref: att('interceptor'), count: 0 });
+    s = reduce(s, { type: 'prune' });
+    s = reduce(s, { type: 'setCount', ref: att('starbase'), count: 0 });
+    expect(addable(s, 'attacker')).toEqual(['interceptor', 'dreadnought', 'starbase']);
+    expect(count(reduce(s, { type: 'addGroup', side: 'attacker', key: 'starbase' }), 'attacker', 'starbase')).toBe(1);
+    // Adding another type instead: the emptied one goes.
+    const other = reduce(reduce(s, { type: 'addGroup', side: 'attacker', key: 'interceptor' }), { type: 'prune' });
+    expect(other.attacker.counts).toEqual({ cruiser: 1, interceptor: 1 });
+
+    s = reduce(defaultBattle(), { type: 'addGroup', side: 'defender', key: 'guardian' });
+    s = reduce(s, { type: 'setCount', ref: def('guardian'), count: 0 });
+    expect(addable(s, 'defender')).toContain('guardian');
+    expect(count(reduce(s, { type: 'addGroup', side: 'defender', key: 'guardian' }), 'defender', 'guardian')).toBe(1);
   });
 
   it('allows one group per ship type', () => {

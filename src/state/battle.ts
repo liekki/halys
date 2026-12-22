@@ -109,11 +109,11 @@ export function minCount(s: BattleState, ref: GroupRef): number {
   return others > 0 ? 0 : 1;
 }
 
-/** Ship types / neutrals that can still be added to a side. */
+/** Ship types / neutrals with no ships on a side, including one kept at 0 while its panel is open. */
 export function addable(s: BattleState, side: SideId): string[] {
   const sd = sideOf(s, side);
-  if (sd.kind === 'player') return shipTypesOf(sd.species).filter((t) => sd.counts[t] === undefined);
-  return NEUTRALS.map((n) => n.id).filter((id) => !sd.groups.some((g) => g.neutralId === id));
+  if (sd.kind === 'player') return shipTypesOf(sd.species).filter((t) => !sd.counts[t]);
+  return NEUTRALS.map((n) => n.id).filter((id) => !sd.groups.some((g) => g.neutralId === id && g.count > 0));
 }
 
 export function speciesAvailable(s: BattleState) {
