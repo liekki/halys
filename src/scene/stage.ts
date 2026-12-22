@@ -1,5 +1,5 @@
 // The battlefield's 3D side: one persistent renderer, scene and post chain. `build` swaps the fleets
-// and re-frames; `paint` highlights groups; `pick` maps a point to a group.
+// and re-frames; `paint` outlines groups; `pick` maps a point to a group.
 import * as THREE from 'three';
 import { frame, shipsOf, type View } from './camera';
 import { layoutFleet } from './formation';
@@ -37,7 +37,6 @@ interface BuiltSquad {
   obj: THREE.Group;
   attacker: boolean;
   key: string;
-  mat: THREE.MeshStandardMaterial;
   zone: Zone;
 }
 
@@ -106,8 +105,6 @@ export class Stage {
         const len = proto.meta.len;
         const squad = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: side.color, roughness: 0.5, metalness: 0.35, side: THREE.DoubleSide });
-        mat.emissive = new THREE.Color(side.glow);
-        mat.emissiveIntensity = 0;
         for (const s of pg.ships) {
           const ship = proto.holder.clone(true);
           ship.traverse((o) => {
@@ -139,7 +136,7 @@ export class Stage {
         }
         squad.position.set(pg.x, 0, pg.z);
         fleet.add(squad);
-        const built: BuiltSquad = { obj: squad, attacker: isAttacker, key: g.key, mat, zone: { c: [0, 0], pts: [] } };
+        const built: BuiltSquad = { obj: squad, attacker: isAttacker, key: g.key, zone: { c: [0, 0], pts: [] } };
         squad.userData.sq = built;
         this.squads.push(built);
       }
@@ -238,9 +235,8 @@ export class Stage {
     return this.squads.filter((s) => inside(s.zone, x, y)).sort((a, b) => d(a) - d(b))[0]?.key ?? null;
   }
 
-  /** Highlights the hovered and selected groups; returns their outline paths. */
+  /** Draws the scene and returns the outlines that mark the hovered and selected groups; the ships themselves don't change. */
   paint(hover: string | null, selected: string | null): { hover: string; selected: string } {
-    for (const s of this.squads) s.mat.emissiveIntensity = s.key === selected ? 0.16 : s.key === hover ? 0.08 : 0;
     const out = { hover: hover && hover !== selected ? this.outline(hover) : '', selected: selected ? this.outline(selected) : '' };
     this.post.composer.render();
     return out;
