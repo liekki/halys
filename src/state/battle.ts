@@ -76,7 +76,7 @@ export function defaultBattle(): BattleState {
   return {
     version: 2,
     expansions: { outcasts: true, seekers: true, rift: true },
-    attacker: playerSide('terran', { interceptor: 2, cruiser: 1 }),
+    attacker: playerSide('orion', { interceptor: 2, cruiser: 1 }),
     defender: { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] },
   };
 }

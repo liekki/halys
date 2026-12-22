@@ -122,10 +122,7 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
       <div className="bp-head">
         {label && <span className="bp-cost">{label.cost}</span>}
         <span className="bp-name">{SHIP_TYPE_NAMES[bp.shipType].toUpperCase()}</span>
-        <span className="bp-class">
-          {label?.cls && <span>{label.cls.toUpperCase()} CLASS</span>}
-          <span>{(species?.name ?? bp.species).toUpperCase()}</span>
-        </span>
+        {label?.cls && <span className="bp-class">{label.cls.toUpperCase()} CLASS</span>}
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>
       <div ref={setArea} className="bp-area">

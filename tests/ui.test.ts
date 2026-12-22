@@ -181,6 +181,14 @@ describe('battle state', () => {
     expect(count(s, 'attacker', 'interceptor')).toBe(2);
   });
 
+  it('starts, and resets to, the Orion Hegemony against Ancients', () => {
+    const changed = reduce(defaultBattle(), { type: 'setSpecies', side: 'attacker', species: 'planta' });
+    for (const s of [loadBattle(null), reduce(changed, { type: 'reset' })]) {
+      expect(s.attacker).toMatchObject({ species: 'orion', counts: { interceptor: 2, cruiser: 1 } });
+      expect(s.defender).toEqual({ kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] });
+    }
+  });
+
   it('switches the defender between player and neutral', () => {
     const s = reduce(defaultBattle(), { type: 'setDefenderKind', kind: 'player' });
     expect(s.defender.kind).toBe('player');
@@ -238,8 +246,8 @@ describe('toBattle', () => {
     expect(built.battle).toEqual({
       attacker: {
         groups: [
-          { profile: toProfile(newBlueprint('terran', 'interceptor')), count: 2 },
-          { profile: toProfile(newBlueprint('terran', 'cruiser')), count: 2 },
+          { profile: toProfile(newBlueprint('orion', 'interceptor')), count: 2 },
+          { profile: toProfile(newBlueprint('orion', 'cruiser')), count: 2 },
         ],
         isNeutral: false,
         antimatterSplitter: true,
