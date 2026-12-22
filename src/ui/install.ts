@@ -1,4 +1,4 @@
-// Installing Saros as an app, offered on phones and tablets only. Chrome on Android hands over its install
+// Installing Halys as an app, offered on phones and tablets only. Chrome on Android hands over its install
 // dialog as an event, to be shown from a tap; iPhone and iPad have none, so people get the steps instead.
 import { useSyncExternalStore } from 'react';
 

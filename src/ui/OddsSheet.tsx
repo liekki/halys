@@ -73,8 +73,8 @@ export function OddsSheet({ result, ms, built, colors, onClose }: Props) {
       </ol>
       <p className="muted small">
         {approx
-          ? `Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95%) · ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? ` · ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''} · ${elapsed}`
-          : `Exact, under optimal play · ${result.states.toLocaleString()} states · ${elapsed}`}
+          ? `Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95% margin, ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? `, ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}, ${elapsed})`
+          : `Exact, under optimal play (${result.states.toLocaleString()} states, ${elapsed})`}
       </p>
     </Sheet>
   );

@@ -52,7 +52,7 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
         <Who side="attacker" name={names.attacker} onSide={onSide} />
       </span>
       <span className="odds-mid">
-        <span className="brand">SAROS</span>
+        <span className="brand">HALYS</span>
         {message ? (
           <small className="odds-msg">{message}</small>
         ) : onUpdate ? (

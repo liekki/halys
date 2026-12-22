@@ -8,8 +8,8 @@ export function InstallSheet({ way, onClose }: { way: Exclude<InstallWay, null>;
     onClose();
   };
   return (
-    <Sheet title="Install Saros" onClose={no}>
-      <p className="install-why">Get the whole screen for the battle, and open Saros from your home screen.</p>
+    <Sheet title="Install Halys" onClose={no}>
+      <p className="install-why">Get the whole screen for the battle, and open Halys from your home screen.</p>
       {way === 'ios' && (
         <ol className="install-steps">
           <li>

@@ -22,7 +22,7 @@ export function NeutralCard({ state, refG, dispatch }: { state: BattleState; ref
     <div className="panel-inner">
       <div className="bp-head">
         <span className="bp-name">{n.name.replace(/ \(.*\)$/, '').toUpperCase()}</span>
-        <span className="bp-class">{n.id.endsWith('_adv') ? 'ADVANCED · ' : ''}NEUTRAL</span>
+        <span className="bp-class">{n.id.endsWith('_adv') ? 'ADVANCED ' : ''}NEUTRAL</span>
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>
       <div ref={setArea} className="bp-area">

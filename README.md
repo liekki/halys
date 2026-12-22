@@ -1,7 +1,7 @@
-# Saros
+# Halys
 
-*Named after the saros, the eclipse cycle ancient astronomers used to predict eclipses by
-calculation rather than observation.*
+*Pronounced HAL-iss (rhymes with "Alice"). Named after the Battle of the Halys (585 BC), said to have
+been halted by a solar eclipse that Thales of Miletus had predicted.*
 
 Blueprint builder and **exact** combat odds for *Eclipse: Second Dawn for the Galaxy*
 (base game + Outcasts + Seekers). No simulation: each battle is solved exactly as a game of
@@ -21,7 +21,7 @@ against your physical tiles and species boards. The rulebook PDFs in `resources/
 
 ## Deployment
 
-Live at https://saros.example.com. Every push to `main` is tested and deployed to the Dokku app `saros`
+Live at https://halys.app (https://saros.example.com redirects there). Every push to `main` is tested and deployed to the Dokku app `saros`
 by `.github/workflows/deploy.yml`. To deploy the current commit by hand:
 
 ```sh

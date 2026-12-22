@@ -1,4 +1,4 @@
-// Noticing a new deploy while Saros stays open: phones resume a suspended app without loading it again.
+// Noticing a new deploy while Halys stays open: phones resume a suspended app without loading it again.
 // Vite puts a content hash in asset names, so a served page naming assets this one didn't load is newer.
 import { useSyncExternalStore } from 'react';
 
