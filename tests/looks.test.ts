@@ -3,7 +3,9 @@ import { SPECIES } from '../src/data/blueprints';
 import { difference, fleetLooks, NEUTRAL_LOOK, SPECIES_LOOKS, TOO_CLOSE } from '../src/scene/looks';
 import { loadModel } from '../src/scene/models';
 import { SHIPS } from '../src/scene/ships';
+import { NEUTRALS } from '../src/data/neutrals';
 import { shipTypesOf } from '../src/state/battle';
+import { modelOf } from '../src/state/toBattle';
 
 const ids = SPECIES.map((s) => s.id);
 
@@ -41,5 +43,21 @@ describe('species models', () => {
 
   it('share the Orbital', async () => {
     expect(await loadModel('exiles-orbital')).toBe(await loadModel('orbital'));
+  });
+});
+
+describe('every ship that can be added has a model', () => {
+  it.each(ids)('%s', async (species) => {
+    for (const type of shipTypesOf(species)) {
+      const name = modelOf(species, type);
+      expect((await loadModel(name)).meta, name).toBeDefined();
+      // Its own where it has one, not the Terran stand-in.
+      if (species !== 'terran' && type !== 'orbital') expect(SHIPS, name).toHaveProperty(name);
+    }
+  });
+
+  it('neutrals, advanced ones as their basic version', async () => {
+    for (const n of NEUTRALS) expect((await loadModel(modelOf(null, n.id))).meta, n.id).toBeDefined();
+    expect(modelOf(null, 'ancient_adv')).toBe('ancient');
   });
 });

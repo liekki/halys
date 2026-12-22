@@ -18,6 +18,12 @@ export interface GroupInfo {
   neutral: boolean;
 }
 
+/** The model to show for a group: its key is a ship type, or a neutral's id when `species` is null. */
+export function modelOf(species: string | null, key: string): string {
+  if (species === null) return key.replace(/_adv$/, '');
+  return species === 'terran' ? key : `${species}-${key}`;
+}
+
 const PLURAL: Record<string, string> = { GCDS: 'GCDS' };
 export function plural(name: string, n: number): string {
   if (n === 1) return name;
@@ -36,7 +42,7 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
         count,
         name,
         label: `${count}× ${plural(name, count)}`,
-        model: sd.species === 'terran' ? bp.shipType : `${sd.species}-${bp.shipType}`,
+        model: modelOf(sd.species, bp.shipType),
         profile: toProfile(bp),
         neutral: false,
       };
@@ -47,7 +53,7 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
       count,
       name: n.name,
       label: `${count}× ${plural(n.name, count)}`,
-      model: n.id.replace(/_adv$/, ''),
+      model: modelOf(null, n.id),
       profile: n.profile,
       neutral: true,
     };

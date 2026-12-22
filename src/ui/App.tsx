@@ -90,6 +90,7 @@ export default function App() {
         <AddSheet
           state={state}
           side={sheet.side}
+          look={looks[sheet.side]}
           dispatch={dispatch}
           onAdded={(ref) => {
             setSheet(null);
