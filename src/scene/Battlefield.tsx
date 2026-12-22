@@ -21,6 +21,12 @@ interface Props {
   children?: ReactNode;
 }
 
+/** A group's outline: whose it is, and its SVG path. */
+interface Mark {
+  key: string;
+  d: string;
+}
+
 const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
 /** Clear space between the ships and the blueprint panel under the field. */
 const BOTTOM = 16;
@@ -41,7 +47,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   const [size, setSize] = useState<{ W: number; H: number } | null>(null);
   const [layout, setLayout] = useState<StageLayout | null>(null);
   const [hover, setHover] = useState<string | null>(null);
-  const [paths, setPaths] = useState({ hover: '', selected: '' });
+  const [paths, setPaths] = useState<{ hover: Mark | null; selected: Mark | null }>({ hover: null, selected: null });
 
   const specs = useMemo(() => {
     const spec = (f: FleetProps): FleetSpec => ({
@@ -114,7 +120,12 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
 
   const selKey = selected ? keyOf(selected) : null;
   useEffect(() => {
-    if (stage.current && layout) setPaths(stage.current.paint(hover, selKey));
+    if (!stage.current || !layout) return;
+    const d = stage.current.paint(hover, selKey);
+    setPaths({
+      hover: hover && d.hover ? { key: hover, d: d.hover } : null,
+      selected: selKey && d.selected ? { key: selKey, d: d.selected } : null,
+    });
   }, [layout, hover, selKey]);
 
   const refOf = (key: string | null): GroupRef | null => {
@@ -122,6 +133,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     const i = key.indexOf(':');
     return { side: key.slice(0, i) as SideId, key: key.slice(i + 1) };
   };
+  const markColor = (key: string) => ({ '--c': (refOf(key)?.side === 'attacker' ? attacker : defender).look.glow }) as React.CSSProperties;
   const at = (e: React.PointerEvent | React.MouseEvent) => {
     const r = canvas.current!.getBoundingClientRect();
     return stage.current?.pick(e.clientX - r.left, e.clientY - r.top) ?? null;
@@ -173,8 +185,9 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
         }}
       />
       <svg className="marks" viewBox={`0 0 ${W || 1} ${H || 1}`}>
-        {paths.hover && <path className="hov" d={paths.hover} />}
-        {paths.selected && <path className="sel" d={paths.selected} />}
+        {/* Keyed by group, so each newly marked group fades in. */}
+        {paths.hover && <path key={'hov ' + paths.hover.key} className="hov" d={paths.hover.d} style={markColor(paths.hover.key)} />}
+        {paths.selected && <path key={'sel ' + paths.selected.key} className="sel" d={paths.selected.d} style={markColor(paths.selected.key)} />}
       </svg>
       {layout &&
         groups.map((g) => {

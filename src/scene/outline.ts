@@ -1,4 +1,4 @@
-// Selection marks: a dashed outline that follows a group's silhouette a few pixels out, and the
+// Selection marks: an outline that follows a group's silhouette a few pixels out, and the
 // convex hover/tap zone around a group.
 import * as THREE from 'three';
 

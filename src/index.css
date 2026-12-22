@@ -36,11 +36,11 @@ button, input, select { font: inherit; color: inherit; }
 .fp-die { display: block; width: 9px; height: 9px; border-radius: 2px; box-shadow: inset 0 0 0 1px #0003; }
 .fp-die svg { width: 100%; height: 100%; }
 .marks { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible; }
-.marks path { fill: none; stroke: #fff; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 4px #0008); }
-.marks .sel { stroke-width: 2.2; stroke-dasharray: 7 5; animation: ants 1.2s linear infinite; }
-.marks .hov { stroke-width: 1.4; stroke-dasharray: 4 5; opacity: .6; }
-@keyframes ants { to { stroke-dashoffset: -24; } }
-@media (prefers-reduced-motion: reduce) { .marks .sel { animation: none; } }
+/* Still contours in the fleet's colour (--c): a faint line on hover; near-white with a soft glow when selected. */
+.marks path { fill: none; stroke-linejoin: round; animation: fade .15s ease-out; }
+.marks .sel { stroke: color-mix(in srgb, var(--c) 15%, #fff); stroke-width: 1.5; filter: drop-shadow(0 0 1px #000a) drop-shadow(0 0 5px var(--c)); }
+.marks .hov { stroke: var(--c); stroke-width: 1; opacity: .55; }
+@media (prefers-reduced-motion: reduce) { .marks path { animation: none; } }
 
 /* + in a fixed corner behind each fleet: a faint dashed square; outline and + share one colour, brighter on hover */
 .fbtn { position: absolute; z-index: 4; width: 36px; height: 36px; padding: 0; display: block; cursor: pointer; background: none; border: none;
@@ -65,7 +65,7 @@ button, input, select { font: inherit; color: inherit; }
 .flat-group { display: flex; align-items: center; gap: 5px; cursor: pointer; padding: 6px 12px 6px 6px; border-radius: 999px; font: 600 13px/1 'Oxanium', system-ui; letter-spacing: .04em; color: #eef3fb;
   background: linear-gradient(#0e1522e6, #080c14e6); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--c) 35%, transparent); }
 .flat-group b { font: 700 11px/1 'Saira Extra Condensed', system-ui; color: #04070d; background: var(--c); border-radius: 999px; padding: 2px 6px 1px; }
-.flat-group.sel { outline: 2px dashed #fff; outline-offset: 3px; }
+.flat-group.sel { outline: 1.5px solid color-mix(in srgb, var(--c) 15%, #fff); outline-offset: 3px; }
 
 /* ---------- odds bar ---------- */
 /* Header: odds in the top corners, wordmark between, the split as a hairline on the top edge.
