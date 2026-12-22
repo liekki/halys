@@ -109,12 +109,18 @@ button, input, select { font: inherit; color: inherit; }
 /* The room left for the board, which is sized to fit it (useSlotSize). */
 .bp-area { flex: 1; min-height: 0; display: grid; place-items: center; }
 /* Under the board, one row: built-in extras and the outside slot, then the totals. */
-.bp-foot { flex: none; position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; height: 48px; }
+.bp-foot { flex: none; position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; height: 48px; padding-right: 34px; /* for the reset button */ }
 .bp-head { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; color: #fff; }
 .bp-cost { flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #b5603c, #6e2f17); border: 2px solid #e9d2c4; display: grid; place-items: center; font: 700 17px 'Saira Extra Condensed', system-ui; box-shadow: 0 0 0 2px #2a1208; }
 .bp-name { font: 700 19px/1 'Oxanium', system-ui; letter-spacing: .01em; white-space: nowrap; }
 .bp-class { font: 600 9.5px 'Oxanium', system-ui; letter-spacing: .03em; line-height: 1.25; opacity: .85; white-space: nowrap; min-width: 0; }
 .bp-class span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.bp-reset { position: absolute; right: -6px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; padding: 0; border: 0; background: none; color: #e9f1fa; cursor: pointer; display: grid; place-items: center; }
+.bp-reset svg { width: 20px; height: 20px; }
+.bp-reset:disabled { opacity: .35; cursor: default; }
+.bp-reset:not(:disabled):hover { color: #fff; }
+.bp-reset:not(:disabled):active { background: #3a6d9c; }
+@media (max-width: 400px) { .bp-head { gap: 6px; } .bp-name { font-size: 16px; } }
 .count { margin-left: auto; display: flex; align-items: center; flex: none; }
 .count button { flex: none; width: 27px; height: 27px; padding: 0; border: 1.5px solid #e9f1fa; color: #fff; cursor: pointer; display: grid; place-items: center;
   background: radial-gradient(ellipse at 50% 40%, #3a6d9c, #24507a 70%); box-shadow: 0 0 0 1px #0b0f16, 0 0 0 2.5px #e9f1fa66; }

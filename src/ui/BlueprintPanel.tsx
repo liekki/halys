@@ -6,9 +6,9 @@ import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { SPECIES } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
-import { countOf, MAX_COUNT, minCount, reduce, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
-import { Bolt, HullIcon, Minus, NoDrive, Plus } from './board/Icons';
+import { Bolt, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
 import { PartTile } from './board/PartTile';
 import { OUTSIDE_PARTS, pickerOrder } from './board/parts';
@@ -210,6 +210,18 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
             )}
           </button>
         )}
+        <button
+          className="bp-reset"
+          disabled={isDefaultBlueprint(bp)}
+          onClick={() => {
+            dispatch({ type: 'resetBlueprint', ref: refG });
+            close();
+          }}
+          title="Reset to default blueprint"
+          aria-label="Reset to default blueprint"
+        >
+          <Reset />
+        </button>
       </div>
       {sel !== null && anchor && panel && (
         <PartPicker

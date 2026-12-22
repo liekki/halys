@@ -5,7 +5,7 @@ import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
 import { ROW_GAP, SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
-import { defaultBattle, groupsOf, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
+import { defaultBattle, groupsOf, isDefaultBlueprint, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 
@@ -146,6 +146,28 @@ describe('battle state', () => {
     const s = defaultBattle();
     expect(reduce(s, { type: 'addGroup', side: 'attacker', key: 'interceptor' })).toBe(s);
     expect(reduce(s, { type: 'addGroup', side: 'defender', key: 'ancient' })).toBe(s);
+  });
+
+  it('resetting a blueprint restores only that ship', () => {
+    let s = reduce(defaultBattle(), { type: 'setSpecies', side: 'attacker', species: 'planta' });
+    const printed = s.attacker.blueprints.cruiser!.slots;
+    s = reduce(s, { type: 'setPart', ref: att('cruiser'), slot: 0, part: 'plasma_cannon' });
+    s = reduce(s, { type: 'setOutside', ref: att('cruiser'), parts: ['hull'] });
+    s = reduce(s, { type: 'setPart', ref: att('interceptor'), slot: 0, part: 'plasma_cannon' });
+    expect(isDefaultBlueprint(s.attacker.blueprints.cruiser!)).toBe(false);
+    const r = reduce(s, { type: 'resetBlueprint', ref: att('cruiser') });
+    expect(r.attacker.blueprints.cruiser).toMatchObject({ species: 'planta', slots: printed, outside: [] });
+    expect(isDefaultBlueprint(r.attacker.blueprints.cruiser!)).toBe(true);
+    expect(r.attacker.blueprints.interceptor).toBe(s.attacker.blueprints.interceptor);
+    expect(r.attacker.counts).toEqual(s.attacker.counts);
+    expect(r.defender).toBe(s.defender);
+  });
+
+  it('an outside part alone makes a blueprint resettable', () => {
+    const s = reduce(defaultBattle(), { type: 'setOutside', ref: att('cruiser'), parts: ['hull'] });
+    expect(isDefaultBlueprint(s.attacker.blueprints.cruiser!)).toBe(false);
+    const r = reduce(s, { type: 'resetBlueprint', ref: att('cruiser') });
+    expect(r.attacker.blueprints.cruiser!.outside).toEqual([]);
   });
 
   it('changing species resets blueprints and drops ship types the species lacks', () => {

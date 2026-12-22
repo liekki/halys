@@ -32,6 +32,13 @@ export const Chevron = () => (
   </svg>
 );
 
+export const Reset = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M20 12a8 8 0 1 1-2.34-5.66L20 8.7" />
+    <path d="M20 3.7v5h-5" />
+  </svg>
+);
+
 export const NoDrive = () => (
   <svg viewBox="0 0 40 40">
     <polygon points="11,3 29,3 38,20 29,37 11,37 2,20" fill="none" stroke="#fff" strokeWidth="3" />

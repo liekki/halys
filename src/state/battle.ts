@@ -120,6 +120,12 @@ export function speciesAvailable(s: BattleState) {
   return SPECIES.filter((sp) => sp.expansion === 'base' || s.expansions[sp.expansion]);
 }
 
+/** Whether a blueprint still has its species' printed layout and nothing outside the grid. */
+export function isDefaultBlueprint(bp: Blueprint): boolean {
+  const t = templateFor(bp.species, bp.shipType);
+  return !!t && bp.outside.length === 0 && bp.slots.length === t.slots.length && bp.slots.every((p, i) => p === t.slots[i]);
+}
+
 export type Action =
   | { type: 'setCount'; ref: GroupRef; count: number }
   | { type: 'addGroup'; side: SideId; key: string }
@@ -128,6 +134,8 @@ export type Action =
   | { type: 'prune' }
   | { type: 'setPart'; ref: GroupRef; slot: number; part: string | null }
   | { type: 'setOutside'; ref: GroupRef; parts: string[] }
+  /** Puts one ship type back to its species' printed layout, with nothing outside the grid. */
+  | { type: 'resetBlueprint'; ref: GroupRef }
   /** On a neutral defender, also makes it a player. */
   | { type: 'setSpecies'; side: SideId; species: string }
   | { type: 'setDefenderKind'; kind: 'player' | 'neutral' }
@@ -199,6 +207,12 @@ export function reduce(s: BattleState, a: Action): BattleState {
       return withPlayer(s, a.ref.side, (sd) => {
         const bp = sd.blueprints[a.ref.key as PlayerShip];
         return bp ? { ...sd, blueprints: { ...sd.blueprints, [a.ref.key]: { ...bp, outside: a.parts.slice() } } } : sd;
+      });
+    case 'resetBlueprint':
+      return withPlayer(s, a.ref.side, (sd) => {
+        const key = a.ref.key as PlayerShip, bp = sd.blueprints[key];
+        if (!bp || isDefaultBlueprint(bp)) return sd;
+        return { ...sd, blueprints: { ...sd.blueprints, [key]: newBlueprint(sd.species, key) } };
       });
     case 'setSpecies':
       if (!SPECIES.some((x) => x.id === a.species)) return s;
