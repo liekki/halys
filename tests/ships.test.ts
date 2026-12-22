@@ -54,3 +54,13 @@ describe.each(Object.keys(SHIPS))('%s, built in code', (name) => {
     }
   });
 });
+
+it("Orion's interceptor is smaller than the others and covers less than its cruiser", async () => {
+  const [own, terran, cruiser] = await Promise.all(['orion-interceptor', 'interceptor', 'orion-cruiser'].map(loadModel));
+  const area = (m: typeof own) => {
+    const s = new THREE.Box3().setFromObject(m.holder).getSize(new THREE.Vector3());
+    return s.x * s.z;
+  };
+  expect(own.meta.len).toBeCloseTo(terran.meta.len * 0.7, 5);
+  expect(area(own)).toBeLessThan(area(cruiser));
+});

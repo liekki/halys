@@ -15,7 +15,7 @@ export interface ModelMeta {
   flat?: number;
 }
 
-/** By ship type; every species' ships are as long as the Terran ones. */
+/** By ship type; every species' ships are as long as the Terran ones, save those in LENGTHS. */
 export const MODELS: Record<string, ModelMeta> = {
   interceptor: { len: 0.8 },
   cruiser: { len: 1.05 },
@@ -25,6 +25,12 @@ export const MODELS: Record<string, ModelMeta> = {
   ancient: { len: 1.1 },
   guardian: { len: 1.35 },
   gcds: { len: 2.8, still: true },
+};
+
+/** Lengths of single models that differ from their type's. */
+const LENGTHS: Record<string, number> = {
+  // Wider than it is long: at the usual length it would dwarf Orion's narrow cruiser.
+  'orion-interceptor': 0.56,
 };
 
 /** Builders by model name; bow towards +x. */
@@ -97,7 +103,7 @@ export function loadModel(name: string): Promise<ModelProto> {
     p = (async () => {
       const type = typeOf(name);
       if (!(name in BUILD) && type !== name) return loadModel(type);
-      const meta = MODELS[type], model = BUILD[name]();
+      const meta = { ...MODELS[type], len: LENGTHS[name] ?? MODELS[type].len }, model = BUILD[name]();
       const box = new THREE.Box3().setFromObject(model);
       const size = box.getSize(new THREE.Vector3());
       model.position.sub(box.getCenter(new THREE.Vector3()));
