@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Total eclipse. Everything that matters stays within 205 units of the centre, the maskable safe zone. -->
+  <defs>
+    <radialGradient id="corona" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="205">
+      <stop offset=".6" stop-color="#ffd58a"/>
+      <stop offset=".7" stop-color="#ff9d3c" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="flare" gradientUnits="userSpaceOnUse" cx="346" cy="166" r="66">
+      <stop offset="0" stop-color="#fff"/>
+      <stop offset=".25" stop-color="#fff3d6"/>
+      <stop offset="1" stop-color="#ffc061" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="#07090f"/>
+  <circle cx="256" cy="256" r="205" fill="url(#corona)"/>
+  <circle cx="256" cy="256" r="127" fill="#07090f" stroke="#fff3d6" stroke-width="7"/>
+  <circle cx="346" cy="166" r="66" fill="url(#flare)"/>
+</svg>
