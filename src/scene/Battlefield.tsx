@@ -36,7 +36,7 @@ const BTN_BOTTOM = 16;
 const COLUMN = 460;
 /** The + buttons sit in the column's corners; ships keep clear of the strips they stand in. */
 const BTN = 36, BTN_EDGE = 12;
-const ODDS_BAR = 62; // the header (odds and wordmark) over the top of the field, until it can be measured
+const ODDS_BAR = 76; // the header (odds and logo) over the top of the field, until it can be measured
 
 /** Left and right margin outside the app column. */
 const columnEdge = (W: number) => Math.max(0, (W - COLUMN) / 2);

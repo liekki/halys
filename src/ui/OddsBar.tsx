@@ -1,10 +1,11 @@
 // The header over the top of the battlefield: the lower fleet's win odds in the top-left corner, the
-// upper fleet's in the top-right, the wordmark between them, and the split as a glowing hairline along
+// upper fleet's in the top-right, the logo between them, and the split as a glowing hairline along
 // the top edge. A draw (both fleets destroyed, Rift weapons only) is the dotted gap left between the
 // two fills; the odds sheet gives its number. The header opens the odds sheet, except the name under
 // each fleet's odds, which opens that fleet's settings (species, neutral or player).
 import type { BattleResult } from '../combat/types';
 import type { SideId } from '../state/battle';
+import { Logo } from './Logo';
 import type { SolveStatus } from './useSolver';
 
 export const pct = (p: number) => (p * 100).toFixed(p > 0.9995 || p < 0.0005 ? 2 : p > 0.995 || p < 0.005 ? 1 : 0) + '%';
@@ -52,16 +53,18 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
         <Who side="attacker" name={names.attacker} onSide={onSide} />
       </span>
       <span className="odds-mid">
-        <span className="brand">HALYS</span>
+        <Logo />
         {message ? (
           <small className="odds-msg">{message}</small>
         ) : onUpdate ? (
           <button className="install" onClick={onUpdate}>
+            <Glyph d="M8.5 5a3.5 3.5 0 1 1-1-2.45M8.6 .7v2.2H6.4" />
             Update
           </button>
         ) : (
           onInstall && (
             <button className="install" onClick={onInstall}>
+              <Glyph d="M5 1v5.4M2.6 4.2L5 6.6l2.4-2.4M1.5 9.2h7" />
               Install app
             </button>
           )
@@ -88,3 +91,9 @@ function Who({ side, name, onSide }: { side: SideId; name: string; onSide: (side
     </button>
   );
 }
+
+const Glyph = ({ d }: { d: string }) => (
+  <svg viewBox="0 0 10 10" aria-hidden>
+    <path d={d} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
