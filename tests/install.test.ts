@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { defaultBattle, openGroup, reduce } from '../src/state/battle';
-import { installWay, snoozed } from '../src/ui/install';
+import { installOffer, installWay } from '../src/ui/install';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1';
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15';
@@ -20,11 +20,13 @@ describe('installing', () => {
     expect(way(MAC, { touchPoints: 0 })).toBeNull();
     expect(way(IPHONE + ' Instagram 300.0')).toBeNull();
   });
-  it('a "no" holds for 30 days', () => {
-    const day = 864e5, t = 1e12;
-    expect(snoozed(null, t)).toBe(false);
-    expect(snoozed(String(t), t + 29 * day)).toBe(true);
-    expect(snoozed(String(t), t + 31 * day)).toBe(false);
+  it('asks until a "no", then leaves the button', () => {
+    expect(installOffer('dialog', false)).toBe('ask');
+    expect(installOffer('ios', false)).toBe('ask');
+    expect(installOffer('dialog', true)).toBe('button');
+    expect(installOffer('ios', true)).toBe('button');
+    expect(installOffer(null, false)).toBeNull();
+    expect(installOffer(null, true)).toBeNull();
   });
 });
 

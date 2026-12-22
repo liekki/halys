@@ -7,7 +7,7 @@ import { groupInfos, toBattle } from '../state/toBattle';
 import { AddSheet } from './AddSheet';
 import { BlueprintPanel } from './BlueprintPanel';
 import { InstallSheet } from './InstallSheet';
-import { mayAsk, showInstallDialog, useInstallWay } from './install';
+import { installOffer, showInstallDialog, useInstallDeclined, useInstallWay } from './install';
 import { NeutralCard } from './NeutralCard';
 import { OddsBar } from './OddsBar';
 import { OddsSheet } from './OddsSheet';
@@ -17,15 +17,15 @@ import { useSolver } from './useSolver';
 
 type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
 
-/** Pause after a change before offering to install, so the sheet doesn't cut into quick edits. */
-const ASK_AFTER = 2500;
+/** Pause before offering to install, so the battle is seen first. */
+const ASK_AFTER = 1000;
 
 export default function App() {
   const [state, dispatch] = useReducer(reduce, null, () => loadBattle(localStorage.getItem(STORAGE_KEY)));
   const [selected, setSelected] = useState<GroupRef | null>(null);
   const install = useInstallWay();
+  const offer = installOffer(install, useInstallDeclined());
   const updateReady = useUpdateReady();
-  const first = useRef(state);
   const asked = useRef(false);
   const [sheet, setSheet] = useState<SheetState>(null);
 
@@ -33,16 +33,16 @@ export default function App() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   }, [state]);
 
-  // Offer to install once the battle has been changed, when nothing else is open.
+  // Offer to install soon after opening, when nothing else is open.
   useEffect(() => {
-    if (!install || sheet || asked.current || state === first.current || !mayAsk()) return;
-    const t = setTimeout(() => {
-      if (document.querySelector('.picker')) return; // choosing a part: the next change asks
+    if (offer !== 'ask' || sheet || asked.current) return;
+    const t = setInterval(() => {
+      if (document.querySelector('.picker')) return; // choosing a part: try again shortly
       asked.current = true;
       setSheet({ kind: 'install' });
     }, ASK_AFTER);
-    return () => clearTimeout(t);
-  }, [install, sheet, state]);
+    return () => clearInterval(t);
+  }, [offer, sheet]);
 
   // Some group's blueprint is always open. One that no longer exists (species change, reset) isn't
   // picked again if it comes back.
@@ -79,7 +79,7 @@ export default function App() {
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
       >
         <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })}
-          onInstall={install && (() => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })))}
+          onInstall={offer === 'button' ? () => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })) : null}
           onUpdate={updateReady ? () => location.reload() : null} />
       </Battlefield>
       <section id="editor">

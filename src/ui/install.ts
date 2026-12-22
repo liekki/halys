@@ -19,25 +19,28 @@ export function installWay(b: { standalone: boolean; ua: string; touchPoints: nu
   return ios && !inApp ? 'ios' : null;
 }
 
-const SNOOZE_KEY = 'eclipse-calc/install-declined';
-const SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
-
-/** Whether a "no" given at `declined` (ms, as stored) still holds. */
-export const snoozed = (declined: string | null, now: number) => !!declined && now - Number(declined) < SNOOZE_MS;
-
-export function declineInstall() {
-  localStorage.setItem(SNOOZE_KEY, String(Date.now()));
-}
-
-/** Whether to ask unprompted: on phones and tablets only, and not soon after a "no". */
-export const mayAsk = () => matchMedia('(pointer: coarse)').matches && !snoozed(localStorage.getItem(SNOOZE_KEY), Date.now());
+/** What to show: the sheet asks once, and after a "no" the button under the logo stays instead. */
+export const installOffer = (way: InstallWay, declined: boolean): 'ask' | 'button' | null => way && (declined ? 'button' : 'ask');
 
 let dialog: InstallEvent | null = null;
 const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((f) => f());
+const subscribe = (f: () => void) => {
+  listeners.add(f);
+  return () => void listeners.delete(f);
+};
 const setDialog = (e: InstallEvent | null) => {
   dialog = e;
-  listeners.forEach((f) => f());
+  notify();
 };
+
+const DECLINED_KEY = 'eclipse-calc/install-declined';
+const hasDeclined = () => localStorage.getItem(DECLINED_KEY) !== null;
+
+export function declineInstall() {
+  localStorage.setItem(DECLINED_KEY, String(Date.now()));
+  notify();
+}
 
 /** Call before rendering: Chrome sends the event once, possibly before React has mounted. */
 export function listenForInstall() {
@@ -65,8 +68,10 @@ const current = (): InstallWay =>
   });
 
 export function useInstallWay(): InstallWay {
-  return useSyncExternalStore((f) => {
-    listeners.add(f);
-    return () => void listeners.delete(f);
-  }, current);
+  return useSyncExternalStore(subscribe, current);
+}
+
+/** Whether installing was ever turned down in this browser. */
+export function useInstallDeclined(): boolean {
+  return useSyncExternalStore(subscribe, hasDeclined);
 }
