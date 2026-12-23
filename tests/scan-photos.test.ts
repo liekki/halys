@@ -8,6 +8,8 @@ import { layoutFor } from '../src/data/boardLayout';
 import type { ShipType } from '../src/data/types';
 import { align } from '../src/scan/align';
 import { boardOf, cornersOf, homography, type Point } from '../src/scan/geometry';
+import { onLarger } from '../src/scan/larger';
+import { readModel, readWithModel } from '../src/scan/model';
 import { readMarks } from '../src/scan/marks';
 import { checkSpecies } from '../src/scan/species';
 import { RESOURCES } from './scanPhotos';
@@ -30,5 +32,16 @@ describe.skipIf(!files.length)('real photos of blueprints', () => {
     const readings = d.accepted.map((part, slot) => ({ slot, part, sure: true, runnerUp: null, fit: 1 })), others = (chosen: string) => checkSpecies(readings, marks, chosen, d.shipType, SPECIES.map((s) => s.id)).others;
     expect(others(truth)).toEqual([]);
     if (truth === 'orion') expect(others('terran')).toEqual(['orion']);
+  });
+});
+
+const SIDEWAYS = join(SCANS, '2026-12-23T14-33-28-596Z-terran-interceptor'), MODEL = 'public/scan/parts.model';
+describe.skipIf(!existsSync(SIDEWAYS + '.json') || !existsSync(MODEL))('a Cruiser held a little sideways', () => {
+  it('is not taken for an Interceptor', async () => {
+    const d = JSON.parse(readFileSync(SIDEWAYS + '.json', 'utf8')) as { read: { placed: Point[] } }, file = readFileSync(MODEL);
+    const { data, info } = await sharp(SIDEWAYS + '.jpg').ensureAlpha().raw().toBuffer({ resolveWithObject: true }), photo = { data: new Uint8ClampedArray(data), width: info.width, height: info.height };
+    const model = readModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer), board = (t: ShipType) => boardOf(layoutFor(templateFor('terran', t)!));
+    const small = board('interceptor'), parts = model.names.map((n) => (n === 'empty' ? null : n));
+    expect([d.read.placed, align(photo, small, d.read.placed)].some((c) => onLarger(photo, small, c, [board('cruiser')], parts, (crops) => readWithModel(crops, model)))).toBe(true);
   });
 });

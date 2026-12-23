@@ -64,7 +64,7 @@ function reader(): Reader {
   throw new Error('The tile data can’t be read.');
 }
 /** Any part can lie on the bigger ship, so the model picks from all it knows. */
-const isLarger = (photo: Rgba, { board, corners }: Placed, bigger: Board[]) => !!model && onLarger(photo, board, corners, bigger, model.names.map((n) => (n === 'empty' ? null : n)), reader());
+const isLarger = (photo: Rgba, board: Board, outlines: Point[][], bigger: Board[]) => !!model && outlines.some((c) => onLarger(photo, board, c, bigger, model!.names.map((n) => (n === 'empty' ? null : n)), reader()));
 
 function work(j: Job): Jobs[keyof Jobs]['answer'] {
   switch (j.job) {
@@ -85,20 +85,19 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
     case 'align':
       return align(pixels(j.ask.frame), j.ask.board, j.ask.corners);
     case 'larger': {
-      const { board, outlines, bigger } = j.ask, photo = pixels(j.ask.frame);
-      return outlines.some((corners) => isLarger(photo, { board, corners }, bigger));
+      return isLarger(pixels(j.ask.frame), j.ask.board, j.ask.outlines, j.ask.bigger);
     }
     case 'marks':
       return marksOf(j.ask.photo, j.ask.board, j.ask.outlines, j.ask.shipType);
     case 'finish': {
       const { photo, board, corners: placed } = j.ask, moved = align(photo, board, placed);
       const on = (c: Point[]) => onFrame(photo, homography(cornersOf(board), c)!, board);
-      const at = { board, corners: moved !== placed && on(moved) > on(placed) ? moved : placed };
-      return { corners: at.corners, larger: isLarger(photo, at, j.ask.bigger), marks: marksOf(photo, board, [moved, placed, j.ask.held], j.ask.shipType) };
+      const corners = moved !== placed && on(moved) > on(placed) ? moved : placed;
+      return { corners, larger: isLarger(photo, board, [corners, j.ask.held], j.ask.bigger), marks: marksOf(photo, board, [moved, placed, j.ask.held], j.ask.shipType) };
     }
     case 'photo': {
-      const { photo, board, candidates, snap, bigger, shipType } = j.ask, { readings, corners } = readSlots(photo, board, j.ask.corners, candidates, reader(), snap), at = { board, corners };
-      return { readings, corners, larger: isLarger(photo, at, bigger), marks: marksOf(photo, board, [corners, j.ask.corners], shipType) };
+      const { photo, board, candidates, snap, bigger, shipType } = j.ask, { readings, corners } = readSlots(photo, board, j.ask.corners, candidates, reader(), snap);
+      return { readings, corners, larger: isLarger(photo, board, [corners, j.ask.corners], bigger), marks: marksOf(photo, board, [corners, j.ask.corners], shipType) };
     }
   }
 }

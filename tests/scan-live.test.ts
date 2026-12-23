@@ -82,6 +82,10 @@ describe('an outline on part of a bigger ship', () => {
     expect(extraSlots(small, board('cruiser')).every((w) => w.length === 2)).toBe(true);
     expect(extraSlots(board('dreadnought'), small)).toEqual([]);
   });
+  it('also looks above one side and below the other, as on a board turned a little', () => {
+    const at = extraSlots(small, board('cruiser')).map((w) => w.map(([x, y]) => `${x},${y.toFixed(1)}`).sort().join(' '));
+    expect(at).toEqual(expect.arrayContaining(['0,-0.2 2,-0.2', '0,1.8 2,1.8', '0,-0.2 2,1.8', '0,1.8 2,-0.2']));
+  });
   beforeEach(() => void (n = 0));
   it('needs parts there, of which one may be the empty slot', () => {
     expect(on(['hull', 'hull'])).toBe(true);

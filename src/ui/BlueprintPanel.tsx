@@ -159,22 +159,6 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         )}
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>
-      {draft && (
-        <ScanReview
-          draft={draft}
-          species={saved.species}
-          gone={converted?.gone ?? []}
-          restarted={converted?.restarted.filter((t) => t !== refG.key) ?? []}
-          onSpecies={scan.setSpecies}
-          onAccept={() => {
-            if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(saved.species, bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft);
-            if (change) dispatch(change);
-            setSel(null);
-            scan.close();
-          }}
-          onCancel={() => (setSel(null), scan.close())}
-        />
-      )}
       {scan.stage &&
         scan.stage.at !== 'review' &&
         createPortal(
@@ -242,6 +226,22 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
           <InitBracket cols={cols} n={template.base.initiative} U={U} />
         </div>
       </div>
+      {draft && (
+        <ScanReview
+          draft={draft}
+          species={saved.species}
+          gone={converted?.gone ?? []}
+          restarted={converted?.restarted.filter((t) => t !== refG.key) ?? []}
+          onSpecies={scan.setSpecies}
+          onAccept={() => {
+            if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(saved.species, bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft);
+            if (change) dispatch(change);
+            setSel(null);
+            scan.close();
+          }}
+          onCancel={() => (setSel(null), scan.close())}
+        />
+      )}
       {/* The totals, outside part and reset belong to the saved blueprint: hidden while a draft shows. */}
       {!draft && (
         <div className="bp-foot">

@@ -16,7 +16,20 @@ export function extraSlots(board: Board, bigger: Board): [number, number][][] {
       if (!board.slots.every((s) => bigger.slots.some((t) => near(s, t.x + dx, t.y + dy)))) continue;
       ways.set(`${dx.toFixed(1)} ${dy.toFixed(1)}`, bigger.slots.filter((t) => !board.slots.some((s) => near(s, t.x + dx, t.y + dy))).map((t) => [t.x + dx, t.y + dy]));
     }
-  return [...ways.values()].filter((w) => w.length);
+  const all = [...ways.values()].filter((w) => w.length);
+  // On a board turned a little, one side of the outline can lie a slot higher than the other: then the
+  // other slots are above it on one side and below it on the other.
+  const beside = all.filter((w) => w.every(([x]) => board.slots.some((s) => Math.abs(s.x - x) < 0.1)) && new Set(w.map(([x]) => x)).size === w.length);
+  const key = (w: [number, number][]) => w.map((at) => at.map((v) => v.toFixed(1))).sort().join(' '), seen = new Set(all.map(key));
+  for (const a of beside)
+    for (const b of beside)
+      a.forEach((from, i) => {
+        const to = b.find(([x]) => Math.abs(x - from[0]) < 0.1), mixed = to && a.map((at, j) => (j === i ? to : at));
+        if (!mixed || seen.has(key(mixed))) return;
+        seen.add(key(mixed));
+        all.push(mixed);
+      });
+  return all;
 }
 
 /** Whether the other slots of one of the `bigger` blueprints can all be read, at least half of them as parts (blueprints have an empty slot). */
