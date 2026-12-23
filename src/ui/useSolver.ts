@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BattleResult } from '../combat/types';
 import type { BuiltBattle } from '../state/toBattle';
-import type { WorkerResponse } from '../worker';
+import { startSolver, type SolverWorker } from './solverWorker';
 
 export type SolveStatus =
   | { kind: 'idle'; message: string }
@@ -38,7 +38,7 @@ function cacheSet(key: string, entry: { result: BattleResult; ms: number }) {
 export function useSolver(built: BuiltBattle | string): { status: SolveStatus; last: { result: BattleResult; ms: number; built: BuiltBattle } | null } {
   const [solve, setSolve] = useState<{ key: string; status: SolveStatus } | null>(null);
   const [last, setLast] = useState<{ result: BattleResult; ms: number; built: BuiltBattle } | null>(null);
-  const worker = useRef<Worker | null>(null);
+  const worker = useRef<SolverWorker | null>(null);
   const busy = useRef(false);
   const reqId = useRef(0);
 
@@ -62,17 +62,23 @@ export function useSolver(built: BuiltBattle | string): { status: SolveStatus; l
     }
     const timer = setTimeout(() => {
       if (busy.current && worker.current) {
-        worker.current.terminate();
+        worker.current.stop();
         worker.current = null;
         busy.current = false;
       }
-      worker.current ??= new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' });
+      worker.current ??= startSolver();
       const w = worker.current;
       const id = ++reqId.current;
       busy.current = true;
       setSolve({ key, status: { kind: 'running', states: 0 } });
-      w.onmessage = (e: MessageEvent<WorkerResponse>) => {
-        const msg = e.data;
+      // The next battle gets a new worker. This one isn't tried again: it would most likely end the same way.
+      w.ondeath = (started) => {
+        worker.current = null;
+        if (!busy.current) return;
+        busy.current = false;
+        setSolve({ key, status: { kind: 'error', message: started ? 'Too large: try fewer ships' : 'Solver didn’t load: reload the page' } });
+      };
+      w.onmessage = (msg) => {
         if (msg.id !== reqId.current) return;
         if (msg.type === 'progress') {
           setSolve({ key, status: { kind: 'running', states: msg.states } });
@@ -87,7 +93,7 @@ export function useSolver(built: BuiltBattle | string): { status: SolveStatus; l
           setSolve({ key, status: { kind: 'error', message: msg.tooLarge ? 'Too large: try fewer ships' : msg.message } });
         }
       };
-      w.postMessage({ id, battle: built.battle });
+      w.send({ id, battle: built.battle });
     }, 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -95,7 +101,7 @@ export function useSolver(built: BuiltBattle | string): { status: SolveStatus; l
 
   useEffect(
     () => () => {
-      worker.current?.terminate();
+      worker.current?.stop();
       worker.current = null;
       busy.current = false;
     },

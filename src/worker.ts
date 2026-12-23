@@ -1,6 +1,7 @@
 // Runs the exact solver off the main thread.
 import { solveBattle } from './combat/solver';
 import { TooLargeError, type Battle, type BattleResult } from './combat/types';
+import { sayReady } from './workerLife';
 
 export type WorkerRequest = { id: number; battle: Battle; oddsOnly?: boolean };
 export type WorkerResponse =
@@ -27,3 +28,5 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
     } satisfies WorkerResponse);
   }
 };
+
+sayReady();

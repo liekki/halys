@@ -2,7 +2,7 @@
 // workers, separate from the main solve, newest request first, cached by battle.
 import { useEffect, useSyncExternalStore } from 'react';
 import type { BuiltBattle } from '../state/toBattle';
-import type { WorkerResponse } from '../worker';
+import { startSolver, type SolverWorker } from './solverWorker';
 import { peekSolved } from './useSolver';
 
 export type Odds = { attackerWin: number; defenderWin: number };
@@ -14,7 +14,7 @@ const cache = new Map<string, Odds | 'error'>();
 const battles = new Map<string, BuiltBattle['battle']>();
 let queue: string[] = [];
 const running = new Set<string>();
-const pool: { w: Worker; busy: boolean }[] = [];
+const pool: { w: SolverWorker; busy: boolean }[] = [];
 const POOL = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1));
 let version = 0;
 const listeners = new Set<() => void>();
@@ -47,23 +47,30 @@ function pump() {
     let slot = pool.find((p) => !p.busy);
     if (!slot) {
       if (pool.length >= POOL) return;
-      slot = { w: new Worker(new URL('../worker.ts', import.meta.url), { type: 'module' }), busy: false };
+      slot = { w: startSolver(), busy: false };
       pool.push(slot);
     }
     const me = slot, id = ++nextId;
     me.busy = true;
     running.add(key);
-    me.w.onmessage = (e: MessageEvent<WorkerResponse>) => {
-      const msg = e.data;
-      if (msg.id !== id || msg.type === 'progress') return;
+    const finish = (odds: Odds | 'error') => {
       me.busy = false;
       running.delete(key);
       battles.delete(key);
-      store(key, msg.type === 'done' ? { attackerWin: msg.result.attackerWin, defenderWin: msg.result.defenderWin } : 'error');
+      store(key, odds);
       notify();
       pump();
     };
-    me.w.postMessage({ id, battle: battles.get(key), oddsOnly: true });
+    me.w.onmessage = (msg) => {
+      if (msg.id !== id || msg.type === 'progress') return;
+      finish(msg.type === 'done' ? { attackerWin: msg.result.attackerWin, defenderWin: msg.result.defenderWin } : 'error');
+    };
+    // Leaves the pool, so that a new worker takes its place. Its battle isn't tried again.
+    me.w.ondeath = () => {
+      pool.splice(pool.indexOf(me), 1);
+      if (me.busy) finish('error');
+    };
+    me.w.send({ id, battle: battles.get(key)!, oddsOnly: true });
   }
 }
 
