@@ -35,13 +35,16 @@ describe.skipIf(!files.length)('real photos of blueprints', () => {
   });
 });
 
-const SIDEWAYS = join(SCANS, '2026-12-23T14-33-28-596Z-terran-interceptor'), MODEL = 'public/scan/parts.model';
-describe.skipIf(!existsSync(SIDEWAYS + '.json') || !existsSync(MODEL))('a Cruiser held a little sideways', () => {
-  it('is not taken for an Interceptor', async () => {
-    const d = JSON.parse(readFileSync(SIDEWAYS + '.json', 'utf8')) as { read: { placed: Point[] } }, file = readFileSync(MODEL);
-    const { data, info } = await sharp(SIDEWAYS + '.jpg').ensureAlpha().raw().toBuffer({ resolveWithObject: true }), photo = { data: new Uint8ClampedArray(data), width: info.width, height: info.height };
-    const model = readModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer), board = (t: ShipType) => boardOf(layoutFor(templateFor('terran', t)!));
-    const small = board('interceptor'), parts = model.names.map((n) => (n === 'empty' ? null : n));
-    expect([d.read.placed, align(photo, small, d.read.placed)].some((c) => onLarger(photo, small, c, [board('cruiser')], parts, (crops) => readWithModel(crops, model)))).toBe(true);
-  });
+/** Accepted as Interceptors before the scanner looked around the outline. */
+const SIDEWAYS = ['2026-12-23T14-33-28-596Z-terran-interceptor', '2026-12-23T14-56-02-841Z-orion-interceptor'].map((f) => join(SCANS, f)), REAL = files.filter((f) => f.endsWith('interceptor.json')).map((f) => join(SCANS, f.replace('.json', ''))), MODEL = 'public/scan/parts.model';
+const onCruiser = async (path: string) => {
+  const d = JSON.parse(readFileSync(path + '.json', 'utf8')) as { width: number; corners: Point[]; read: { placed?: Point[] } }, file = readFileSync(MODEL);
+  const { data, info } = await sharp(path + '.jpg').resize({ width: 1280, height: 1280, fit: 'inside' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), photo = { data: new Uint8ClampedArray(data), width: info.width, height: info.height };
+  const model = readModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer), board = (t: ShipType) => boardOf(layoutFor(templateFor('terran', t)!));
+  const small = board('interceptor'), held = (d.read.placed ?? d.corners).map(([x, y]): Point => [(x * info.width) / d.width, (y * info.width) / d.width]);
+  return onLarger(photo, small, align(photo, small, held), [board('cruiser'), board('dreadnought')], model.names.map((n) => (n === 'empty' ? null : n)), (crops) => readWithModel(crops, model));
+};
+describe.skipIf(!SIDEWAYS.every((f) => existsSync(f + '.json')) || !existsSync(MODEL))('an outline for an Interceptor', () => {
+  it.each(SIDEWAYS)('is not filled by a Cruiser held sideways: %s', async (f) => expect(await onCruiser(f)).toBe(true));
+  it.each(REAL)('is filled by an Interceptor: %s', async (f) => expect(await onCruiser(f)).toBe(false));
 });

@@ -63,8 +63,8 @@ function reader(): Reader {
   if (refs) return (crops) => recognise(crops, refs!);
   throw new Error('The tile data can’t be read.');
 }
-/** Any part can lie on the bigger ship, so the model picks from all it knows. */
-const isLarger = (photo: Rgba, board: Board, outlines: Point[][], bigger: Board[]) => !!model && outlines.some((c) => onLarger(photo, board, c, bigger, model!.names.map((n) => (n === 'empty' ? null : n)), reader()));
+/** Searching takes long, so only the first outline, the best placed, is searched around. Any part can lie on the bigger ship, so the model picks from all it knows. */
+const isLarger = (photo: Rgba, board: Board, outlines: Point[][], bigger: Board[]) => !!model && outlines.some((c, i) => onLarger(photo, board, c, bigger, model!.names.map((n) => (n === 'empty' ? null : n)), reader(), i === 0));
 
 function work(j: Job): Jobs[keyof Jobs]['answer'] {
   switch (j.job) {
