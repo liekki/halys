@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
-import { NoPower, Plus } from '../ui/board/Icons';
+import { NoPower, Plus, Undo } from '../ui/board/Icons';
 import type { Look } from './looks';
 import { loadScene } from './lazy';
 import type { FleetSpec, Stage, StageLayout } from './stage';
@@ -18,6 +18,8 @@ interface Props {
   selected: GroupRef | null;
   onSelect: (ref: GroupRef | null) => void;
   onAdd: (side: SideId) => void;
+  /** Takes back the last change; null when there is none. */
+  onUndo: (() => void) | null;
   /** Overlays drawn on the field (the odds bar). */
   children?: ReactNode;
 }
@@ -62,7 +64,7 @@ function buttonPlaces(view: View, safeTop: number) {
   return { attacker, defender };
 }
 
-export function Battlefield({ attacker, defender, selected, onSelect, onAdd, children }: Props) {
+export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onUndo, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -196,6 +198,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
               </div>
             );
           })}
+          {onUndo && <UndoButton className="flat" onUndo={onUndo} />}
         </div>
       </div>
     );
@@ -242,6 +245,8 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
         <>
           <AddButton side="attacker" style={places.attacker} onAdd={onAdd} />
           <AddButton side="defender" style={places.defender} onAdd={onAdd} />
+          {/* Opposite the lower fleet's +. */}
+          {onUndo && <UndoButton style={{ right: places.attacker.left, top: places.attacker.top }} onUndo={onUndo} />}
         </>
       )}
       {children}
@@ -297,4 +302,12 @@ const AddFace = () => (
   <span className="fbtn-face">
     <Plus />
   </span>
+);
+
+const UndoButton = ({ className = '', style, onUndo }: { className?: string; style?: React.CSSProperties; onUndo: () => void }) => (
+  <button className={'fbtn undo ' + className} data-tip="Undo" style={style} aria-label="Undo the last change" onClick={onUndo}>
+    <span className="fbtn-face">
+      <Undo />
+    </span>
+  </button>
 );

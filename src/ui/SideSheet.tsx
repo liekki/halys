@@ -3,16 +3,19 @@
 import type { Dispatch } from 'react';
 import { SPECIES } from '../data/blueprints';
 import { sideOf, speciesAvailable, type Action, type BattleState, type SideId } from '../state/battle';
+import { Undo } from './board/Icons';
 import { Sheet } from './Sheet';
 
 interface Props {
   state: BattleState;
   side: SideId;
   dispatch: Dispatch<Action>;
+  /** Takes back the last change made here; null when there is none. */
+  onUndo: (() => void) | null;
   onClose: () => void;
 }
 
-export function SideSheet({ state, side, dispatch, onClose }: Props) {
+export function SideSheet({ state, side, dispatch, onUndo, onClose }: Props) {
   const sd = sideOf(state, side);
   // A species whose expansion was since switched off stays listed while it is in use.
   const offered = speciesAvailable(state);
@@ -32,9 +35,19 @@ export function SideSheet({ state, side, dispatch, onClose }: Props) {
           </button>
         ))}
       </div>
-      {sd.kind === 'player' ? (
+      <div className="side-note">
+        <p className="muted small">
+          {sd.kind === 'player' ? "Changing species resets this fleet's blueprints." : 'Neutral ships always defend and use their printed tiles. Add them with +.'}
+        </p>
+        {onUndo && (
+          <button className="undo-here" onClick={onUndo}>
+            <Undo />
+            Undo
+          </button>
+        )}
+      </div>
+      {sd.kind === 'player' && (
         <>
-          <p className="muted small">Changing species resets this fleet's blueprints.</p>
           <label className="field-row check">
             <input
               type="checkbox"
@@ -56,8 +69,6 @@ export function SideSheet({ state, side, dispatch, onClose }: Props) {
             </label>
           )}
         </>
-      ) : (
-        <p className="muted small">Neutral ships always defend and use their printed tiles. Add them with +.</p>
       )}
       <h4>Expansions</h4>
       {(['outcasts', 'seekers', 'rift'] as const).map((id) => (
@@ -69,10 +80,8 @@ export function SideSheet({ state, side, dispatch, onClose }: Props) {
       <button
         className="link danger"
         onClick={() => {
-          if (confirm('Reset both fleets to the starting battle?')) {
-            dispatch({ type: 'reset' });
-            onClose();
-          }
+          dispatch({ type: 'reset' });
+          onClose();
         }}
       >
         Reset battle

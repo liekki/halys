@@ -70,6 +70,13 @@ export const Reset = () => (
   </svg>
 );
 
+export const Undo = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8.5 4L4 8.5 8.5 13" />
+    <path d="M4 8.5h10a5.75 5.75 0 0 1 0 11.5H8" />
+  </svg>
+);
+
 export const Close = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
     <path d="M5 5 L19 19 M19 5 L5 19" />

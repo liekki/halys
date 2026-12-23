@@ -47,9 +47,11 @@ button, input, select { font: inherit; color: inherit; }
   background: #0b0f16f5; border: 1.5px solid #e9f1fab0; box-shadow: 0 4px 14px #000a;
   opacity: 0; transition: opacity .15s, transform .15s; }
 .fbtn.attacker::after { left: calc(100% + 8px); transform: translate(-3px, -50%); }
-.fbtn.defender::after { right: calc(100% + 8px); transform: translate(3px, -50%); }
+:is(.fbtn.defender, .fbtn.undo)::after { right: calc(100% + 8px); transform: translate(3px, -50%); }
 .fbtn:hover::after, .fbtn:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 @media (hover: none) { .fbtn::after { display: none; } }
+.fbtn.undo svg { width: 17px; height: 17px; }
+.app:has(.scan-review) :is(.fbtn.undo, .undo-here) { display: none; } /* undo could discard the scan */
 .fbtn.flat { position: relative; } .fbtn.flat::after { display: none; }
 
 /* No WebGL: the fleets as a list of pills */
@@ -298,6 +300,9 @@ button, input, select { font: inherit; color: inherit; }
 .who-list button[aria-checked=true] { color: #fff; }
 .who-list button[aria-checked=true]::before { border: 4.5px solid #8fd0ff; }
 .who-list button:focus-visible { outline: 1px dashed #ffd34d; }
+.side-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; } .side-note p { margin: 0; }
+.undo-here { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; background: none; border: 0; color: #ffcf8a; cursor: pointer; font: 600 13px/1 'Oxanium', system-ui; }
+.undo-here svg { width: 15px; height: 15px; } .undo-here:hover { color: #fff3d6; } .undo-here:focus-visible { outline: 1px dashed currentColor; }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
 .field-row.check { justify-content: flex-start; }
 .field-row select, .field-row input[type=number] { background: #151b27; border: 1px solid #2c3850; padding: 6px 8px; min-width: 140px; }

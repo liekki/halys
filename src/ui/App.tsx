@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import { Battlefield } from '../scene/Battlefield';
 import { fleetLooks } from '../scene/looks';
 import { SPECIES } from '../data/blueprints';
-import { countOf, loadBattle, openGroup, reduce, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
+import { countOf, loadBattle, openGroup, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
+import { lastStep, newHistory, reduceHistory } from '../state/history';
 import { groupInfos, toBattle } from '../state/toBattle';
 import { AddSheet } from './AddSheet';
 import { BlueprintPanel } from './BlueprintPanel';
@@ -15,13 +16,14 @@ import { SideSheet } from './SideSheet';
 import { applyUpdate, useUpdateReady } from './update';
 import { useSolver } from './useSolver';
 
-type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
+type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId; /** Steps made before it opened. */ since: number } | { kind: 'install' } | null;
 
 /** Pause before offering to install, so the battle is seen first. */
 const ASK_AFTER = 1000;
 
 export default function App() {
-  const [state, dispatch] = useReducer(reduce, null, () => loadBattle(localStorage.getItem(STORAGE_KEY)));
+  const [history, dispatch] = useReducer(reduceHistory, null, () => newHistory(loadBattle(localStorage.getItem(STORAGE_KEY))));
+  const state = history.battle, step = lastStep(history);
   const [selected, setSelected] = useState<GroupRef | null>(null);
   const install = useInstallWay();
   const offer = installOffer(install, useInstallDeclined());
@@ -59,6 +61,25 @@ export default function App() {
     [sel, state],
   );
 
+  /** Takes back the last change and opens the group it changed. Not during a scan, which that could discard. */
+  const undo = useCallback(() => {
+    if (!step || document.querySelector('.scan-full, .scan-review')) return;
+    dispatch({ type: 'undo', open: sel });
+    setSelected(step.ref ?? sel);
+  }, [step, sel]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      // Text fields have an undo of their own.
+      if (e.target instanceof Element && e.target.closest('input:not([type=checkbox]), textarea, select, [contenteditable]')) return;
+      e.preventDefault();
+      undo();
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [undo]);
+
   const looks = fleetLooks(state.attacker.species, state.defender.kind === 'neutral' ? null : state.defender.species);
   const colors = { attacker: looks.attacker.glow, defender: looks.defender.glow };
   const nameOf = (sd: PlayerSide | NeutralSide) => (sd.kind === 'neutral' ? 'Neutrals' : SPECIES.find((x) => x.id === sd.species)!.name);
@@ -77,8 +98,9 @@ export default function App() {
         selected={sel}
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
+        onUndo={step ? undo : null}
       >
-        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })}
+        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s, since: history.made })}
           onInstall={offer === 'button' ? () => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })) : null}
           onUpdate={updateReady ? applyUpdate : null} />
       </Battlefield>
@@ -103,7 +125,7 @@ export default function App() {
         />
       )}
       {sheet?.kind === 'install' && install && <InstallSheet way={install} onClose={() => setSheet(null)} />}
-      {sheet?.kind === 'side' && <SideSheet state={state} side={sheet.side} dispatch={dispatch} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'side' && <SideSheet state={state} side={sheet.side} dispatch={dispatch} onUndo={step && step.n > sheet.since ? undo : null} onClose={() => setSheet(null)} />}
     </div>
   );
 }
