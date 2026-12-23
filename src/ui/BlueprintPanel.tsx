@@ -2,7 +2,7 @@
 // ship count; the board with its part tiles; built-in extras and outside parts; the ship's totals.
 import { useCallback, useLayoutEffect, useMemo, useState, type Dispatch } from 'react';
 import { createPortal } from 'react-dom';
-import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
+import { computeStats, isShortOfEnergy, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { labelOf, layoutFor, layoutOf, shapeOf } from '../data/boardLayout';
 import { templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
@@ -236,6 +236,11 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
       {/* The totals, outside part and reset belong to the saved blueprint: hidden while a draft shows. */}
       {!draft && (
         <div className="bp-foot">
+          {isShortOfEnergy(stats) && (
+            <span className="bp-unpowered" role="status">
+              No power: sits out the battle
+            </span>
+          )}
           <div className="strip">
             <div
               className={'mini outside' + (bp.outside.length ? '' : ' empty') + (sel === 'out' ? ' sel' : '')}

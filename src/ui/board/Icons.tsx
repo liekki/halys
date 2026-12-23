@@ -13,6 +13,15 @@ export const Bolt = ({ fill = '#fff' }: { fill?: string }) => (
   </svg>
 );
 
+/** The board's bolt, struck through in the text colour. The dark line under the stroke parts the two. */
+export const NoPower = () => (
+  <svg viewBox="-6 -8 100 100" aria-hidden>
+    <path d="M49.1 0 L49 31.9 L0 29 L46.5 85.2 L41.6 48.5 L87.8 49.9 Z" fill="#fff" />
+    <path d="M4 4 L84 80" stroke="#1a0d10" strokeWidth="18" />
+    <path d="M0 0 L88 84" stroke="currentColor" strokeWidth="9" />
+  </svg>
+);
+
 export const Hex = () => (
   <svg viewBox="0 0 100 100" style={{ width: '.9em' }}>
     <polygon points="28,6 72,6 95,50 72,94 28,94 5,50" fill="none" stroke="#fff" strokeWidth="8" strokeLinejoin="miter" />

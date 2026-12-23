@@ -24,6 +24,9 @@ button, input, select { font: inherit; color: inherit; }
 .label.hot { opacity: 1; }
 .label::before { content: ''; width: 18px; height: 1px; background: var(--c); opacity: .7; }
 .label.defender { flex-direction: row-reverse; }
+/* On a group whose ships have no power. */
+.no-power { position: absolute; z-index: 2; transform: translate(-50%, -50%); pointer-events: none; display: grid; place-items: center; width: 24px; height: 24px; box-sizing: border-box; border: 1.5px solid #ff7a6b; border-radius: 5px; background: #1a0d10e6; color: #ff7a6b; }
+.no-power svg { width: 18px; height: 18px; }
 .marks { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible; }
 /* Still contours: a faint line in the fleet's colour (--c) on hover; the selected slot's yellow when selected. */
 .marks path { fill: none; stroke-linejoin: round; animation: fade .15s ease-out; }
@@ -56,6 +59,7 @@ button, input, select { font: inherit; color: inherit; }
 .flat-group { display: flex; align-items: center; gap: 5px; cursor: pointer; padding: 6px 12px 6px 6px; border-radius: 999px; font: 600 13px/1 'Oxanium', system-ui; letter-spacing: .04em; color: #eef3fb;
   background: linear-gradient(#0e1522e6, #080c14e6); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--c) 35%, transparent); }
 .flat-group b { font: 700 11px/1 'Saira Extra Condensed', system-ui; color: #04070d; background: var(--c); border-radius: 999px; padding: 2px 6px 1px; }
+.flat-group.unpowered { color: #eef3fb99; } .flat-group.unpowered b { opacity: .5; } .flat-group .no-power { position: static; transform: none; margin: -4px -6px -4px 2px; }
 .flat-group.sel { outline: 2px solid #ffd34d; outline-offset: 3px; }
 
 /* ---------- odds bar ---------- */
@@ -72,7 +76,7 @@ button, input, select { font: inherit; color: inherit; }
   background: #0b0f16; border-bottom: 1.5px solid var(--line); }
 .odds-split-bar i { display: block; box-sizing: border-box; height: 100%; transition: width .3s; }
 .odds-split-bar .fill-a { background: var(--a); border-right: 1px solid #0b0f16; } .odds-split-bar .fill-d { background: var(--d); border-left: 1px solid #0b0f16; }
-.odds-side { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 7px; } .odds-side.d { align-items: flex-end; }
+.odds-side { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; } .odds-side.d { align-items: flex-end; }
 /* Plate: the blueprint column's frame and fill, with the fleet's colour (--c) as a strip along its outer side. */
 .odds-side.a { --c: var(--a); } .odds-side.d { --c: var(--d); }
 .odds-side b { position: relative; box-sizing: border-box; height: 38px; min-width: 62px; padding: 0 9px 0 15px; display: grid; place-items: center; font: 700 30px/1 'Saira Extra Condensed', system-ui; color: #fff;
@@ -81,17 +85,18 @@ button, input, select { font: inherit; color: inherit; }
 .odds-side.d b { padding: 0 15px 0 9px; }
 .odds-side b::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 6px; background: var(--c); border-right: 1.5px solid #0b0f16; }
 .odds-side.d b::before { left: auto; right: 0; border-right: 0; border-left: 1.5px solid #0b0f16; }
-/* Name tab: pointed towards the middle. Its outer end lines up with the plate's outer ring, a 4px shadow outside the plate's box. */
-.who { position: relative; margin-left: -4px; pointer-events: auto; box-sizing: border-box; display: flex; align-items: center; gap: 5px; max-width: 100%; height: 21px; padding: 0 13px 0 7px; background: #0b0f16; border: 0; cursor: pointer; color: #fff;
+/* Name tab: pointed towards the middle, its outer end running off the screen's edge through the bar's 16px padding. Its content
+   lines up with the plate's outer ring, a 4px shadow outside the plate's box. */
+.who { position: relative; margin-left: -16px; pointer-events: auto; box-sizing: border-box; display: flex; align-items: center; gap: 5px; max-width: calc(100% + 12px); height: 21px; padding: 0 13px 0 12px; background: #0b0f16; border: 0; cursor: pointer; color: #fff;
   clip-path: polygon(0 0, 94% 0, 100% 50%, 94% 100%, 0 100%); font: 700 11.5px/1 'Rajdhani', system-ui; letter-spacing: .03em; text-transform: uppercase; }
-.odds-side.d .who { margin: 0 -4px 0 0; padding: 0 7px 0 13px; clip-path: polygon(100% 0, 6% 0, 0 50%, 6% 100%, 100% 100%); }
+.odds-side.d .who { margin: 0 -16px 0 0; padding: 0 12px 0 13px; clip-path: polygon(100% 0, 6% 0, 0 50%, 6% 100%, 100% 100%); }
 .who .edge { position: absolute; inset: 0; width: 100%; height: 100%; } .odds-side.d .who .edge { transform: scaleX(-1); }
 .who span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who .more { position: relative; flex: none; width: 8px; height: 5px; }
 .who:hover { background: #24507a; } .who:focus-visible { outline: none; background: #24507a; color: #ffd34d; }
 .odds-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 /* Nothing under the logo: long fleet names may use that room. */
-.odds-bar:not(:has(.install, .odds-msg)) .who { max-width: calc(50vw - 22px); }
+.odds-bar:not(:has(.install, .odds-msg)) .who { max-width: calc(50vw - 10px); }
 /* The name and the line under it are set like a ship's name and class (.bp-name, .bp-class), but the name is spaced out to end
    where the line under it does. The negative margin takes back the space after its last letter. */
 .logo { display: flex; align-items: center; gap: 7px; height: 38px; font: 700 21px/1 'Oxanium', system-ui; letter-spacing: .17em; color: #fff; }
@@ -211,6 +216,7 @@ button, input, select { font: inherit; color: inherit; }
 .tally .tcomp { min-width: 1.34em; height: 1.34em; padding: 0 .13em; box-sizing: border-box; border-radius: .27em; background: #fff; color: #111; display: grid; place-items: center; font-size: .68em; }
 .tally .tshield { background: #14171c; color: #fff; border: 1.5px solid #fff; }
 .tally .bad { color: #ff7a6b; } .tally .bad svg path, .tally .bad svg polygon { fill: #ff7a6b; stroke: #ff7a6b; }
+.bp-unpowered { position: absolute; left: 0; right: 0; bottom: calc(100% - 4px); text-align: center; pointer-events: none; color: #ff7a6b; font: 600 11px/1 'Oxanium', system-ui; letter-spacing: .02em; }
 .tally .nodrive svg { height: 1em; }
 @media (max-width: 480px) { .bp-foot { gap: 10px; } .tally { column-gap: .4em; } }
 

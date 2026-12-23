@@ -6,7 +6,7 @@ import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
 import { ROW_GAP, SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
 import { addable, convert, defaultBattle, discoveriesInUse, groupsOf, isDefaultBlueprint, loadBattle, playerSide, reduce, type BattleState, type GroupRef } from '../src/state/battle';
-import { toBattle } from '../src/state/toBattle';
+import { groupInfos, toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 
 const ALL_ON = { outcasts: true, seekers: true, rift: true };
@@ -315,6 +315,39 @@ describe('toBattle', () => {
     expect(typeof built !== 'string' && built.battle.attacker.groups).toHaveLength(1);
     s = { ...s, defender: { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 0 }] } };
     expect(toBattle(s)).toBe('Add ships to both sides');
+  });
+
+  it('leaves out ships without power until they have it again', () => {
+    const ref: GroupRef = { side: 'attacker', key: 'cruiser' };
+    const start = defaultBattle();
+    const source = start.attacker.blueprints.cruiser!.slots.indexOf('nuclear_source');
+    const cut = reduce(start, { type: 'setPart', ref, slot: source, part: 'plasma_cannon' });
+    expect(groupInfos(cut, 'attacker').map((g) => [g.ref.key, g.count, g.powered])).toEqual([['interceptor', 2, true], ['cruiser', 1, false]]);
+    const built = toBattle(cut);
+    if (typeof built === 'string') throw new Error(built);
+    expect(built.attackerLabels).toEqual(['Interceptor']);
+    expect(built.attackerModels).toHaveLength(1);
+    expect(built.battle.attacker.groups).toHaveLength(1);
+    expect(toBattle(reduce(cut, { type: 'setPart', ref, slot: source, part: 'nuclear_source' }))).toEqual(toBattle(start));
+  });
+
+  it('says so when a side has ships but none with power', () => {
+    const s = defaultBattle();
+    s.attacker.counts = { cruiser: 1 };
+    s.attacker.blueprints.cruiser!.slots.fill('plasma_cannon');
+    expect(toBattle(s)).toBe('No powered ships');
+    s.defender = { kind: 'neutral', groups: [] };
+    expect(toBattle(s)).toBe('Add ships to both sides');
+  });
+
+  it('never counts neutrals, or a ship using exactly what it makes, as unpowered', () => {
+    const s = defaultBattle();
+    s.defender = { kind: 'neutral', groups: NEUTRALS.map((n) => ({ neutralId: n.id, count: 1 })) };
+    expect(groupInfos(s, 'defender').every((g) => g.powered)).toBe(true);
+    // Orion Interceptor: 3 from its source and 1 built in, against 1 for the drive and 3 for the cannon.
+    const bp = s.attacker.blueprints.interceptor!;
+    bp.slots[bp.slots.indexOf('ion_cannon')] = 'soliton_cannon';
+    expect(groupInfos(s, 'attacker').find((g) => g.ref.key === 'interceptor')!.powered).toBe(true);
   });
 });
 
