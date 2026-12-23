@@ -38,8 +38,9 @@ known, and working back to the start of the battle, with each side always making
 where everyone misses leads back to the same state, and that loop is solved with algebra rather than by
 repeating it. The odds are therefore exact, not simulated.
 
-Battles with too many states are estimated with Monte Carlo sampling instead. Those odds are marked ≈, with
-the margin of error in the details. It all runs in your browser, and the maths is in
+Battles with too many states are estimated with Monte Carlo sampling instead: over 24 million, or 2 million
+with Rift Cannons and 4 million with ships that repair themselves. Those odds are marked ≈, with the margin
+of error in the details. It all runs in your browser, and the maths is in
 [`docs/specs/`](docs/specs/).
 
 ## Development
