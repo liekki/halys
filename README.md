@@ -54,6 +54,7 @@ It's built with React, TypeScript, three.js and Vite.
 | `src/scan/` | reading a photographed blueprint |
 | `src/state/` | the battle being planned |
 | `src/ui/` | the rest of the interface |
+| `ml/` | training the blueprint scanner's model |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
 
 Every part and blueprint records its `source`: a rulebook page, a tile image or a scan of the species

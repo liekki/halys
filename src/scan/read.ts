@@ -1,17 +1,20 @@
 // Reads every slot of a photographed blueprint, straightening the outline first if that helps.
 import { align } from './align';
 import { cornersOf, cutSlot, homography, type Board, type Point, type Rgba } from './geometry';
-import { recognise, type References, type SlotReading } from './recognise';
+import type { SlotCrop, SlotReading } from './recognise';
+
+/** Names the parts in slots' pictures: the trained model, or comparing with known pictures. */
+export type Reader = (crops: SlotCrop[]) => SlotReading[];
 
 /**
  * `snap`: also try the outline moved onto the printed frame, and keep whichever makes the slots look
  * more like known parts. The frame alone can mislead when tiles or reflections cover it.
  */
-export function readSlots(photo: Rgba, board: Board, placed: Point[], candidates: (string | null)[][], refs: References, snap: boolean): { readings: SlotReading[]; corners: Point[] } {
+export function readSlots(photo: Rgba, board: Board, placed: Point[], candidates: (string | null)[][], reader: Reader, snap: boolean): { readings: SlotReading[]; corners: Point[] } {
   const read = (corners: Point[]) => {
     const h = homography(cornersOf(board), corners);
     if (!h) throw new Error('The corners don’t form a blueprint.');
-    const readings = recognise(board.slots.map((s) => ({ slot: s.slot, image: cutSlot(photo, h, s.x, s.y), candidates: candidates[s.slot] })), refs);
+    const readings = reader(board.slots.map((s) => ({ slot: s.slot, image: cutSlot(photo, h, s.x, s.y), candidates: candidates[s.slot] })));
     return { readings, corners, fit: readings.reduce((t, r) => t + r.fit, 0) };
   };
   const first = read(placed), moved = snap ? align(photo, board, placed) : placed;

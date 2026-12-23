@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { askForMotion } from '../../scan/camera';
 import { cornersOf, type Board, type Point, type Rgba } from '../../scan/geometry';
-import { loadTiles, type TilesFile } from '../../scan/references';
+import { loadModel, loadTiles, type TilesFile } from '../../scan/references';
 import type { ShipType } from '../../data/types';
 import type { Marks } from '../../scan/marks';
 import type { SlotReading } from '../../scan/recognise';
@@ -19,7 +19,7 @@ export interface Draft {
   /** The species the user picked from those. */
   species: string | null;
   /** What the scanner read, before the user changed or checked anything. */
-  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[] };
+  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; matching?: (string | null)[]; matchingUnsure?: number[] };
   /** The photographed blueprint, straightened. */
   flat: Rgba;
 }
@@ -38,14 +38,14 @@ function middleOf(photo: Rgba, b: Board): Point[] {
 
 /** `check` compares the readings with the chosen species' board (checkSpecies). */
 export function useScan(board: Board, shipType: ShipType, candidates: (string | null)[][], check: (r: SlotReading[], m: Marks) => { readings: SlotReading[]; others: string[] }) {
-  const [tiles, setTiles] = useState<TilesFile | null>(null);
+  const [data, setData] = useState<{ tiles: TilesFile | null; model: ArrayBuffer | null }>({ tiles: null, model: null });
   const [stage, setStage] = useState<Stage | null>(null);
   const worker = useRef<Worker | null>(null);
   const lastId = useRef(0);
 
   useEffect(() => {
     let on = true;
-    void loadTiles().then((t) => on && setTiles(t));
+    void Promise.all([loadTiles(), loadModel()]).then(([tiles, model]) => on && setData({ tiles, model }));
     return () => {
       on = false;
       worker.current?.terminate();
@@ -54,7 +54,6 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
   }, []);
 
   const read = (photo: Rgba, placed: Point[], first: boolean, snap: boolean) => {
-    if (!tiles) return;
     const id = ++lastId.current, failed = (why: string) => setStage({ at: 'corners', photo, corners: placed, note: `Couldn’t read the photo: ${why}` });
     setStage({ at: 'reading' });
     const w = (worker.current ??= new Worker(new URL('../../scan/worker.ts', import.meta.url), { type: 'module' }));
@@ -76,9 +75,9 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
         slots[x.slot] = x.part;
         runnerUp[x.slot] = x.runnerUp;
       }
-      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed }, flat: r.flat } });
+      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', matching: r.compared && slots.map((_, i) => r.compared!.find((x) => x.slot === i)!.part), matchingUnsure: r.compared?.filter((x) => !x.sure).map((x) => x.slot) }, flat: r.flat } });
     };
-    w.postMessage({ id, tiles, photo, corners: placed, snap, board, shipType, candidates } satisfies ReadRequest);
+    w.postMessage({ id, ...data, photo, corners: placed, snap, board, shipType, candidates } satisfies ReadRequest);
   };
 
   const close = useCallback(() => {
@@ -89,7 +88,7 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
   const inDraft = (f: (d: Draft) => Draft) => setStage((s) => (s?.at === 'review' ? { ...s, draft: f(s.draft) } : s));
 
   return {
-    available: !!tiles,
+    available: !!(data.tiles || data.model),
     stage,
     /** Call straight from the tap: iPhones only then allow asking for tilt. */
     start: () => setStage({ at: 'camera', motion: askForMotion() }),

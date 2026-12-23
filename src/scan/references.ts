@@ -55,3 +55,14 @@ export function loadTiles(): Promise<TilesFile | null> {
     .catch(() => null);
   return tiles;
 }
+
+let model: Promise<ArrayBuffer | null> | undefined;
+
+/** The trained model's file (ml/export.py), fetched once; null when this build has none. */
+export function loadModel(): Promise<ArrayBuffer | null> {
+  model ??= fetch(`${import.meta.env.BASE_URL}scan/parts.model`)
+    // A development server answers a missing file with the app's page.
+    .then((r) => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.arrayBuffer() : null))
+    .catch(() => null);
+  return model;
+}

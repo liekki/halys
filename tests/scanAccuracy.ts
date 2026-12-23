@@ -6,7 +6,7 @@ import { templateFor } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { boardOf, cornersOf, cutSlot, homography } from '../src/scan/geometry';
 import { readSlots } from '../src/scan/read';
-import { scores, type References } from '../src/scan/recognise';
+import { recognise, scores, type References } from '../src/scan/recognise';
 import { readTiles } from '../src/scan/references';
 import { pickerOrder } from '../src/ui/board/parts';
 import { random, takePhoto, type Tiles } from './scanPhotos';
@@ -27,7 +27,7 @@ export function measure(tiles: Tiles, photos: number, seed: number) {
     const parts = t.slots.map(() => (rnd() < 0.15 ? null : have[Math.floor(rnd() * have.length)]));
     const shot = takePhoto(board, parts, tiles, rnd);
     const t0 = performance.now();
-    const { readings: read, corners } = readSlots(shot.photo, board, shot.corners, t.slots.map(() => candidates), refs!, true), h = homography(cornersOf(board), corners)!;
+    const { readings: read, corners } = readSlots(shot.photo, board, shot.corners, t.slots.map(() => candidates), (crops) => recognise(crops, refs!), true), h = homography(cornersOf(board), corners)!;
     ms += performance.now() - t0;
     if (process.env.SCAN_DUMP)
       for (const s of board.slots) {

@@ -2,13 +2,16 @@
 import type { ShipType } from '../data/types';
 import { cornersOf, cutOut, homography, type Board, type Point, type Rgba } from './geometry';
 import { readMarks, type Marks } from './marks';
-import { readSlots } from './read';
-import type { References, SlotReading } from './recognise';
+import { readModel, readWithModel, type Model } from './model';
+import { readSlots, type Reader } from './read';
+import { recognise, type References, type SlotReading } from './recognise';
 import { readTiles, type TilesFile } from './references';
 
 export interface ReadRequest {
   id: number;
-  tiles: TilesFile;
+  /** What to read with; the model is used when there is one. */
+  tiles: TilesFile | null;
+  model: ArrayBuffer | null;
   photo: Rgba;
   corners: Point[];
   /** Move the corners onto the printed frame first. Not when the user has just corrected them. */
@@ -18,20 +21,24 @@ export interface ReadRequest {
   /** Per slot index. */
   candidates: (string | null)[][];
 }
-export type ReadResponse = { id: number; readings: SlotReading[]; marks: Marks; corners: Point[]; flat: Rgba } | { id: number; error: string };
+export type ReadResponse = { id: number; readings: SlotReading[]; marks: Marks; corners: Point[]; flat: Rgba; compared?: SlotReading[] } | { id: number; error: string };
 
 const FLAT = 110; // pixels per slot in the picture shown beside the result
-let refs: References | null = null;
+let refs: References | null = null, model: Model | null = null;
 
 self.onmessage = (e: MessageEvent<ReadRequest>) => {
-  const { id, tiles, photo, board, shipType, candidates } = e.data;
+  const { id, photo, board, shipType, candidates } = e.data;
   const reply = (r: ReadResponse) => self.postMessage(r);
   try {
-    refs ??= readTiles(tiles);
-    if (!refs) throw new Error('The tile data can’t be read.');
-    const { readings, corners } = readSlots(photo, board, e.data.corners, candidates, refs, e.data.snap);
+    if (e.data.model) model ??= readModel(e.data.model);
+    if (e.data.tiles) refs ??= readTiles(e.data.tiles);
+    const compare: Reader | null = refs && ((crops) => recognise(crops, refs!)), reader: Reader | null = model ? (crops) => readWithModel(crops, model!) : compare;
+    if (!reader) throw new Error('The tile data can’t be read.');
+    const { readings, corners } = readSlots(photo, board, e.data.corners, candidates, reader, e.data.snap);
     const h = homography(cornersOf(board), corners)!;
-    reply({ id, readings, marks: readMarks(photo, h, board, shipType), corners, flat: cutOut(photo, h, 0, 0, board.w, board.h, Math.round(board.w * FLAT), Math.round(board.h * FLAT)) });
+    // In development both ways of reading are saved with a scan, to compare them on real photos.
+    const compared = import.meta.env.DEV && model && compare ? readSlots(photo, board, e.data.corners, candidates, compare, e.data.snap).readings : undefined;
+    reply({ id, readings, marks: readMarks(photo, h, board, shipType), corners, compared, flat: cutOut(photo, h, 0, 0, board.w, board.h, Math.round(board.w * FLAT), Math.round(board.h * FLAT)) });
   } catch (err) {
     reply({ id, error: err instanceof Error ? err.message : String(err) });
   }
