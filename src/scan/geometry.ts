@@ -25,6 +25,8 @@ export function boardOf(cols: LaidColumn[]): Board {
 }
 
 export const cornersOf = (b: { w: number; h: number }): Point[] => [[0, 0], [b.w, 0], [b.w, b.h], [0, b.h]];
+/** Whether two blueprints' slots lie alike, so that either's outline reads both. */
+export const sameBoard = (a: Board, b: Board) => a.slots.length === b.slots.length && a.slots.every((s) => b.slots.some((t) => t.slot === s.slot && Math.hypot(t.x - s.x, t.y - s.y) < 0.01));
 export const squareAt = (x: number, y: number): Point[] => [[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1]];
 
 const RAD = Math.PI / 180;

@@ -40,7 +40,7 @@ export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccep
       <p role="status">
         {draft.species ? (
           <>
-            {capital(article(shortName(draft.species)))} {choice(shortName(draft.species))} blueprint was scanned. Accepting will convert the whole fleet
+            {capital(article(shortName(draft.species)))} {draft.fixed ? shortName(draft.species) : choice(shortName(draft.species))} blueprint was scanned. Accepting will convert the whole fleet
             {gone.length > 0 && `${restarted.length ? ',' : ' and'} remove the ${list(gone)}`}
             {restarted.length > 0 && ` and reset the ${list(restarted)}`}.
           </>

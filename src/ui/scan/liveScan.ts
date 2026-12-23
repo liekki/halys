@@ -1,8 +1,8 @@
 // One go at reading the live picture, from opening the camera until every slot is settled.
-import type { Board, Point, Rgba } from '../../scan/geometry';
+import { boardOf, sameBoard, type Board, type Point, type Rgba } from '../../scan/geometry';
 import { votes } from '../../scan/live';
 import type { SlotReading } from '../../scan/recognise';
-import { templateFor } from '../../data/blueprints';
+import { layoutOf } from '../../data/boardLayout';
 import type { ShipType } from '../../data/types';
 import type { Frame, ShipCheck } from '../../scan/worker';
 import type { Crew } from './crew';
@@ -32,7 +32,7 @@ const UNKNOWN: ShipCheck = { wrong: false, strip: { species: null, ship: null } 
 /** All slots are read every this many frames, in between only those not settled. */
 const ALL_EVERY = 3;
 /** While slots stay unread the strip is looked at every this many frames: it may be why. */
-const STRIP_EVERY = 8;
+const STRIP_EVERY = 4;
 /** Parts once seen to be on a bigger ship need this many checks in a row that say otherwise: a shaky frame can miss it. */
 const CLEAR = 3;
 const REST_ALIGN = 300; // ms between two goes at lining up the outline, to spare the battery
@@ -72,14 +72,18 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: Sh
     return check.answer;
   };
 
+  /** Whether a species' slots lie otherwise than those being read. */
+  const laidOtherwise = (species: string | null): species is string => {
+    const cols = species ? layoutOf(species, shipType) : [];
+    return cols.length > 0 && !sameBoard(boardOf(cols), board);
+  };
   let odd: Seen['wrong'] = null;
   /** Looks whether the slots can't be read because this is another blueprint. */
   const lookAbove = async (grab: Grab) => {
     const g = await grab().catch(() => null);
     if (!g) return;
     const { strip } = await crew.ask('checker', 'ship', { frame: g.frame, board, outlines: shift ? [moved(g.corners), g.corners] : [g.corners], bigger: [], shipType }, handOver(g.frame)).catch(() => UNKNOWN);
-    const own = strip.species && templateFor(strip.species, shipType);
-    odd = strip.ship && strip.ship !== shipType ? { ship: strip.ship } : own && own.slots.length !== board.slots.length ? { species: own.species } : null;
+    odd = strip.ship && strip.ship !== shipType ? { ship: strip.ship } : laidOtherwise(strip.species) ? { species: strip.species } : null;
   };
 
   return {
@@ -111,6 +115,7 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: Sh
           check = null;
           return { settled: [], maybe: [], wrong: { ship: strip.ship ?? 'bigger' } };
         }
+        if (laidOtherwise(strip.species)) return { settled: [], maybe: [], wrong: { species: strip.species } };
         // The strip can say that it is the right ship; the slots only fail to say otherwise.
         const left = strip.ship ? 0 : (suspect.get(keyOf(settled)) ?? 1) - 1;
         if (left > 0) {

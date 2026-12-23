@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardOf, cornersOf } from '../src/scan/geometry';
 import { extraSlots, onLarger } from '../src/scan/larger';
-import { layoutFor } from '../src/data/boardLayout';
+import { layoutFor, layoutOf } from '../src/data/boardLayout';
 import { templateFor } from '../src/data/blueprints';
 import { checkSpecies } from '../src/scan/species';
 import { washedOut } from '../src/scan/model';
@@ -113,4 +113,22 @@ describe('a bigger ship under the outline', () => {
     expect(got && 'photo' in got).toBe(true);
     expect(asked).toBe(larger.length); // finished only after three clear checks in a row
   });
+});
+
+it("asks for another outline when the strip names a species whose slots lie otherwise", async () => {
+  const corners = [[0, 0], [1, 0], [1, 1], [0, 1]], look = async (chosen: string, named: string, ship: 'interceptor' | 'starbase') => {
+    const board = boardOf(layoutOf(chosen, ship)), strip = { species: named, ship };
+    const answers = { frame: () => ({ readings: board.slots.map(({ slot }) => r(slot, null, slot > 0)), ms: 1 }), ship: () => ({ wrong: false, strip }), align: () => corners };
+    const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
+    const scan = liveScan(fake, board, [], ship, board.slots.map(() => [null]), (x) => ({ sure: x.filter((y) => y.sure), complete: false }));
+    for (let i = 0; i < 12; i++) {
+      const got = await scan.look(async () => ({ frame: { data: new Uint8ClampedArray(4), width: 1, height: 1 }, corners }) as never);
+      if (got && 'wrong' in got && got.wrong) return got.wrong;
+    }
+    return null;
+  };
+  expect(await look('terran', 'planta', 'interceptor')).toEqual({ species: 'planta' });
+  expect(await look('planta', 'hydran', 'interceptor')).toEqual({ species: 'hydran' });
+  expect(await look('terran', 'orion', 'starbase')).toEqual({ species: 'orion' });
+  expect(await look('terran', 'orion', 'interceptor')).toBe(null);
 });

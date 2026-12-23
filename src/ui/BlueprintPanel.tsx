@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type Dispatch } from 'react';
 import { createPortal } from 'react-dom';
 import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
-import { labelOf, layoutFor, shapeOf } from '../data/boardLayout';
+import { labelOf, layoutFor, layoutOf, shapeOf } from '../data/boardLayout';
 import { SPECIES, templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint, type ShipType } from '../data/types';
@@ -69,22 +69,21 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setSel(null), []);
 
-  const savedTemplate = requireTemplate(saved);
-  const cols = useMemo(() => layoutFor(savedTemplate), [savedTemplate]);
-  const boardShape = useMemo(() => boardOf(cols), [cols]);
-  const parts = pickerOrder(savedTemplate, null, battle.expansions);
-  // An Orbital's blueprint isn't printed among the ships'.
-  const biggerShapes = useMemo(
-    () => (saved.shipType === 'orbital' ? [] : SHIP_ORDER.flatMap((s) => templateFor(saved.species, s) ?? []).filter((t) => t.slots.length > savedTemplate.slots.length).map((t) => boardOf(layoutFor(t)))),
-    [saved.species, saved.shipType, savedTemplate],
-  );
-  const scan = useScan(
-    boardShape,
-    biggerShapes,
-    saved.shipType,
-    savedTemplate.slots.map((printed) => [...new Set([...parts, printed, null])]),
-    (r, marks) => checkSpecies(r, marks, saved.species, saved.shipType, speciesAvailable(battle).map((s) => s.id)),
-  );
+  const available = speciesAvailable(battle).map((s) => s.id);
+  const scan = useScan(saved.species, saved.shipType, (species) => {
+    const t = species === saved.species || available.includes(species) ? templateFor(species, saved.shipType) : undefined;
+    if (!t) return null;
+    const parts = pickerOrder(t, null, battle.expansions);
+    return {
+      species,
+      board: boardOf(layoutFor(t)),
+      // An Orbital's blueprint isn't printed among the ships'.
+      bigger: saved.shipType === 'orbital' ? [] : SHIP_ORDER.flatMap((s) => templateFor(species, s) ?? []).filter((b) => b.slots.length > t.slots.length).map((b) => boardOf(layoutFor(b))),
+      candidates: t.slots.map((printed) => [...new Set([...parts, printed, null])]),
+      check: (r, marks) => checkSpecies(r, marks, species, saved.shipType, available),
+    };
+  });
+  const boardShape = useMemo(() => boardOf(layoutOf(scan.laid, saved.shipType)), [scan.laid, saved.shipType]);
   const draft = scan.stage?.at === 'review' ? scan.stage.draft : null;
   /** What accepting the draft does. */
   const change: Action | null = !draft
@@ -97,6 +96,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const converted = draft?.species && fleet.kind === 'player' ? convert(fleet, draft.species) : null;
   const bp = draft ? { ...saved, species: draft.species ?? saved.species, slots: draft.slots } : saved;
   const template = requireTemplate(bp);
+  const cols = useMemo(() => layoutFor(template), [template]);
   const shape = shapeOf(bp.species, bp.shipType);
   const label = labelOf(bp.species, bp.shipType);
   const stats = computeStats(bp);
@@ -170,7 +170,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         scan.stage.at !== 'review' &&
         createPortal(
           scan.stage.at === 'camera' ? (
-            <CameraView board={boardShape} name={name} species={SPECIES.find((s) => s.id === bp.species)?.name ?? bp.species} motion={scan.stage.motion} look={scan.look} onPhoto={scan.photo} onClose={scan.close} />
+            <CameraView board={boardShape} name={name} species={SPECIES.find((s) => s.id === scan.laid)?.name ?? scan.laid} motion={scan.stage.motion} look={scan.look} onPhoto={scan.photo} onClose={scan.close} />
           ) : scan.stage.at === 'corners' ? (
             <CornerEditor
               board={boardShape}
