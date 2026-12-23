@@ -27,7 +27,7 @@ export interface ShipPart {
   energy: number;
   isDrive: boolean;
   discovery: boolean;
-  /** Where the numbers come from: a document + page, or "unverified". */
+  /** Where the numbers come from: a document + page, a tile image or a board scan. "unverified" if not given, which the tests reject. */
   source: string;
 }
 

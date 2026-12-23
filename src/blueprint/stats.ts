@@ -16,8 +16,6 @@ export interface BlueprintStats {
   missiles: DiceCounts;
   /** Rift dice. */
   rift: number;
-  /** Parts whose data is not verified against a rules document. */
-  unverified: string[];
 }
 
 export function partsOf(bp: Blueprint, template: BlueprintTemplate): ShipPart[] {
@@ -44,7 +42,6 @@ export function computeStats(bp: Blueprint): BlueprintStats {
     cannons: noDice(),
     missiles: noDice(),
     rift: 0,
-    unverified: [],
   };
   for (const p of parts) {
     s.initiative += p.initiative;
@@ -56,7 +53,6 @@ export function computeStats(bp: Blueprint): BlueprintStats {
     else s.energyUsed -= p.energy;
     s.rift += p.rift ?? 0;
     for (const d of p.dice) (d.kind === 'cannon' ? s.cannons : s.missiles)[d.colour] += d.count;
-    if (p.source === 'unverified' && !s.unverified.includes(p.name)) s.unverified.push(p.name);
   }
   return s;
 }

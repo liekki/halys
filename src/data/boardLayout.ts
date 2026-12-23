@@ -15,8 +15,6 @@ export interface BoardShape {
   cols: BoardColumn[];
   /** Columns [first x, width] with an indent under them in the outline. */
   notch?: [number, number];
-  /** True where the layout is not taken from a board scan. */
-  unverified?: boolean;
 }
 
 export const BOARD: Record<ShipType, BoardShape> = {

@@ -215,10 +215,6 @@ button, input, select { font: inherit; color: inherit; }
 .tally .bad { color: #ff7a6b; } .tally .bad svg path, .tally .bad svg polygon { fill: #ff7a6b; stroke: #ff7a6b; }
 .tally .nodrive svg { height: 1em; }
 @media (max-width: 480px) { .bp-foot { gap: 10px; } .tally { column-gap: .4em; } }
-.unverified { flex: none; width: 32px; height: 32px; padding: 0; background: none; border: none; color: #c9a34a; font-size: 16px; cursor: pointer; }
-.unverified .sources { position: absolute; z-index: 5; right: 0; bottom: 100%; max-width: 100%; box-sizing: border-box; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; text-align: left; font-size: 11px; color: #b9c3d6;
-  background: #0b0f16f5; border: 1.5px solid #c9a34a; box-shadow: 0 10px 30px #000c; }
-.unverified .sources b { color: #c9a34a; }
 
 /* Part picker: opens just above the selected slot, 4×2 parts per page (3×3 on phones). */
 .picker { position: absolute; left: 8px; right: 8px; z-index: 6; padding: 8px 8px 9px; box-sizing: border-box;

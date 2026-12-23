@@ -3,7 +3,6 @@
 import { useCallback, useLayoutEffect, useState, type Dispatch } from 'react';
 import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
-import { SPECIES } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
 import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, type Action, type BattleState, type GroupRef } from '../state/battle';
@@ -58,7 +57,6 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const [showSources, setShowSources] = useState(false);
   const close = useCallback(() => setSel(null), []);
 
   const template = requireTemplate(bp);
@@ -66,7 +64,6 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
   const label = labelOf(bp.species, bp.shipType);
   const cols = layoutFor(template);
   const stats = computeStats(bp);
-  const species = SPECIES.find((s) => s.id === bp.species);
 
   const ncols = Math.max(...cols.map((c) => c.x)) + 1;
   const span = (c: (typeof cols)[number]) => {
@@ -91,15 +88,6 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
       if (short) energyAt = { x: (short.x + 0.5) * U - 22, y: (bottom(short) + 0.12) * U };
     }
   }
-
-  const unverified = [
-    ...(/unverified/i.test(template.source) ? [{ what: `${species?.name ?? bp.species} ${SHIP_TYPE_NAMES[bp.shipType]} blueprint`, src: template.source }] : []),
-    ...(shape.unverified ? [{ what: 'board layout', src: 'no board scan; arranged from the rules image' }] : []),
-    ...partsOf(bp, template)
-      .filter((p) => p.source === 'unverified')
-      .filter((p, i, a) => a.findIndex((q) => q.id === p.id) === i)
-      .map((p) => ({ what: p.name, src: 'part stats not verified against a rulebook' })),
-  ];
 
   const pick = (id: string | null) => {
     if (sel === 'out') dispatch({ type: 'setOutside', ref: refG, parts: id ? [id] : [] });
@@ -192,21 +180,6 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
           </div>
         </div>
         <Tally s={stats} noDrive={template.requiresDrive && !partsOf(bp, template).some((p) => p.isDrive)} />
-        {unverified.length > 0 && (
-          <button className="unverified" onClick={() => setShowSources((v) => !v)} aria-expanded={showSources} aria-label={`Unverified: ${unverified.map((u) => u.what).join(', ')}`} title={unverified.map((u) => `${u.what}: ${u.src}`).join('\n')}>
-            ⚠
-            {showSources && (
-              <span className="sources">
-                <b>Unverified</b>
-                {unverified.map((u) => (
-                  <span key={u.what}>
-                    {u.what}: {u.src}
-                  </span>
-                ))}
-              </span>
-            )}
-          </button>
-        )}
         <button
           className="bp-reset"
           disabled={isDefaultBlueprint(bp)}

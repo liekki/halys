@@ -54,8 +54,8 @@ It's built with React, TypeScript, three.js and Vite.
 | `src/ui/` | the rest of the interface |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
 
-Every part and blueprint records its `source`. Entries marked `unverified` (shown with ⚠ in the app)
-are not printed in the rulebooks and should be checked against your physical tiles and species boards.
+Every part and blueprint records its `source`: a rulebook page, a tile image or a scan of the species
+board.
 
 Every push to `main` is linted, tested and deployed to https://halys.app by
 `.github/workflows/deploy.yml`.
