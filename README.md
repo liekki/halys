@@ -91,5 +91,8 @@ phones don't allow the camera without it. Each accepted scan is saved to `resour
 
 ## License
 
-The code is under the [MIT License](LICENSE). This is an unofficial fan project, not affiliated with
-the makers of Eclipse.
+The code is under the [MIT License](LICENSE).
+
+*Eclipse: Second Dawn for the Galaxy* is a board game designed by Touko Tahkokallio and published by
+[Lautapelit.fi](https://www.lautapelit.fi). Halys is an unofficial fan project, with no affiliation to
+either.
