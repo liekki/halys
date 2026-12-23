@@ -1,11 +1,13 @@
 // npm run dev:phone: the dev server for trying the blueprint scanner on a real phone. It uses HTTPS, as
 // phones refuse the camera without it, with a certificate made here (the phone warns about it once).
 // Every accepted scan is saved to SCANS_DIR (default resources/scans/): NAME.jpg is the photo, NAME.json
-// what was read and what the user accepted. None of this is in the built site.
+// what was read and what the user accepted. /photos takes many photos at once from the phone's gallery,
+// into SCANS_DIR/photos/. None of this is in the built site.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { pipeline } from 'node:stream';
 import { mergeConfig, type Plugin } from 'vite';
 import base from '../vite.config.ts';
 
@@ -23,6 +25,57 @@ function certificate() {
   }
   return { key: readFileSync(key), cert: readFileSync(cert) };
 }
+
+const PHOTOS_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Send photos</title>
+<style>body{margin:0;padding:32px 20px;background:#0b0f16;color:#fff;font:18px/1.45 system-ui}label{display:block;padding:22px;background:#e9f1fa;color:#0b0f16;font-weight:700;text-align:center}input{display:none}progress{width:100%;height:14px;margin-top:24px}#bad{color:#ffb020}</style>
+<h1>Send photos to the Mac</h1><p>Select as many as you like. Keep this page open until it says it's done.</p>
+<label>Choose photos<input type="file" accept="image/*" multiple></label><progress value="0" max="1" hidden></progress><p id="now"></p><p id="bad"></p>
+<script>
+const $=q=>document.querySelector(q),pick=$('input');
+pick.onchange=async()=>{const files=[...pick.files];if(!files.length)return;let done=0,had=0;const bad=[];$('progress').hidden=false;$('label').hidden=true;$('#bad').textContent='';
+let lock;try{lock=await navigator.wakeLock.request('screen')}catch{}
+const show=()=>{$('progress').value=done/files.length;$('#now').textContent=done+' of '+files.length+' sent'};show();
+const queue=files.slice(),work=async()=>{for(let f;f=queue.shift();){let ok=false;for(let t=0;t<3&&!ok;t++)try{const r=await fetch('/__photo?name='+encodeURIComponent(f.name)+'&taken='+f.lastModified,{method:'POST',body:f});ok=r.ok;if(r.status===208)had++}catch{await new Promise(r=>setTimeout(r,800))}ok?done++:bad.push(f.name);show()}};
+await Promise.all([work(),work(),work()]);lock?.release();
+$('#now').textContent='Done: '+done+' of '+files.length+' sent'+(had?' ('+had+' were already there)':'')+'.';if(bad.length)$('#bad').textContent='Not sent: '+bad.join(', ');$('label').hidden=false;pick.value=''};
+</script>`;
+const MAX_PHOTO = 60e6;
+
+const takePhotos: Plugin = {
+  name: 'take-photos',
+  configureServer(server) {
+    server.middlewares.use('/photos', (_, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(PHOTOS_PAGE);
+    });
+    let count = 0;
+    server.middlewares.use('/__photo', (req, res) => {
+      const end = (code: number) => {
+        res.statusCode = code;
+        res.end();
+      };
+      const q = new URL(req.url ?? '', 'https://phone').searchParams, size = Number(req.headers['content-length']);
+      const given = /^(.*?)\.(jpe?g|png|heic|heif|webp|dng)$/i.exec(q.get('name') ?? '');
+      if (req.method !== 'POST' || !given || !(size > 0 && size <= MAX_PHOTO)) return end(400);
+      const dir = join(scans, 'photos'), stem = given[1].replace(/[^\w-]/g, '_').slice(0, 60), taken = (q.get('taken') ?? '').replace(/\D/g, '').slice(0, 15);
+      const file = join(dir, `${stem}-${taken}.${given[2].toLowerCase()}`), part = `${file}.${++count}.part`;
+      mkdirSync(dir, { recursive: true });
+      if (existsSync(file) && statSync(file).size === size) {
+        req.resume();
+        req.on('end', () => end(208));
+        return;
+      }
+      pipeline(req, createWriteStream(part), (e) => {
+        if (e || statSync(part).size !== size) {
+          rmSync(part, { force: true });
+          return end(500);
+        }
+        renameSync(part, file);
+        end(200);
+      });
+    });
+  },
+};
 
 const saveScans: Plugin = {
   name: 'save-scans',
@@ -64,4 +117,4 @@ const saveScans: Plugin = {
   },
 };
 
-export default mergeConfig(base, { root, plugins: [saveScans], server: { host: true, port: 5443, strictPort: true, https: certificate() } });
+export default mergeConfig(base, { root, plugins: [saveScans, takePhotos], server: { host: true, port: 5443, strictPort: true, https: certificate() } });
