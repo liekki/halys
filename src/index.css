@@ -254,16 +254,31 @@ button, input, select { font: inherit; color: inherit; }
 .sheet-title { margin: 0 0 12px; font: 700 15px 'Oxanium', system-ui; letter-spacing: .08em; text-transform: uppercase; color: #fff; }
 .sheet h4 { margin: 16px 0 8px; font: 600 11px 'Oxanium', system-ui; letter-spacing: .1em; text-transform: uppercase; color: #9fb0c8; }
 .muted { color: #7d8fb0; font-size: 12px; } .small { font-size: 11px; }
-.odds-split { display: flex; justify-content: space-between; font: 600 12px 'Oxanium', system-ui; }
-.odds-split b { font: 700 26px/1 'Saira Extra Condensed', system-ui; margin-left: 4px; }
-.endings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.endings li { display: flex; align-items: center; gap: 10px; }
-.endings .num { margin-left: auto; font: 700 16px 'Saira Extra Condensed', system-ui; }
-.pills { display: flex; flex-wrap: wrap; gap: 4px; }
-.pill { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 4px; border-radius: 999px; font: 600 10.5px/1 'Oxanium', system-ui; color: #eef3fb;
-  border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); background: #0e1522; }
-.pill b { font: 700 11px/1 'Saira Extra Condensed', system-ui; color: #04070d; background: var(--c); border-radius: 999px; padding: 2px 6px 1px; }
-.order { margin: 0; padding-left: 20px; font-size: 12px; color: #b9c3d6; }
+/* Ships left after combat: a table per winner with a column per ship type, a meter and the chance */
+.left { margin-bottom: 18px; color: var(--c, #b9c3d6); }
+.left h5, .left .names, .left li { display: grid; grid-template-columns: minmax(0, var(--ships)) minmax(28px, 1fr) 36px; column-gap: 6px; align-items: center; }
+.left h5 { margin: 0 0 6px; font: 600 13px/1.2 'Oxanium', system-ui; }
+.left .cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 76px)); align-items: end; }
+.left .names { margin-bottom: 2px; font: 600 13px/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #9fb0c8; }
+.left ul { list-style: none; margin: 0; padding: 0; }
+.left li { padding: 4px 0; color: #dbe3f0; }
+.left .survivors > span { position: relative; width: 36px; }
+.left .survivors b { position: absolute; right: -5px; bottom: -3px; min-width: 9px; padding: 2px 3px 1px; text-align: center; font: 700 14px/1 'Saira Extra Condensed', system-ui; color: #04070d; background: var(--c); }
+.left .survivors b:first-child { position: static; } /* no pictures without WebGL */
+.left .survivors .lost { opacity: .22; filter: grayscale(1); } .left .survivors .lost b { display: none; }
+.left.many .names { font-size: 11px; letter-spacing: 0; } .left.many .ship-icon { width: 30px; height: 30px; } .left.many .survivors > span { width: 30px; }
+@media (max-width: 350px) { .left h5, .left .names, .left li { grid-template-columns: minmax(0, 1fr) 36px; } .left .meter { display: none; } } /* no room for both */
+.meter { height: 8px; background: #e9f1fa1c; }
+.meter i { display: block; height: 100%; min-width: 1px; background: var(--c, #b9c3d6); }
+.chance { text-align: right; font: 700 16px/1 'Saira Extra Condensed', system-ui; }
+.left h5 .chance { font-size: 22px; } .left h5 .meter { height: 12px; }
+/* Initiative: each ship's icon and name, in order, on a grid */
+.initiative { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; list-style: none; margin: 0 0 14px; padding: 0; font-size: 12px; line-height: 1.15; }
+.initiative li { display: flex; align-items: center; gap: 5px; }
+.initiative small { display: block; margin-bottom: 1px; font: 700 13px/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #fff; }
+.initiative .ship-icon { width: 30px; height: 30px; }
+.ship-icon { display: block; flex: none; box-sizing: border-box; width: 36px; height: 36px; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 14%, #0b0f16); }
+.ship-icon img { display: block; width: 100%; height: 100%; animation: fade .15s; }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .choice { padding: 14px 10px; background: radial-gradient(ellipse at 50% 40%, #3a6d9c, #24507a 70%); border: 1.5px solid #e9f1fa; color: #fff; cursor: pointer; font: 700 13px 'Oxanium', system-ui; letter-spacing: .04em; text-transform: uppercase; }
 /* Darker behind a picture, so blue ships stand out */
@@ -283,6 +298,10 @@ button, input, select { font: inherit; color: inherit; }
 .field-row select, .field-row input[type=number] { background: #151b27; border: 1px solid #2c3850; padding: 6px 8px; min-width: 140px; }
 .link { background: none; border: none; padding: 10px 0 0; cursor: pointer; font-size: 12px; text-decoration: underline; }
 .link.danger { color: #ff7a6b; }
+.sheet-foot { margin-top: 16px; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid #e9f1fa20; }
+.sheet-foot a { display: flex; align-items: center; gap: 8px; width: fit-content; margin-bottom: -12px; padding: 14px 8px 14px 0; color: #9fb0c8; text-decoration: none; font: 600 12px/1 'Oxanium', system-ui; letter-spacing: .04em; }
+.sheet-foot a:hover { color: #fff; } .sheet-foot a:focus-visible { outline: 1px dashed #ffd34d; }
+.sheet-foot svg { flex: none; width: 16px; height: 16px; }
 .nodrive-mark { position: absolute; width: 24px; pointer-events: none; }
 .nodrive-mark svg { display: block; width: 100%; height: auto; }
 .picker .delta { position: absolute; top: -7px; right: -5px; z-index: 2; padding: 2px 5px 1px; border-radius: 999px; font: 700 calc(var(--u) * .17)/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 3px #000a; pointer-events: none; }

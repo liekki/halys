@@ -1,73 +1,99 @@
-// Details behind the odds bar: most likely endings, firing order, and how the numbers were found.
+// Details behind the odds bar: the ships left after combat by who wins, initiative, and how the numbers were found.
+import { useState } from 'react';
 import type { BattleResult } from '../combat/types';
+import type { Look } from '../scene/looks';
+import { canDrawShips } from '../scene/thumbnails';
+import type { SideId } from '../state/battle';
 import type { BuiltBattle } from '../state/toBattle';
 import { plural } from '../state/toBattle';
+import { GitHub } from './board/Icons';
 import { pct } from './OddsBar';
 import { Sheet } from './Sheet';
+import { ShipIcon } from './ShipPicture';
 
 interface Props {
   result: BattleResult;
   ms: number;
   built: BuiltBattle;
-  colors: { attacker: string; defender: string };
+  looks: Record<SideId, Look>;
   onDraw: () => void;
   onClose: () => void;
 }
 
-export function OddsSheet({ result, ms, built, colors, onDraw, onClose }: Props) {
-  const top = result.outcomes.slice(0, 12);
+export function OddsSheet({ result, ms, built, looks, onDraw, onClose }: Props) {
+  const [pictures] = useState(canDrawShips);
+  // None so rare that they'd read 0.00%.
+  const top = result.outcomes.filter((o) => o.probability >= 0.00005).slice(0, 12);
   const approx = result.approximate;
   const elapsed = ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
   const draw = Math.max(0, 1 - result.attackerWin - result.defenderWin);
+  const rarer = result.outcomes.length - top.length;
+  const sides = [
+    { winner: 'attacker', title: 'Lower fleet wins', p: result.attackerWin, look: looks.attacker, labels: built.attackerLabels, models: built.attackerModels },
+    { winner: 'defender', title: 'Upper fleet wins', p: result.defenderWin, look: looks.defender, labels: built.defenderLabels, models: built.defenderModels },
+  ];
+  // Each fleet has a column per ship type, in an area as wide for both so their meters line up; at least room for the titles.
+  const columns = Math.max(2, ...sides.map((sd) => sd.labels.length));
+  const grid = { '--ships': columns * (columns > 4 ? 44 : columns > 3 ? 60 : 76) + 'px' };
   return (
     <Sheet title="Battle odds" onClose={onClose}>
-      <div className="odds-split">
-        <span style={{ color: colors.attacker }}>
-          Lower fleet <b>{pct(result.attackerWin)}</b>
-        </span>
-        <span style={{ color: colors.defender }}>
-          Upper fleet <b>{pct(result.defenderWin)}</b>
-        </span>
-      </div>
-      {draw > 0.0005 && <p className="muted">Draw (both fleets destroyed): {pct(draw)}</p>}
-      <h4>Most likely endings</h4>
-      <ul className="endings">
-        {top.map((o, i) => {
-          if (o.winner === 'draw')
-            return (
-              <li key={i}>
-                <span className="pills muted">Both fleets destroyed</span>
-                <span className="num">{pct(o.probability)}</span>
-              </li>
-            );
-          const labels = o.winner === 'attacker' ? built.attackerLabels : built.defenderLabels;
-          const c = o.winner === 'attacker' ? colors.attacker : colors.defender;
-          return (
-            <li key={i}>
-              <span className="pills">
-                {o.survivors.map((n, g) =>
-                  n > 0 ? (
-                    <span key={g} className="pill" style={{ '--c': c } as React.CSSProperties}>
-                      <b>{n}×</b>
-                      {plural(labels[g], n)}
-                    </span>
-                  ) : null,
-                )}
-              </span>
-              <span className="num">{pct(o.probability)}</span>
-            </li>
-          );
-        })}
-      </ul>
-      {result.outcomes.length > top.length && <p className="muted">…and {result.outcomes.length - top.length} rarer endings.</p>}
-      <h4>Firing order</h4>
-      <ol className="order">
+      <h4>Ships left after combat</h4>
+      {sides.map((sd) => (
+        <section key={sd.winner} className={sd.labels.length > 4 ? 'left many' : 'left'} style={{ '--c': sd.look.glow, '--n': sd.labels.length, ...grid } as React.CSSProperties}>
+          <h5>
+            <span>{sd.title}</span>
+            <Chance p={sd.p} />
+          </h5>
+          <div className="names" aria-hidden>
+            <div className="cells">
+              {sd.labels.map((l, g) => (
+                <span key={g}>{l}</span>
+              ))}
+            </div>
+          </div>
+          <ul>
+            {top.map((o, i) =>
+              o.winner === sd.winner ? (
+                <li key={i}>
+                  <span className="survivors cells" role="img" aria-label={o.survivors.flatMap((n, g) => (n > 0 ? [`${n} ${plural(sd.labels[g], n)}`] : [])).join(', ')}>
+                    {o.survivors.map((n, g) => (
+                      <span key={g} className={n > 0 ? undefined : 'lost'}>
+                        {pictures && <ShipIcon model={sd.models[g]} look={sd.look} />}
+                        <b>{n}</b>
+                      </span>
+                    ))}
+                  </span>
+                  <Chance p={o.probability} />
+                </li>
+              ) : null,
+            )}
+          </ul>
+        </section>
+      ))}
+      {draw > 0.0005 && (
+        <section className="left" style={grid as React.CSSProperties}>
+          <h5>
+            <span>Both fleets destroyed</span>
+            <Chance p={draw} />
+          </h5>
+        </section>
+      )}
+      {rarer > 0 && <p className="muted">…and {rarer} rarer {rarer === 1 ? 'result' : 'results'}.</p>}
+      <h4>Initiative</h4>
+      <ol className="initiative">
         {result.firingOrder.map((f, i) => {
           // The solver labels lines "Attacker: …" / "Defender: …"; show the fleet's colour instead.
-          const m = /^(Attacker|Defender):\s*(.*)$/.exec(f);
+          const [, who, name] = /^(Attacker|Defender):\s*(.*)$/.exec(f)!;
+          const side = who === 'Attacker' ? 'attacker' : 'defender';
+          const g = built.battle[side].groups.findIndex((x) => x.profile.label === name);
+          const model = built[`${side}Models`][g];
           return (
-            <li key={i} style={m ? { color: m[1] === 'Attacker' ? colors.attacker : colors.defender } : undefined}>
-              {m ? m[2] : f}
+            <li key={i} style={{ color: looks[side].glow }}>
+              {pictures && model && <ShipIcon model={model} look={looks[side]} />}
+              <span>
+                <small>{ordinal(i + 1)}</small>
+                {name}
+              </span>
             </li>
           );
         })}
@@ -80,6 +106,25 @@ export function OddsSheet({ result, ms, built, colors, onDraw, onClose }: Props)
       <button className="link" onClick={onDraw}>
         Draw as a state machine
       </button>
+      <footer className="sheet-foot">
+        <a href="https://github.com/liekki/halys" target="_blank" rel="noreferrer" aria-label="liekki/halys on GitHub">
+          <GitHub />
+          liekki/halys
+        </a>
+      </footer>
     </Sheet>
   );
 }
+
+/** 1st, 2nd, 3rd, 4th… */
+const ordinal = (n: number) => n + ((n % 100 > 10 && n % 100 < 14 ? '' : ['', 'st', 'nd', 'rd'][n % 10]) || 'th');
+
+/** A chance as a meter from 0 to 100%, and in figures. */
+const Chance = ({ p }: { p: number }) => (
+  <>
+    <span className="meter" aria-hidden>
+      <i style={{ width: `${p * 100}%` }} />
+    </span>
+    <b className="chance">{pct(p)}</b>
+  </>
+);

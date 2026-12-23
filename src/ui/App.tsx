@@ -89,7 +89,7 @@ export default function App() {
         )}
         {side.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
       </section>
-      {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} ms={last.ms} built={last.built} colors={colors} onDraw={() => setSheet({ kind: 'automaton' })} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} ms={last.ms} built={last.built} looks={looks} onDraw={() => setSheet({ kind: 'automaton' })} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'automaton' && last && <AutomatonView built={last.built} order={last.result.order} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'add' && (
         <AddSheet

@@ -1,14 +1,15 @@
 // Add a ship type (player side) or a neutral (neutral defender) to a fleet.
-import { useEffect, useState, type Dispatch } from 'react';
+import { useState, type Dispatch } from 'react';
 import { newBlueprint, toProfile } from '../blueprint/stats';
 import { NEUTRALS } from '../data/neutrals';
 import { SHIP_TYPE_NAMES, type ShipType } from '../data/types';
 import type { Look } from '../scene/looks';
-import { canDrawShips, shipThumbnail, THUMB } from '../scene/thumbnails';
+import { canDrawShips } from '../scene/thumbnails';
 import { addable, sideOf, type Action, type BattleState, type GroupRef, type SideId } from '../state/battle';
 import { modelOf } from '../state/toBattle';
 import { Tally } from './board/Tally';
 import { Sheet } from './Sheet';
+import { ShipPicture } from './ShipPicture';
 
 interface Props {
   state: BattleState;
@@ -54,23 +55,5 @@ export function AddSheet({ state, side, look, dispatch, onAdded, onClose }: Prop
         </div>
       )}
     </Sheet>
-  );
-}
-
-/** Holds its space until the picture is drawn. Decorative: the button's text names the ship. */
-function ShipPicture({ model, look }: { model: string; look: Look }) {
-  const [src, setSrc] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    shipThumbnail(model, look).then(
-      (url) => live && setSrc(url),
-      (err) => console.warn(`No picture of ${model}.`, err),
-    );
-    return () => void (live = false);
-  }, [model, look]);
-  return (
-    <span className="ship-pic" style={{ aspectRatio: `${THUMB.w} / ${THUMB.h}` }}>
-      {src && <img src={src} alt="" />}
-    </span>
   );
 }

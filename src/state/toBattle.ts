@@ -65,9 +65,12 @@ export interface BuiltBattle {
   /** Labels per solver group, same order as the side's groups. */
   attackerLabels: string[];
   defenderLabels: string[];
+  /** Models to show, likewise. */
+  attackerModels: string[];
+  defenderModels: string[];
 }
 
-function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[] } {
+function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]; models: string[] } {
   const sd = sideOf(s, side);
   const groups = groupInfos(s, side).filter((g) => g.count > 0);
   const player = sd.kind === 'player';
@@ -79,6 +82,7 @@ function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]
       rerolls: player ? sd.rerolls : 0,
     },
     labels: groups.map((g) => g.name),
+    models: groups.map((g) => g.model),
   };
 }
 
@@ -87,5 +91,5 @@ export function toBattle(s: BattleState): BuiltBattle | string {
   const a = buildSide(s, 'attacker');
   const d = buildSide(s, 'defender');
   if (a.side.groups.length === 0 || d.side.groups.length === 0) return 'Add ships to both sides';
-  return { battle: { attacker: a.side, defender: d.side }, attackerLabels: a.labels, defenderLabels: d.labels };
+  return { battle: { attacker: a.side, defender: d.side }, attackerLabels: a.labels, defenderLabels: d.labels, attackerModels: a.models, defenderModels: d.models };
 }
