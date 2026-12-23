@@ -123,7 +123,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     if (!('photo' in got)) return got;
     const { photo, corners, placed, settled } = got;
     // Two long pulses: many phones' motors barely start within a short one.
-    const info = liveInfo(settled, true, navigator.vibrate?.([90, 60, 90]) ?? null), none: Marks = { energy: null, initiative: null }, since = performance.now();
+    const info = liveInfo(settled, true, navigator.vibrate?.([90, 60, 90]) ?? null), none: Marks = { energy: null, shield: false, initiative: null }, since = performance.now();
     turn.current++;
     show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
     logTiming(info, since);
@@ -161,7 +161,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
       getCrew().ready();
       live.current = liveScan(getCrew(), board, bigger, candidates, (r) => {
         // A slot that can't be empty but looks it isn't believed, unless this is another species' board.
-        const { readings, others } = check(r, { energy: null, initiative: null }), sure = readings.filter((x) => x.sure);
+        const { readings, others } = check(r, { energy: null, shield: false, initiative: null }), sure = readings.filter((x) => x.sure);
         return { sure, complete: r.length === board.slots.length && (sure.length === r.length || others.length > 0) };
       });
       setStage({ at: 'camera', motion: askForMotion() });

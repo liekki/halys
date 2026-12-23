@@ -19,6 +19,7 @@ const SCANS = join(RESOURCES, 'scans');
 const BOARDS: Record<string, string> = {
   '12-11-56': 'terran', '12-28-27': 'orion', '12-30-14': 'terran', '12-31-22': 'terran', '12-32-28': 'terran', '12-33-18': 'terran', '13-14-45': 'orion',
   '13-15-26': 'orion', '13-49-57': 'orion', '13-50-32': 'terran', '13-51-31': 'orion', '14-05-13': 'orion', '14-07-21': 'orion',
+  '14-35-39': 'orion', '14-36-40': 'orion', '18-08-22': 'rho_indi',
 };
 const files = existsSync(SCANS) ? readdirSync(SCANS).filter((f) => f.startsWith('2026-12-23') && f.endsWith('.json') && BOARDS[f.slice(11, 19)]) : [];
 
@@ -31,7 +32,9 @@ describe.skipIf(!files.length)('real photos of blueprints', () => {
     const marks = readMarks(photo, [align(photo, board, held), held].map((c) => homography(cornersOf(board), c)!), board, d.shipType);
     const readings = d.accepted.map((part, slot) => ({ slot, part, sure: true, runnerUp: null, fit: 1 })), others = (chosen: string) => checkSpecies(readings, marks, chosen, d.shipType, SPECIES.map((s) => s.id)).others;
     expect(others(truth)).toEqual([]);
-    if (truth === 'orion') expect(others('terran')).toEqual(['orion']);
+    if (truth !== 'terran') expect(others('terran')).toEqual([truth]);
+    if (truth === 'rho_indi') expect(others('orion')).toEqual([truth]);
+    expect(marks.shield).toBe(truth === 'rho_indi');
   });
 });
 

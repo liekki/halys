@@ -51,7 +51,7 @@ describe('the species of a photographed board', () => {
   const read = (parts: (string | null)[]) => parts.map((part, slot) => ({ slot, part, sure: true, runnerUp: part ? null : 'hull', fit: 0.5 }));
   const all = ['terran', 'eridani', 'planta', 'orion', 'exiles'];
 
-  const none = { energy: null, initiative: null };
+  const none = { energy: null, shield: false, initiative: null };
 
   it('is another than Orion when their Gauss Shield slot is empty', () => {
     const r = checkSpecies(read(['ion_cannon', null, 'nuclear_source', 'nuclear_drive']), none, 'orion', 'interceptor', all);
@@ -64,10 +64,13 @@ describe('the species of a photographed board', () => {
   });
   it('shows in the energy badge and the initiative arrows, even with a tile in the slot', () => {
     const full = read(['ion_cannon', 'hull', 'nuclear_source', 'nuclear_drive']);
-    expect(checkSpecies(full, { energy: false, initiative: 2 }, 'orion', 'interceptor', all).others).toEqual(['terran', 'exiles']);
-    expect(checkSpecies(full, { energy: true, initiative: 2 }, 'terran', 'interceptor', all).others).toEqual(['eridani']);
-    expect(checkSpecies(full, { energy: true, initiative: 3 }, 'terran', 'interceptor', all).others).toEqual(['orion']);
-    expect(checkSpecies(full, { energy: true, initiative: 3 }, 'orion', 'interceptor', all).others).toEqual([]);
+    expect(checkSpecies(full, { energy: false, shield: false, initiative: 2 }, 'orion', 'interceptor', all).others).toEqual(['terran', 'exiles']);
+    expect(checkSpecies(full, { energy: true, shield: false, initiative: 2 }, 'terran', 'interceptor', all).others).toEqual(['eridani']);
+    expect(checkSpecies(full, { energy: true, shield: false, initiative: 3 }, 'terran', 'interceptor', all).others).toEqual(['orion']);
+    expect(checkSpecies(full, { energy: true, shield: false, initiative: 3 }, 'orion', 'interceptor', all).others).toEqual([]);
+    // The built-in shield settles it, whatever the arrows seemed to be.
+    for (const initiative of [null, 2, 3]) expect(checkSpecies(full, { energy: false, shield: true, initiative }, 'orion', 'interceptor', [...all, 'rho_indi']).others).toEqual(['rho_indi']);
+    expect(checkSpecies(full, { energy: false, shield: true, initiative: null }, 'rho_indi', 'interceptor', all).others).toEqual([]);
   });
   it('is not questioned when no species has that slot empty: it was only hard to read', () => {
     const r = checkSpecies(read([null, null, null, null]), none, 'orion', 'interceptor', all);

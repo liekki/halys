@@ -68,7 +68,7 @@ describe('helping the photo', () => {
 
 it('takes a hidden slot for no sign of another species', () => {
   const seen = (hidden: boolean) => [r(0, 'ion_cannon'), { ...r(1, null, false), runnerUp: 'gauss_shield', hidden }, r(2, 'nuclear_source'), r(3, 'nuclear_drive')];
-  const check = (hidden: boolean) => checkSpecies(seen(hidden), { energy: null, initiative: null }, 'orion', 'interceptor', ['orion', 'terran']);
+  const check = (hidden: boolean) => checkSpecies(seen(hidden), { energy: null, shield: false, initiative: null }, 'orion', 'interceptor', ['orion', 'terran']);
   expect(check(false).others).toEqual(['terran']);
   expect(check(true)).toMatchObject({ others: [], readings: [{}, { part: 'gauss_shield', sure: false }, {}, {}] });
 });

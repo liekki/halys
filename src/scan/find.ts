@@ -38,6 +38,21 @@ export const BADGE: Drawing = {
   },
 };
 
+/** Rho Indi's built-in shield, where others have the energy badge: -1 in a black square with a white rim, in a blue box. Measured on a photo. */
+export const SHIELD: Drawing = {
+  w: 0.235,
+  h: 0.21,
+  at: (x, y) => {
+    const ax = Math.abs(x), ay = Math.abs(y), box = Math.max(ax - 0.211, ay - 0.192, (ax + ay - 0.363) / Math.SQRT2);
+    if (Math.abs(box) < 0.007) return 1;
+    if (box > 0) return ax > 0.211 ? null : 0.2; // its side lines
+    const qx = ax - 0.088, qy = ay - 0.087, rim = Math.hypot(Math.max(0, qx), Math.max(0, qy)) + Math.min(0, Math.max(qx, qy)) - 0.05;
+    if (Math.abs(rim) < 0.007) return 1;
+    if (rim > 0) return 0.4;
+    return (x > -0.065 && x < -0.005 && ay < 0.016) || (x > 0.013 && x < 0.052 && ay < 0.077) ? 1 : 0;
+  },
+};
+
 const STEP = 0.105; // from one arrow to the next
 /** n initiative arrows between their brackets, white on black. Its middle is `arrowsMiddle(n)` below the slots' top. */
 export const arrows = (n: number): Drawing => {
