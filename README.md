@@ -20,7 +20,12 @@ Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
 - **Fight a battle:** put two fleets against each other, or attack Ancients, Guardians and the GCDS.
 - **See the odds:** each side's chance to win and which ships are likely to be left. While you choose a
   part, each option shows how it would change the odds.
-- **Draw the fight:** small battles can be drawn as a state machine, with every state explained.
+- **Scan a blueprint:** point the phone's camera at a real one, and a machine learning model running on the
+  phone reads its parts, ship and species. No picture is uploaded.
+
+<p align="center">
+  <img src="images/blueprint-scan.gif" width="360" alt="Two Terran Interceptors and a Dreadnought against the advanced GCDS: pointing the phone at a Lyra Dreadnought's blueprint reads its eight parts, and accepting the scan turns the fleet into the Enlightened of Lyra and raises the win chance from 6% to 96%">
+</p>
 
 ## How the odds are worked out
 
@@ -67,10 +72,6 @@ Every push to `main` is linted, tested and deployed to https://halys.app by
 
 The camera button on a blueprint fills it in by pointing the phone at a real one. The parts, the
 species and the ship are read on the phone by two small models, and no picture is uploaded.
-
-<p align="center">
-  <img src="images/blueprint-scan.gif" width="360" alt="Two Terran Interceptors and a Dreadnought against the advanced GCDS: pointing the phone at a Lyra Dreadnought's blueprint reads its eight parts, and accepting the scan turns the fleet into the Enlightened of Lyra and raises the win chance from 6% to 96%">
-</p>
 
 The models are in `public/scan/`, made by the scripts in `ml/`. Phones only allow the camera over HTTPS.
 
