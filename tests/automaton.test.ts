@@ -5,6 +5,7 @@ import type { Battle, CombatProfile, Side } from '../src/combat/types';
 import { NEUTRALS } from '../src/data/neutrals';
 import { defaultBattle } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
+import { describeStates } from '../src/ui/automaton/describe';
 import { layoutAutomaton } from '../src/ui/automaton/layout';
 import { ion, ship } from './testkit';
 
@@ -130,6 +131,19 @@ describe('the fight as a state machine', () => {
 
   it('Rift weapons can end in a draw', () => {
     expect(build(CASES['Rift on both sides']).states.some((s) => s.ending === 'draw')).toBe(true);
+  });
+
+  it('says in words what each state means', () => {
+    const { battle, attackerLabels, defenderLabels } = start;
+    const a = build(battle);
+    const notes = describeStates(a, battle, [attackerLabels, defenderLabels]);
+    const about = (damage: string, turn: number) => notes[a.states.findIndex((s) => s.damage === damage && s.turn === turn)];
+    expect(notes[0]).toEqual(['Lower fleet: undamaged', 'Upper fleet: undamaged', 'Next to fire: Interceptors (lower fleet)']);
+    expect(about('0/0|1', 1)).toEqual(['Lower fleet: 1 of 2 Interceptors destroyed', 'Upper fleet: 1 of 2 Ancients destroyed, 1 Ancient has 1 damage', 'Next to fire: Ancient (upper fleet)']);
+    expect(about('/1|1,1', 2)).toEqual(['Lower fleet: Interceptors destroyed, Cruiser has 1 damage', 'Upper fleet: 2 Ancients have 1 damage', 'Next to fire: Cruiser (lower fleet)']);
+    expect(notes.slice(-2)).toEqual([['The lower fleet wins.'], ['The upper fleet wins.']]);
+    const m = CASES.missiles;
+    expect(describeStates(build(m), m, [['Cruiser'], ['Starbase', 'Interceptor']])[0][2]).toBe('Next to fire missiles: Cruisers (lower fleet)');
   });
 
   it('without an order, goes by initiative with ties to the defender', () => {

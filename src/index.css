@@ -303,10 +303,11 @@ button, input, select { font: inherit; color: inherit; }
 .install-no { padding: 12px; background: none; border: none; color: #b9c3d6; cursor: pointer; font: 600 13px 'Oxanium', system-ui; }
 
 /* ---------- the battle as a state machine: a page from a textbook, whatever the app's theme ---------- */
-.automaton { position: fixed; inset: 0; z-index: 30; background: #fff; color: #000; color-scheme: light; --caption: calc(env(safe-area-inset-bottom) + 40px); font-family: 'Latin Modern Roman', 'CMU Serif', 'Times New Roman', Times, serif; }
+.automaton { position: fixed; inset: 0; z-index: 30; background: #fff; color: #000; color-scheme: light; --caption: calc(env(safe-area-inset-bottom) + 54px); font-family: 'Latin Modern Roman', 'CMU Serif', 'Times New Roman', Times, serif; }
 .automaton-canvas { display: block; width: 100%; height: calc(100% - var(--caption)); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
 .automaton-canvas:active { cursor: grabbing; }
 .automaton-canvas circle { fill: #fff; stroke: #000; stroke-width: 1; }
+.automaton-canvas .picked { fill: none; stroke-width: 3; }
 .automaton-canvas .arrows { fill: none; stroke: #000; stroke-width: .7; }
 .automaton-canvas .dashed { stroke-dasharray: 4 3; }
 .automaton-canvas.undashed .dashed { stroke-dasharray: none; }
@@ -315,7 +316,10 @@ button, input, select { font: inherit; color: inherit; }
 .automaton-canvas .chance rect { fill: #fff; }
 .automaton-canvas .chance text { font-size: 11px; font-style: normal; }
 .automaton-canvas.far text, .automaton-canvas.far .chance { display: none; }
-.automaton-caption { position: absolute; left: 0; right: 0; bottom: 0; height: var(--caption); box-sizing: border-box; margin: 0; padding: 10px 14px 0; text-align: center; font-size: 14px; white-space: nowrap; }
+.automaton-caption { position: absolute; left: 0; right: 0; bottom: 0; height: var(--caption); box-sizing: border-box; margin: 0; padding: 8px 14px 0; text-align: center; font-size: 14px; line-height: 1.3; white-space: nowrap; }
+.automaton-note { position: absolute; left: 0; top: 0; box-sizing: border-box; width: max-content; max-width: min(300px, calc(100% - 16px)); padding: 7px 11px 8px; display: flex; flex-direction: column; gap: 2px; background: #fff; border: 1px solid #000; font-size: 14px; line-height: 1.3; pointer-events: none; }
+.automaton-note b { font-weight: normal; font-style: italic; font-size: 16px; }
+.automaton-note sub { font-size: 11px; font-style: normal; line-height: 0; }
 .automaton-message { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0 32px; text-align: center; font-size: 17px; }
 .automaton-close { position: absolute; top: calc(env(safe-area-inset-top) + 6px); right: 8px; width: 44px; height: 44px; padding: 0; border: none; background: none; color: #000; font: 28px/1 'Times New Roman', Times, serif; cursor: pointer; }
 .automaton-close:focus-visible { outline: 1px solid #000; outline-offset: -6px; }

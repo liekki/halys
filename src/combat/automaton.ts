@@ -26,6 +26,8 @@ export interface AutomatonState {
   turn: number;
   /** The side that fires, and so chooses. */
   shooter: 0 | 1;
+  /** Which of its groups fires, and what. Unset on end states. */
+  fires?: { index: number; kind: 'missiles' | 'cannons' };
   /** Distinct rolls; empty on end states. */
   rolls: Roll[];
 }
@@ -144,7 +146,7 @@ export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultO
     if (id === undefined) {
       id = states.length;
       ids.set(key, id);
-      states.push({ damage, turn, shooter: turns[turn].side, rolls: [] });
+      states.push({ damage, turn, shooter: turns[turn].side, fires: { index: turns[turn].index, kind: turns[turn].kind }, rolls: [] });
       fleetsOf.push(fleets);
     }
     return id;
