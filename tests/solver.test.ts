@@ -137,6 +137,23 @@ describe('rules', () => {
     expect(r.attackerWin).toBeGreaterThan(0.5);
   });
 
+  it('gives the same answer from the dense and sparse solvers when missiles add damage values', () => {
+    const mShip = ship({ missiles: { yellow: 1 }, cannons: { red: 1 }, hull: 4, initiative: 2 });
+    const dShip = ship({ cannons: { red: 1 }, hull: 4, initiative: 1 });
+    // The limits admit the reachable states but not the whole dense space, which forces sparse.
+    for (const [rerolls, stateLimit] of [[0, 18], [1, 70]]) {
+      const b: Battle = {
+        attacker: side([[mShip, 1]], { rerolls }),
+        defender: side([[dShip, 1]], { rerolls }),
+      };
+      const dense = solveBattle(b);
+      const sparse = solveBattle(b, { stateLimit });
+      expect(sparse.states).toBeLessThan(dense.states);
+      expect(sparse.attackerWin).toBeCloseTo(dense.attackerWin, 13);
+      expect(sparse.outcomes.length).toBe(dense.outcomes.length);
+    }
+  });
+
   it('handles mixed armed and unarmed ships (partial stalemate)', () => {
     const unarmed = ship({ hull: 2, initiative: 0 });
     const r = solveBattle({

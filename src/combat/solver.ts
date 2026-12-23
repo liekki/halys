@@ -15,14 +15,15 @@
 //   and sharing an incremental hit-step trie across all shooting groups and alive counts.
 // - Engagement DP runs bottom-up in topological order with unit-stride L1-cache layout
 //   (row-major for attacker shots, column-major for defender shots), followed by a
-//   zero-allocation reverse-topological forward pass. Sparse / missile-divergent / high-limit
-//   battles automatically fall back to top-down memoization over the same compact trees.
+//   zero-allocation reverse-topological forward pass. Battles too big for that, or with a large
+//   space that is partly unreachable (missile-only damage values), fall back to top-down memoization over the same compact trees.
 
 import {
   binomialHitProbs,
   buildFlatGroup,
   buildGroupRankTrie,
   buildOneHitGraph,
+  flattenRerollTree,
   FastTreeArena,
   hasDice,
   HitEngine,
@@ -34,6 +35,7 @@ import {
   UNCHANGED_REROLL_TREE,
   type FastTree,
   type FlatGroup,
+  type FlatRerollTree,
   type GroupRankTrie,
   type OneHitGraph,
   type RerollChance,
@@ -47,6 +49,12 @@ import { hasRift, solveRiftBattle } from './rift';
 export const DEFAULT_STATE_LIMIT = 24_000_000;
 /** Use dense Float64Arrays when the engagement value table fits in this many slots. */
 const DENSE_MAX_SLOTS = 24_000_000;
+/**
+ * The same limit when only missiles can cause some damage values, so part of the dense space is
+ * unreachable. Dense still wins there (it costs several times less per state), but a huge, mostly
+ * unreachable space goes to the sparse solver.
+ */
+const DENSE_DIVERGENT_MAX_SLOTS = 4_000_000;
 /** Max doubles allocated for opposing-side compact 1-hit DP tables (~96 MB). */
 const FOE_OH_MAX_DOUBLES = 12_000_000;
 
@@ -349,6 +357,8 @@ class TreeStore {
   private fastMissileRows: (((FastTree | undefined)[] | Map<number, FastTree>)[] | null)[];
   private bySig = new Map<string, (FastTree | undefined)[] | Map<number, FastTree>>();
   private rerollCache = new Map<string, RerollTree>();
+  /** Flattened engagement reroll trees: [group][alive * (max rerolls + 1) + rerolls][enemy]. */
+  private flatRerolls: (FlatRerollTree | undefined)[][][] = [];
   private oneHitGraphs: (OneHitGraph | undefined)[][] = [[], []];
 
   constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side]) {
@@ -466,6 +476,16 @@ class TreeStore {
     return t;
   }
 
+  /** Cannon reroll trees by enemy state for one (group, alive, rerolls); fill via getFlatReroll. */
+  flatRerollRow(g: number, alive: number, rerolls: number, maxRerolls: number): (FlatRerollTree | undefined)[] {
+    const rows = (this.flatRerolls[g] ??= []);
+    return (rows[alive * (maxRerolls + 1) + rerolls] ??= new Array(this.codecs[1 - this.groups[g].side].size));
+  }
+
+  getFlatReroll(row: (FlatRerollTree | undefined)[], g: number, alive: number, enemyIdx: number, rerolls: number): FlatRerollTree {
+    return (row[enemyIdx] ??= flattenRerollTree(this.getReroll(g, 'cannons', alive, enemyIdx, rerolls), rerolls));
+  }
+
   getReroll(g: number, kind: 'cannons' | 'missiles', alive: number, enemyIdx: number, rerolls: number): RerollTree {
     if (alive === 0 || enemyIdx === 0) return UNCHANGED_REROLL_TREE;
     const key = g + kind[0] + alive + ':' + enemyIdx + ':' + rerolls;
@@ -483,6 +503,40 @@ class TreeStore {
       this.rerollCache.set(key, t);
     }
     return t;
+  }
+}
+
+/** Evaluate every slot and gamble of `t` once. bases[r]: V offset of the shooter's row with r rerolls left. */
+function evalRerollSlots(
+  t: FlatRerollTree,
+  V: Float64Array,
+  bases: Int32Array,
+  shooter: SideIdx,
+  slotVal: Float64Array,
+  chanceVal: Float64Array,
+) {
+  const { slotAfter, slotOff, slotEnemies, chanceOff, chanceSlot, chanceProb } = t;
+  for (let i = 0, k = 0; i < slotAfter.length; i++) {
+    const base = bases[slotAfter[i]];
+    const end = slotOff[i + 1];
+    let best = V[base + slotEnemies[k]];
+    if (shooter === 0) {
+      for (k++; k < end; k++) {
+        const v = V[base + slotEnemies[k]];
+        if (v > best) best = v;
+      }
+    } else {
+      for (k++; k < end; k++) {
+        const v = V[base + slotEnemies[k]];
+        if (v < best) best = v;
+      }
+    }
+    slotVal[i] = best;
+  }
+  for (let i = 0, k = 0; i + 1 < chanceOff.length; i++) {
+    let a = 0;
+    for (const end = chanceOff[i + 1]; k < end; k++) a += chanceProb[k] * slotVal[chanceSlot[k]];
+    chanceVal[i] = a;
   }
 }
 
@@ -827,9 +881,9 @@ class Solver {
 
     // Decide whether to run dense bottom-up DP for the engagement phase.
     let useDense = false;
-    if (has0 && has1 && cannonGeneratesAll && codecs[0].hasFlatTables && codecs[1].hasFlatTables) {
+    if (has0 && has1 && codecs[0].hasFlatTables && codecs[1].hasFlatTables) {
       const totalSlots = this.layerSize * this.nR * ne;
-      if (totalSlots <= DENSE_MAX_SLOTS) {
+      if (totalSlots <= (cannonGeneratesAll ? DENSE_MAX_SLOTS : DENSE_DIVERGENT_MAX_SLOTS)) {
         let noC0 = 0;
         let noC1 = 0;
         const hc0 = codecs[0].hasCannon;
@@ -2135,6 +2189,10 @@ class Solver {
     const pMissArr = new Float64Array(ne);
     const missRerollArr = new Float64Array(ne);
     const r0Stride = R0 + 1;
+    let slotVal = new Float64Array(256);
+    let chanceVal = new Float64Array(256);
+    /** V offset of the shooter's row by rerolls left. */
+    const bases = new Int32Array(Math.max(R0, R1) + 1);
 
     for (let r1 = 0; r1 <= R1; r1++) {
       for (let r0 = 0; r0 <= R0; r0++) {
@@ -2173,35 +2231,37 @@ class Solver {
                 hitExp[j] = side === 0 ? evalFastMax(tree, V, lOff + rowBase) : evalFastMin(tree, V, lOff + rowBase);
                 missRerollArr[j] = side === 0 ? -Infinity : Infinity;
               } else {
-                const rtree = shared.getReroll(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0, rShooter);
-                pMissArr[j] = rtree.pMiss;
+                const enemyIdx = side === 0 ? s1 : s0;
+                const g = engageOrder[j];
+                const maxR = side === 0 ? R0 : R1;
+                const tree = shared.getFlatReroll(shared.flatRerollRow(g, alive, rShooter, maxR), g, alive, enemyIdx, rShooter);
+                const { chanceOff, missChances, branchProb, branchKeep, branchOff, branchChances } = tree;
+                if (tree.slotAfter.length > slotVal.length) slotVal = new Float64Array(tree.slotAfter.length * 2);
+                if (chanceOff.length > chanceVal.length) chanceVal = new Float64Array(chanceOff.length * 2);
+                for (let left = 0; left <= rShooter; left++) {
+                  bases[left] = (side === 0 ? r1 * r0Stride + left : left * r0Stride + r0) * layerSize + rowBase;
+                }
+                evalRerollSlots(tree, V, bases, side, slotVal, chanceVal);
 
                 // Best reroll value on the 0-hit roll
                 let bestMiss = side === 0 ? -Infinity : Infinity;
-                const mOpts = rtree.missRerollOptions;
-                for (let o = 0; o < mOpts.length; o++) {
-                  const opt = mOpts[o];
-                  const oRl = side === 0 ? r1 * r0Stride + opt.rerollsAfter : opt.rerollsAfter * r0Stride + r0;
-                  const v = evalChanceDense(opt, V, oRl * layerSize + rowBase, side);
+                for (let o = 0; o < missChances.length; o++) {
+                  const v = chanceVal[missChances[o]];
                   if (side === 0 ? v > bestMiss : v < bestMiss) bestMiss = v;
                 }
                 missRerollArr[j] = bestMiss;
 
                 // Expected value over all >= 1-hit rolls (independent of x)
                 let exp = 0;
-                const branches = rtree.hitBranches;
-                for (let b = 0; b < branches.length; b++) {
-                  const br = branches[b];
-                  let best = bestOfEnemiesDense(br.keepEnemies, V, lOff + rowBase, side);
-                  const rOpts = br.rerollOptions;
-                  for (let o = 0; o < rOpts.length; o++) {
-                    const opt = rOpts[o];
-                    const oRl = side === 0 ? r1 * r0Stride + opt.rerollsAfter : opt.rerollsAfter * r0Stride + r0;
-                    const v = evalChanceDense(opt, V, oRl * layerSize + rowBase, side);
+                for (let b = 0; b < branchProb.length; b++) {
+                  let best = slotVal[branchKeep[b]];
+                  for (let o = branchOff[b], end = branchOff[b + 1]; o < end; o++) {
+                    const v = chanceVal[branchChances[o]];
                     if (side === 0 ? v > best : v < best) best = v;
                   }
-                  exp += br.p * best;
+                  exp += branchProb[b] * best;
                 }
+                pMissArr[j] = tree.pMiss;
                 hitExp[j] = exp;
               }
             }
