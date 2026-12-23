@@ -76,7 +76,7 @@ export class Sector {
 
   /** Repaints the hex if the field has changed. */
   fit(view: View, dpr: number) {
-    const key = [view.W, view.H, view.top, view.bottom, view.side, dpr].join();
+    const key = [view.W, view.H, view.top, view.bottom, view.side, view.centred, dpr].join();
     if (key === this.key) return;
     this.key = key;
     const c = document.createElement('canvas');

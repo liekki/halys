@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { frame, sectorTile, type View } from '../src/scene/camera';
+import { frame, sectorTile, slantAt, type View } from '../src/scene/camera';
 import { layoutFleet } from '../src/scene/formation';
 import { loadModel, MODELS, PLUME, type ModelProto } from '../src/scene/models';
 
@@ -50,7 +50,9 @@ const VIEWS: Record<string, View> = {
   'small phone': { W: 375, H: 360, top: 70, bottom: 10, side: -30 },
   'phone, browser': { W: 412, H: 424, top: 70, bottom: 10, side: -33 },
   'phone, installed': { W: 412, H: 470, top: 110, bottom: 10, side: -33 },
-  desktop: { W: 1280, H: 400, top: 70, bottom: 10, side: 373 },
+  laptop: { W: 1280, H: 410, top: 80, bottom: 104, side: 373, centred: true },
+  desktop: { W: 1770, H: 850, top: 90, bottom: 104, side: 618, centred: true },
+  'narrow window': { W: 600, H: 900, top: 90, bottom: 104, side: 33, centred: true },
   // Room for the hex's corners to run off the sides.
   'tall phone': { W: 430, H: 622, top: 89, bottom: 90, side: -34 },
 };
@@ -145,4 +147,17 @@ describe('the fleets face each other near the middle of the hex', () => {
     expect(meetingOffset([a, d], view)).toBeGreaterThan(20);
     expect(meetingOffset([{ interceptor: 8, cruiser: 4, dreadnought: 2, starbase: 4 }, { interceptor: 1 }], view)).toBeLessThan(-20);
   });
+});
+
+it.each(['laptop', 'desktop', 'narrow window'])('on wide windows the hex is centred in the clear part: %s', (name) => {
+  const view = VIEWS[name], ys = hexCorners(view).map((c) => c[1]);
+  expect(Math.min(...ys) - view.top).toBeCloseTo(view.H - view.bottom - Math.max(...ys), 3);
+});
+
+it('finds the slanted sides of the hex', () => {
+  const tile = sectorTile(VIEWS.desktop), left = tile.project(-1, 0)[0];
+  for (const v of [-0.6, 0.6]) {
+    const [x, y] = tile.project(-1 + Math.abs(v) / Math.sqrt(3), v);
+    expect(left + slantAt(tile, y)).toBeCloseTo(x, 3);
+  }
 });

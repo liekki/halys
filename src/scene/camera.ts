@@ -12,6 +12,8 @@ export interface View {
   top: number;
   bottom: number;
   side: number;
+  /** Puts the hex halfway up the clear part, not near the bottom of it. */
+  centred?: boolean;
 }
 
 const SQRT3 = Math.sqrt(3);
@@ -45,18 +47,24 @@ export interface Tile {
   project: (u: number, v: number) => [number, number];
 }
 
-/** The sector hex as seen on screen, two sides level: as large as the clear part of the field allows, near the bottom of it. */
-export function sectorTile({ W, H, top, bottom, side }: View): Tile {
+/** The sector hex as seen on screen, two sides level: as large as the clear part of the field allows, near the bottom of it or centred. */
+export function sectorTile({ W, H, top, bottom, side, centred }: View): Tile {
   const roomX = Math.max(40, W - 2 * side), roomY = Math.max(40, H - top - bottom);
   const f = H / 2 / Math.tan(THREE.MathUtils.degToRad(FOV) / 2); // focal length in px
   const s = Math.sin(ELEVATION), c = Math.cos(ELEVATION), a = SQRT3 / 2; // a: centre to a level side
   // Wide enough at the left and right corners; high enough between the near and far sides (a quadratic in the distance).
   const dist = Math.max((2 * f) / roomX, (f * a * s + Math.hypot(f * a * s, roomY * a * c)) / roomY);
   const at = (v: number) => (f * v * s) / (dist - v * c); // px below the centre
-  // At the bottom of the clear part, raised a little into any height to spare: its near side divides the battle from the blueprint.
+  // Unless centred, at the bottom of the clear part, raised a little into any height to spare: its near side divides the battle from the blueprint.
   const spare = roomY - (at(a) - at(-a));
-  const y = H - bottom - Math.min(spare / 2, LIFT) - at(a);
+  const y = H - bottom - (centred ? spare / 2 : Math.min(spare / 2, LIFT)) - at(a);
   return { dist, f, y, project: (u, v) => [W / 2 + (f * u) / (dist - v * c), y + at(v)] };
+}
+
+/** How far right of the hex's left corner its slanted sides are at a height on screen, in CSS px; the right side mirrors it. */
+export function slantAt({ project }: Tile, y: number): number {
+  const [x0, y0] = project(-1, 0), [x1, y1] = project(-0.5, y < y0 ? -SQRT3 / 2 : SQRT3 / 2);
+  return (x1 - x0) * Math.min(1, (y - y0) / (y1 - y0));
 }
 
 /** Height of each group's lowest hull above the hex, in scene units: the ships hover, their shadows fall beside them. */
@@ -101,7 +109,7 @@ export function frame(A: THREE.Object3D, D: THREE.Object3D, camera: THREE.Perspe
 
   const tile = sectorTile(view);
   /** The smallest radius allowed by MAX_SCALE. */
-  const least = H / (2 * Math.tan(THREE.MathUtils.degToRad(FOV) / 2) * MAX_SCALE) / tile.dist;
+  const least = tile.f / MAX_SCALE / tile.dist;
   const centre = new THREE.Vector3();
   const eye = new THREE.Vector3(0, Math.sin(ELEVATION), Math.cos(ELEVATION)).multiplyScalar(1e6);
   let radius = least;

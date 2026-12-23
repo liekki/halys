@@ -3,7 +3,7 @@ import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
 import { NoPower, Plus } from '../ui/board/Icons';
 import type { Look } from './looks';
-import type { View } from './camera';
+import { sectorTile, slantAt, type View } from './camera';
 import { Stage, type FleetSpec, type StageLayout } from './stage';
 
 export interface FleetProps {
@@ -36,14 +36,30 @@ const OVERHANG = 0.08;
 const GAP = 14;
 /** Space between the lower + button and the panel. */
 const BTN_BOTTOM = 16;
-/** Width of the app column (CSS .app): the ships stay inside it, the backdrop spans the window. */
+/** Width of the app column (CSS .app). The hex keeps to it while the backdrop spans the window; in wider windows the hex is centred in the height too. */
 const COLUMN = 460;
-/** The + buttons sit in the column's corners, outside the hex's slanted sides. */
-const BTN = 36, BTN_EDGE = 12;
+/** The + buttons sit outside the hex's slanted sides: in the screen's corners on phones, beside the hex on wider windows. */
+const BTN = 36, BTN_EDGE = 12, BTN_GAP = 12;
 const ODDS_BAR = 76; // the header (odds and logo) over the top of the field, until it can be measured
 
 /** Left and right margin outside the app column. */
 const columnEdge = (W: number) => Math.max(0, (W - COLUMN) / 2);
+
+/** Where the + buttons go: the attacker's from the left, the defender's from the right. */
+function buttonPlaces(view: View, safeTop: number) {
+  const { W, H } = view;
+  const attacker = { left: BTN_EDGE, top: H - UNDER - BTN_BOTTOM - BTN }, defender = { right: BTN_EDGE, top: safeTop };
+  if (W <= COLUMN) return { attacker, defender };
+  const tile = sectorTile(view), corner = tile.project(-1, 0)[0];
+  /** Beside the hex, clear of it at height y: the button's edge nearest the hex's middle, where the hex is widest. */
+  const beside = (y: number) => Math.max(BTN_EDGE, corner + slantAt(tile, y) - BTN_GAP - BTN);
+  // Level with the hex's far and near sides.
+  defender.top = Math.max(safeTop, tile.project(0, -Math.sqrt(3) / 2)[1]);
+  attacker.top = Math.min(attacker.top, tile.project(0, Math.sqrt(3) / 2)[1] - BTN);
+  attacker.left = beside(attacker.top);
+  defender.right = beside(defender.top + BTN);
+  return { attacker, defender };
+}
 
 export function Battlefield({ attacker, defender, selected, onSelect, onAdd, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
@@ -69,7 +85,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     if (!f || !bar) return ODDS_BAR + 8;
     return bar.getBoundingClientRect().bottom - f.getBoundingClientRect().top + 8;
   };
-  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop() - 5, bottom: UNDER + GAP, side: columnEdge(W) - OVERHANG * Math.min(W, COLUMN) });
+  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop() - 5, bottom: UNDER + GAP, side: columnEdge(W) - OVERHANG * Math.min(W, COLUMN), centred: W > COLUMN });
   /** True once the first build has finished. */
   const built = useRef(false);
 
@@ -147,6 +163,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
 
   const groups = [...attacker.groups, ...defender.groups];
   const W = size?.W ?? 0, H = size?.H ?? 0;
+  const places = layout && buttonPlaces(viewOf(W, H), safeTop());
 
   if (noGL) {
     return (
@@ -212,10 +229,10 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           const x = g.ref.side === 'attacker' ? box.x0 - MARK_GAP : box.x1 + MARK_GAP;
           return <PowerMark key={keyOf(g.ref)} style={{ left: Math.max(MARK_GAP, Math.min(W - MARK_GAP, x)), top: (box.y0 + box.y1) / 2 }} />;
         })}
-      {layout && (
+      {places && (
         <>
-          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - UNDER - BTN_BOTTOM - BTN }} onAdd={onAdd} />
-          <AddButton side="defender" style={{ right: columnEdge(W) + BTN_EDGE, top: safeTop() }} onAdd={onAdd} />
+          <AddButton side="attacker" style={places.attacker} onAdd={onAdd} />
+          <AddButton side="defender" style={places.defender} onAdd={onAdd} />
         </>
       )}
       {children}
@@ -257,7 +274,7 @@ const LABEL_GAP = 8;
 /** From a group's ships to the middle of its no-power mark. */
 const MARK_GAP = 20;
 
-/** The fleet's + button, in a fixed corner behind it: lower left for the lower fleet, upper right for the upper. */
+/** The fleet's + button, behind it: lower left for the lower fleet, upper right for the upper. */
 function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {
   return (
     <button className={'fbtn ' + side} data-tip="Add to fleet" style={style} aria-label={`Add ships to ${side === 'attacker' ? 'the lower' : 'the upper'} fleet`} onClick={() => onAdd(side)}>
