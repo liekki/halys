@@ -1,11 +1,12 @@
 // The battlefield's 3D side: one persistent renderer, scene and post chain. `build` swaps the fleets
 // and re-frames; `paint` outlines groups; `pick` maps a point to a group.
 import * as THREE from 'three';
-import { frame, shipsOf, type View } from './camera';
+import { FOV, frame, shipsOf, type View } from './camera';
 import { layoutFleet } from './formation';
 import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, type Post, type Rig } from './lighting';
 import type { Look } from './looks';
 import { loadModel, PLUME } from './models';
+import { Sector } from './sector';
 import { hull, inside, silhouettePath, type Zone } from './outline';
 
 export interface FleetSpec {
@@ -40,12 +41,16 @@ interface BuiltSquad {
   zone: Zone;
 }
 
+/** Milliseconds between frames of the slow background motion. */
+const TICK = 80;
+
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(26, 1, 0.1, 400);
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 400);
   private rig: Rig;
   private post: Post;
+  private sector = new Sector();
   private fleets: THREE.Group[] = [];
   private squads: BuiltSquad[] = [];
   private meshes: THREE.Mesh[] = [];
@@ -59,6 +64,7 @@ export class Stage {
   private white = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false, side: THREE.DoubleSide });
   private outlines = new Map<string, string>();
   private caster = new THREE.Raycaster();
+  private frame = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas });
@@ -66,7 +72,25 @@ export class Stage {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.rig = addRig(this.scene);
+    this.scene.add(this.sector.mesh, this.sector.shadows, this.sector.planet.group);
+    this.renderer.localClippingEnabled = true; // the planet, in two parts at the hex's sides
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // only when the fleets are framed, not for every outline
     this.post = makePost(this.renderer, this.scene, this.camera, 1, 1);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.drift();
+  }
+
+  /** Keeps the planet turning. It moves a few pixels a second, so a few frames a second do; none while the page is hidden. */
+  private drift() {
+    let last = 0;
+    const step = (now: number) => {
+      this.frame = requestAnimationFrame(step);
+      if (now - last < TICK || !this.fleets.length) return;
+      last = now;
+      this.sector.planet.turn(now / 1000);
+      this.post.composer.render();
+    };
+    this.frame = requestAnimationFrame(step);
   }
 
   /** Replaces the fleets and re-frames. Resolves null if a newer build started meanwhile. */
@@ -108,7 +132,9 @@ export class Stage {
         for (const s of pg.ships) {
           const ship = proto.holder.clone(true);
           ship.traverse((o) => {
-            if (o instanceof THREE.Mesh) o.material = mat;
+            if (!(o instanceof THREE.Mesh)) return;
+            o.material = mat;
+            o.castShadow = true;
           });
           ship.quaternion.copy(proto.turn);
           const pos = new THREE.Vector3(s.x, jit() * 0.05, s.z);
@@ -163,7 +189,13 @@ export class Stage {
 
   private reframe(view: View): StageLayout {
     const [A, D] = this.fleets;
-    if (A && D) aimRig(this.rig, frame(A, D, this.camera, view));
+    if (A && D) {
+      const { centre, radius } = frame(A, D, this.camera, view);
+      aimRig(this.rig, centre, radius);
+      this.sector.place(centre, radius, this.camera, view);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.sector.fit(view, this.renderer.getPixelRatio());
     const layout = this.measure();
     this.post.composer.render();
     return layout;
@@ -251,7 +283,9 @@ export class Stage {
 
   dispose() {
     this.token++;
+    cancelAnimationFrame(this.frame);
     this.mask?.dispose();
+    this.sector.dispose();
     this.post.composer.dispose();
     this.renderer.dispose();
   }

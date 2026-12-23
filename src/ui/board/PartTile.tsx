@@ -2,15 +2,8 @@
 // computer, shield, drive, source), energy corner, and the rare / discovery marks.
 import { PART_BY_ID } from '../../data/parts';
 import type { ShipPart } from '../../data/types';
-import { Bolt, Chevron, Die, Hex, HullIcon, Rocket } from './Icons';
+import { Bolt, Chevron, Die, Hex, HullIcon, Rocket, TabEdge } from './Icons';
 import { diceOf, isSource, kindOf } from './parts';
-
-const Edge = () => (
-  <svg className="edge" viewBox="0 0 100 100" preserveAspectRatio="none">
-    <path d="M0 1 H94 L99.5 50 L94 99 H0 Z" fill="#ffffff1c" />
-    <path d="M0 1 H94 L99.5 50 L94 99 H0" fill="none" stroke="#e9f1fa" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-  </svg>
-);
 
 /** A part by id, or a given part object (neutral ships' tiles aren't in the part list). */
 export function PartTile({ id, part }: { id?: string | null; part?: ShipPart }) {
@@ -71,7 +64,7 @@ export function PartTile({ id, part }: { id?: string | null; part?: ShipPart }) 
     <>
       {kind === 'disc' && <div className="discbg" title="Discovery" />}
       <div className={'tab' + (p.initiative ? ' ini' : '')} style={word > 10 ? { fontSize: `calc(var(--u) * ${(1.25 / word).toFixed(3)})` } : undefined}>
-        <Edge />
+        <TabEdge />
         <span style={{ position: 'relative' }}>{p.name}</span>
         {p.initiative > 0 && (
           <span className="chev">

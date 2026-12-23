@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { frame, type View } from '../src/scene/camera';
+import { frame, sectorTile, type View } from '../src/scene/camera';
 import { layoutFleet } from '../src/scene/formation';
 import { loadModel, MODELS, PLUME, type ModelProto } from '../src/scene/models';
 
@@ -10,40 +10,33 @@ type Counts = Record<string, number>;
 vi.spyOn(console, 'warn').mockImplementation(() => {});
 const PROTOS: Record<string, ModelProto> = Object.fromEntries(await Promise.all(Object.keys(MODELS).map(async (k) => [k, await loadModel(k)])));
 
-/** A fleet of boxes as long as the real models. */
-function fleet(counts: Counts) {
-  const f = new THREE.Group();
-  for (const g of layoutFleet(Object.entries(counts).map(([key, count]) => ({ key, count, len: MODELS[key].len, still: !!MODELS[key].still, reach: PROTOS[key].reach })))) {
-    const squad = new THREE.Group();
-    const len = MODELS[g.key].len;
-    for (const s of g.ships) {
-      const ship = new THREE.Mesh(new THREE.BoxGeometry(len, len * 0.3, len));
-      ship.position.set(s.x, 0, s.z);
-      squad.add(ship);
-    }
-    squad.position.set(g.x, 0, g.z);
-    f.add(squad);
-  }
-  return f;
-}
-
-/** Screen bounds in CSS px. */
-function bounds(f: THREE.Object3D, camera: THREE.Camera, { W, H }: View) {
-  const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+/** Every vertex on screen, in CSS px. */
+function screenPoints(f: THREE.Object3D, camera: THREE.Camera, { W, H }: View) {
+  const out: [number, number][] = [];
   f.traverse((m) => {
     if (!(m instanceof THREE.Mesh)) return;
     const a = m.geometry.attributes.position;
     for (let i = 0; i < a.count; i++) {
       const v = new THREE.Vector3().fromBufferAttribute(a, i).applyMatrix4(m.matrixWorld).project(camera);
-      const x = ((v.x + 1) / 2) * W, y = ((1 - v.y) / 2) * H;
-      b.x0 = Math.min(b.x0, x);
-      b.x1 = Math.max(b.x1, x);
-      b.y0 = Math.min(b.y0, y);
-      b.y1 = Math.max(b.y1, y);
+      out.push([((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H]);
     }
   });
+  return out;
+}
+
+/** Screen bounds in CSS px. */
+function bounds(f: THREE.Object3D, camera: THREE.Camera, view: View) {
+  const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+  for (const [x, y] of screenPoints(f, camera, view)) {
+    b.x0 = Math.min(b.x0, x);
+    b.x1 = Math.max(b.x1, x);
+    b.y0 = Math.min(b.y0, y);
+    b.y1 = Math.max(b.y1, y);
+  }
   return b;
 }
+
+const hexCorners = (view: View) => Array.from({ length: 6 }, (_, i) => sectorTile(view).project(Math.cos((i * Math.PI) / 3), Math.sin((i * Math.PI) / 3)));
 
 const FLEETS: Record<string, [Counts, Counts]> = {
   'one each': [{ interceptor: 1 }, { interceptor: 1 }],
@@ -54,26 +47,30 @@ const FLEETS: Record<string, [Counts, Counts]> = {
   full: [{ interceptor: 8, cruiser: 4, dreadnought: 2 }, { interceptor: 8, cruiser: 4, dreadnought: 2, starbase: 4 }],
 };
 const VIEWS: Record<string, View> = {
-  'small phone': { W: 375, H: 360, top: 70, bottom: 40, side: 56 },
-  'phone, browser': { W: 412, H: 424, top: 70, bottom: 40, side: 56 },
-  'phone, installed': { W: 412, H: 470, top: 110, bottom: 40, side: 56 },
-  desktop: { W: 1280, H: 400, top: 70, bottom: 40, side: 466 },
+  'small phone': { W: 375, H: 360, top: 70, bottom: 10, side: -30 },
+  'phone, browser': { W: 412, H: 424, top: 70, bottom: 10, side: -33 },
+  'phone, installed': { W: 412, H: 470, top: 110, bottom: 10, side: -33 },
+  desktop: { W: 1280, H: 400, top: 70, bottom: 10, side: 373 },
+  // Room for the hex's corners to run off the sides.
+  'tall phone': { W: 430, H: 622, top: 89, bottom: 90, side: -34 },
 };
 
 describe.each(Object.entries(VIEWS))('framing: %s', (_, view) => {
-  it.each(Object.entries(FLEETS))('%s: ships stay in the clear area, attacker below defender', (_, [a, d]) => {
-    const A = fleet(a), D = fleet(d), camera = new THREE.PerspectiveCamera(26, 1, 0.1, 400);
+  it.each(Object.entries(FLEETS))('%s: ships and exhaust stay in the hex, attacker below defender', (_, [a, d]) => {
+    const A = rows(a), D = rows(d), camera = new THREE.PerspectiveCamera(26, 1, 0.1, 400);
     frame(A, D, camera, view);
     const ba = bounds(A, camera, view), bd = bounds(D, camera, view);
-    for (const b of [ba, bd]) {
-      expect(b.x0).toBeGreaterThanOrEqual(view.side - 0.5);
-      expect(b.x1).toBeLessThanOrEqual(view.W - view.side + 0.5);
-      expect(b.y0).toBeGreaterThanOrEqual(view.top - 0.5);
-      expect(b.y1).toBeLessThanOrEqual(view.H - view.bottom + 0.5);
-    }
+    const corners = hexCorners(view);
+    for (const f of [A, D])
+      for (const [x, y] of screenPoints(f, camera, view))
+        corners.forEach(([x0, y0], i) => {
+          const [x1, y1] = corners[(i + 1) % 6];
+          expect((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)).toBeGreaterThan(0); // on the inner side of every edge
+        });
     expect(bd.y1).toBeLessThan(ba.y0);
-    // Centred in the clear band.
-    expect(Math.min(ba.y0, bd.y0) - view.top).toBeCloseTo(view.H - view.bottom - Math.max(ba.y1, bd.y1), 0);
+    // The hex's corners may run off the field, ships may not.
+    expect(Math.min(ba.x0, bd.x0)).toBeGreaterThan(0);
+    expect(Math.max(ba.x1, bd.x1)).toBeLessThan(view.W);
   });
 });
 
@@ -113,4 +110,35 @@ describe.each(Object.entries(VIEWS))('row spacing: %s', (_, view) => {
       }
     },
   );
+});
+
+it.each(Object.entries(VIEWS))('the hex is drawn where the camera sees the battle plane: %s', (_, view) => {
+  const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 400);
+  const { centre, radius } = frame(rows({ interceptor: 2, cruiser: 1 }), rows({ ancient: 2 }), camera, view);
+  const { project } = sectorTile(view);
+  for (const [u, v] of [[0, 0], [1, 0], [-0.5, 0.8], [0.5, -0.8]]) {
+    const p = new THREE.Vector3(u * radius, 0, centre.z + v * radius).project(camera), [x, y] = project(u, v);
+    expect(((p.x + 1) / 2) * view.W).toBeCloseTo(x, 3);
+    expect(((1 - p.y) / 2) * view.H).toBeCloseTo(y, 3);
+  }
+});
+
+/** How far the point where the fleets meet is from the hex's centre on screen, in CSS px; positive is nearer the viewer. */
+function meetingOffset([a, d]: [Counts, Counts], view: View) {
+  const A = rows(a), D = rows(d), camera = new THREE.PerspectiveCamera(26, 1, 0.1, 400);
+  frame(A, D, camera, view);
+  return (bounds(A, camera, view).y0 + bounds(D, camera, view).y1) / 2 - sectorTile(view).project(0, 0)[1];
+}
+
+describe('the fleets face each other over the middle of the hex', () => {
+  const view = VIEWS['phone, browser'];
+  const even = { default: [{ interceptor: 2, cruiser: 1 }, { ancient: 2 }], 'one each': FLEETS['one each'], mixed: FLEETS.mixed, wide: FLEETS.wide } as Record<string, [Counts, Counts]>;
+  it.each(Object.entries(even))('%s', (_, fleets) => expect(Math.abs(meetingOffset(fleets, view))).toBeLessThan(6));
+
+  it('gives way when one fleet is much deeper, so the ships stay large', () => {
+    const { lopsided: [a, d] } = FLEETS;
+    // The deep fleet is the far one: the meeting point moves towards the viewer, and mirrored the other way.
+    expect(meetingOffset([a, d], view)).toBeGreaterThan(20);
+    expect(meetingOffset([{ interceptor: 8, cruiser: 4, dreadnought: 2, starbase: 4 }, { interceptor: 1 }], view)).toBeLessThan(-20);
+  });
 });

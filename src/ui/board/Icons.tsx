@@ -93,3 +93,11 @@ export function Die({ color, dmg, className = 'die', style }: { color: string; d
     </div>
   );
 }
+
+/** The pointed outline of a name tab; its box is the tab's. */
+export const TabEdge = () => (
+  <svg className="edge" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <path d="M0 1 H94 L99.5 50 L94 99 H0 Z" fill="#ffffff1c" />
+    <path d="M0 1 H94 L99.5 50 L94 99 H0" fill="none" stroke="#e9f1fa" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+  </svg>
+);

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
 import { Fingerprint } from '../ui/board/Fingerprint';
+import { Plus } from '../ui/board/Icons';
 import type { Look } from './looks';
 import type { View } from './camera';
 import { Stage, type FleetSpec, type StageLayout } from './stage';
@@ -28,13 +29,17 @@ interface Mark {
 }
 
 const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
-/** Clear space between the ships' hulls and the blueprint panel under the field; the exhaust reaches into it. */
-const BOTTOM = 40;
+/** How far the field runs on behind the blueprint panel, which fades in over it (CSS --under). */
+const UNDER = 90;
+/** How far the sector hex's left and right corners may run past the app column (on phones, off the screen), as a share of its width: they are empty, and tall screens have the height for it. */
+const OVERHANG = 0.08;
+/** Least space between the hex and the panel: the hex's lower edge is the only divider. */
+const GAP = 14;
 /** Space between the lower + button and the panel. */
 const BTN_BOTTOM = 16;
-/** Width of the app column (CSS .app): ships stay inside it, the backdrop spans the window. */
+/** Width of the app column (CSS .app): the ships stay inside it, the backdrop spans the window. */
 const COLUMN = 460;
-/** The + buttons sit in the column's corners; ships keep clear of the strips they stand in. */
+/** The + buttons sit in the column's corners, outside the hex's slanted sides. */
 const BTN = 36, BTN_EDGE = 12;
 const ODDS_BAR = 76; // the header (odds and logo) over the top of the field, until it can be measured
 
@@ -59,13 +64,13 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     return { a: spec(attacker), d: spec(defender) };
   }, [attacker, defender]);
   const sceneKey = JSON.stringify(specs);
-  /** Top band kept clear of ships: down to the bottom of the odds bar (title, notch included), plus a gap. */
+  /** Top band kept clear of the hex: down to the bottom of the odds bar (title, notch included), plus a gap. */
   const safeTop = () => {
     const f = field.current, bar = f?.querySelector('.odds-bar');
     if (!f || !bar) return ODDS_BAR + 8;
     return bar.getBoundingClientRect().bottom - f.getBoundingClientRect().top + 8;
   };
-  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop(), bottom: BOTTOM, side: columnEdge(W) + BTN_EDGE + BTN + 8 });
+  const viewOf = (W: number, H: number): View => ({ W, H, top: safeTop() - 5, bottom: UNDER + GAP, side: columnEdge(W) - OVERHANG * Math.min(W, COLUMN) });
   /** True once the first build has finished. */
   const built = useRef(false);
 
@@ -160,7 +165,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
                   </button>
                 ))}
                 <button className="fbtn flat" aria-label="Add ships" onClick={() => onAdd(side)}>
-                  +
+                  <AddFace />
                 </button>
               </div>
             );
@@ -197,11 +202,11 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           const box = layout.groups.find((x) => x.key === k)?.box;
           if (!box || g.count === 0) return null;
           const look = g.ref.side === 'attacker' ? attacker.look : defender.look;
-          return <Label key={k} g={g} box={box} W={W} H={H} color={look.glow} hot={k === hover && k !== selKey} />;
+          return <Label key={k} g={g} box={box} W={W} H={H - UNDER} color={look.glow} hot={k === hover && k !== selKey} />;
         })}
       {layout && (
         <>
-          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - BTN_BOTTOM - BTN }} onAdd={onAdd} />
+          <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - UNDER - BTN_BOTTOM - BTN }} onAdd={onAdd} />
           <AddButton side="defender" style={{ right: columnEdge(W) + BTN_EDGE, top: safeTop() }} onAdd={onAdd} />
         </>
       )}
@@ -248,11 +253,14 @@ const LABEL_GAP = 36;
 function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {
   return (
     <button className={'fbtn ' + side} data-tip="Add to fleet" style={style} aria-label={`Add ships to ${side === 'attacker' ? 'the lower' : 'the upper'} fleet`} onClick={() => onAdd(side)}>
-      {/* Outline and + drawn together in one colour, so the whole button has one opacity; tight dashes. */}
-      <svg viewBox="0 0 36 36" aria-hidden>
-        <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />
-        <path d="M18 12v12M12 18h12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
+      <AddFace />
     </button>
   );
 }
+
+/** The button as drawn: a framed blue square like the blueprint's − and +, smaller than its tap area. */
+const AddFace = () => (
+  <span className="fbtn-face">
+    <Plus />
+  </span>
+);

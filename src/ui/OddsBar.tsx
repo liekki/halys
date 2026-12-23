@@ -1,14 +1,16 @@
 // The header over the top of the battlefield: the lower fleet's win odds in the top-left corner, the
-// upper fleet's in the top-right, the logo between them, and the split as a glowing hairline along
-// the top edge. A draw (both fleets destroyed, Rift weapons only) is the dotted gap left between the
-// two fills; the odds sheet gives its number. The header opens the odds sheet, except the name under
+// upper fleet's in the top-right, the logo between them, and the split as a flat bar along
+// the top edge. Each fleet's odds are a framed plate with its name on a pointed tab, like the board's part
+// tiles. A draw (both fleets destroyed, Rift weapons only) is the dark gap left between the two fills; the odds sheet gives its number. The header opens the odds sheet, except the name under
 // each fleet's odds, which opens that fleet's settings (species, neutral or player).
 import type { BattleResult } from '../combat/types';
 import type { SideId } from '../state/battle';
+import { TabEdge } from './board/Icons';
 import { Logo } from './Logo';
 import type { SolveStatus } from './useSolver';
 
-export const pct = (p: number) => (p * 100).toFixed(p > 0.9995 || p < 0.0005 ? 2 : p > 0.995 || p < 0.005 ? 1 : 0) + '%';
+/** Rounding in the solver can leave a hair below 0: shown as 0, not −0. */
+export const pct = (p: number) => (Math.max(0, p) * 100).toFixed(p > 0.9995 || p < 0.0005 ? 2 : p > 0.995 || p < 0.005 ? 1 : 0) + '%';
 
 interface Props {
   status: SolveStatus;
@@ -40,9 +42,9 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
       style={{ '--a': colors.attacker, '--d': colors.defender } as React.CSSProperties}
     >
       <button className="odds-open" onClick={onOpen} disabled={!result} aria-label={label} />
-      <span className="odds-hair">
-        <i className="fill-a" style={{ width: a * 100 + '%' }} />
-        <i className="fill-d" style={{ width: d * 100 + '%' }} />
+      <span className="odds-split-bar">
+        {a > 0 && <i className="fill-a" style={{ width: a * 100 + '%' }} />}
+        {d > 0 && <i className="fill-d" style={{ width: d * 100 + '%' }} />}
         {status.kind === 'running' && <span className="odds-progress" />}
       </span>
       <span className="odds-side a">
@@ -84,8 +86,9 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
 function Who({ side, name, onSide }: { side: SideId; name: string; onSide: (side: SideId) => void }) {
   return (
     <button className="who" onClick={() => onSide(side)} aria-label={`${side === 'attacker' ? 'Lower' : 'Upper'} fleet: ${name}. Change`}>
+      <TabEdge />
       <span>{name}</span>
-      <svg viewBox="0 0 8 5" aria-hidden>
+      <svg className="more" viewBox="0 0 8 5" aria-hidden>
         <path d="M1 1l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </button>

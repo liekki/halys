@@ -27,7 +27,7 @@ export function nebula(att: RGB, def: RGB, seed: number, dpr: number): THREE.Can
   const k = Math.min(dpr, 4096 / BACKDROP.w); // texture px per CSS px
   const W = Math.round(BACKDROP.w * k), H = Math.round(BACKDROP.h * k);
   const buf = new Float32Array(W * H * 3);
-  for (let i = 0; i < W * H; i++) buf.set([4, 6, 12], i * 3); // #04060c
+  for (let i = 0; i < W * H; i++) buf.set([13, 20, 34], i * 3); // #0d1422, near the blueprint panel's navy
   /** Source-over of a radial blob whose alpha falls linearly from `a` at the centre to 0 at `r`. */
   const blob = (x: number, y: number, r: number, rgb: readonly number[], a: number) => {
     const y0 = Math.max(0, Math.floor(y - r)), y1 = Math.min(H - 1, Math.ceil(y + r));
@@ -152,23 +152,37 @@ export function glowTex() {
 export interface Rig {
   key: THREE.DirectionalLight;
   rim: THREE.DirectionalLight;
+  /** Gives no light, only the ships' shadows on the sector tile: steeper than the key, so they stay near their ships. */
+  shade: THREE.DirectionalLight;
 }
 
 export function addRig(scene: THREE.Scene): Rig {
   scene.add(new THREE.HemisphereLight(0xc8d6ff, 0x141826, 0.8));
   const key = new THREE.DirectionalLight(0xfff1e0, 2.1);
   const rim = new THREE.DirectionalLight(0x9fc4ff, 2.4);
-  scene.add(key, rim, key.target, rim.target);
-  return { key, rim };
+  const shade = new THREE.DirectionalLight(0xffffff, 0);
+  shade.castShadow = true;
+  shade.shadow.mapSize.set(2048, 2048);
+  shade.shadow.radius = 4;
+  scene.add(key, rim, shade, key.target, rim.target, shade.target);
+  return { key, rim, shade };
 }
 
 /**
  * One fixed rig for every battle, aimed at the battle's centre: key from above and in front (the
- * camera always sits on the +z side), cool rim from behind.
+ * camera always sits on the +z side), cool rim from behind. The shadows cover `radius` around the centre.
  */
-export function aimRig(rig: Rig, centre: THREE.Vector3) {
+export function aimRig(rig: Rig, centre: THREE.Vector3, radius = 1) {
   rig.key.position.copy(centre).add(new THREE.Vector3(-9, 7, 2));
   rig.key.target.position.copy(centre);
+  rig.shade.position.copy(centre).add(new THREE.Vector3(-6, 9, -1).setLength(3 * radius));
+  rig.shade.target.position.copy(centre);
+  const cam = rig.shade.shadow.camera;
+  cam.left = cam.bottom = -1.1 * radius;
+  cam.right = cam.top = 1.1 * radius;
+  cam.near = radius;
+  cam.far = 5 * radius;
+  cam.updateProjectionMatrix();
   rig.rim.position.copy(centre).add(new THREE.Vector3(3, 5, -9));
   rig.rim.target.position.copy(centre);
 }
