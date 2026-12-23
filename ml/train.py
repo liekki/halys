@@ -1,10 +1,12 @@
 """Trains the scanner's part classifier: a photographed slot in, a part (or empty) out.
 
-    python ml/train.py --resources <path>/resources --out <dir> [--steps N] [--exam <dir of real crops>]
+    python ml/train.py --resources <path>/resources --out <dir> [--steps N] [--tiles <dir from tiles.py>] [--exam <dir of real crops>]
+    python ml/train.py ... --check <model.pt>     only examines a model
 
-It learns only from artificial pictures, made as it goes from the tile scans and the scans of two
-species boards: tiles laid askew on real board print beside other tiles, then tilted, lit, glared on,
-blurred and noised. Real photos are only used to examine it, never to train it.
+It learns from artificial pictures, made as it goes from the scans of two species boards and pictures
+of tiles, both scans and (with --tiles) photos: tiles laid askew on real board print beside other
+tiles, then tilted, lit, glared on, blurred and noised. Every fourth tile photo of each part is held
+back to examine it, and photographed boards (--exam) are never trained on.
 """
 import argparse, json, math, time
 from pathlib import Path
@@ -25,6 +27,28 @@ PRINTED = {
     'dreadnought': [(0, .41, 'electron_computer'), (0, 1.41, 'nuclear_source'), (1, 0, 'ion_cannon'), (1, 1, 'hull'), (2, 0, 'ion_cannon'), (2, 1, 'hull'), (3, .41, 'empty'), (3, 1.41, 'nuclear_drive')],
     'starbase': [(0, 0, 'electron_computer'), (0, 1, 'hull'), (1, .5, 'empty'), (2, 0, 'ion_cannon'), (2, 1, 'hull')],
 }
+
+
+# Parts whose tiles have a big rounded top-left corner.
+CUT = set('antimatter_missile axion_computer conformal_drive flux_shield hypergrid_source inversion_shield ion_disruptor ion_missile ion_turret jump_drive morph_shield muon_source nonlinear_drive plasma_turret rift_conductor shard_hull soliton_charger soliton_missile'.split())
+
+
+def tile_photos(folder, names):
+    """The photographed tiles as (class, picture with the paper at its corners see-through): to learn from, to examine with."""
+    seen, learn, held = {}, [], []
+    y, x = np.mgrid[0:128, 0:128] + .5
+    for f, d in sorted(json.loads((folder / 'tiles.json').read_text()).items()):
+        if not d['part']:
+            continue
+        im = np.asarray(Image.open(folder / f'{Path(f).stem}.png').convert('RGB').resize((128, 128), Image.BOX)).astype('float32') / 255
+        a = np.ones((128, 128), 'float32')
+        for right, low in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            rad = 34 if d['part'] in CUT and not right and not low else 9
+            dx, dy = rad - (128 - x if right else x), rad - (128 - y if low else y)
+            a[(dx > 0) & (dy > 0) & (np.hypot(dx, dy) > rad)] = 0
+        n = seen[d['part']] = seen.get(d['part'], 0) + 1
+        (held if n % 4 == 3 else learn).append((names.index(d['part']), torch.from_numpy(np.dstack([im, a])).permute(2, 0, 1)))
+    return learn, held
 
 
 class Net(nn.Module):
@@ -53,17 +77,32 @@ def normalise(x):
 
 
 class Maker:
-    def __init__(self, res, dev, names):
+    def __init__(self, res, dev, names, photos=(), photo_share=.6):
         self.dev, self.names = dev, names
         pic = lambda f: torch.from_numpy(np.array(Image.open(f).convert('RGB'))).permute(2, 0, 1).float() / 255
         tiles = res / 'reference/luminary/src/assets/ship-parts'
         self.tiles = torch.stack([F.interpolate(pic(tiles / f'{n}.webp')[None], (128, 128), mode='bilinear')[0] for n in names[1:]]).to(dev)
+        # Tile pictures with see-through corners: one scan of each part, then the photos.
+        self.pool = torch.cat([torch.cat([self.tiles, torch.ones_like(self.tiles[:, :1])], 1)] + [p[None].to(dev) for _, p in photos])
+        n = len(self.tiles)
+        of = [[n + j for j, (c, _) in enumerate(photos) if c == k + 1] for k in range(n)]
+        self.photo_count = torch.tensor([len(o) for o in of], device=dev)
+        self.photo_at = torch.tensor([o + [0] * (max(1, *map(len, of)) - len(o)) for o in of], device=dev)
+        self.photo_share = photo_share
         self.boards = torch.stack([pic(res / f'reference/tts-eclipse/art/player_board_{i}.jpg') for i in (0, 1)]).to(dev)
         self.spots = torch.tensor([(b, AT[s][0] + x * SLOT, AT[s][1] + y * SLOT, names.index(p)) for b in (0, 1) for s in PRINTED for x, y, p in PRINTED[s]], device=dev)
         g = (torch.arange(SIZE, device=dev) + .5) / SIZE * (1 + 2 * MARGIN) - MARGIN
         self.grid = torch.stack(torch.meshgrid(g, g, indexing='xy'), -1)
 
-    def batch(self, n):
+    def pictures(self, part):
+        """A picture for each part: one of its photos, or its scan."""
+        count = self.photo_count[part]
+        pick = (torch.rand(len(part), device=self.dev) * count).long().clamp(max=self.photo_at.shape[1] - 1)
+        use = (torch.rand(len(part), device=self.dev) < self.photo_share) & (count > 0)
+        return self.pool[torch.where(use, self.photo_at[part, pick], part)]
+
+    def batch(self, n, only=None):
+        """n pictures and what is in them; `only` fixes the parts, always laid."""
         dev = self.dev
         r = lambda *s, a=0., b=1.: torch.rand(n, *s, device=dev) * (b - a) + a
         p = self.grid[None].expand(n, -1, -1, -1) - .5
@@ -87,6 +126,8 @@ class Maker:
         label = spot[:, 3].long()
         laid = r() < .72
         which = torch.randint(len(self.tiles), (n,), device=dev)
+        if only is not None:
+            laid, which = torch.ones_like(laid), only
         label = torch.where(laid, which + 1, label)
         own = torch.randint(0, 5, (1,)).item()  # laid before or after its neighbours
         around = [(-1, 0), (1, 0), (0, -1), (0, 1)]
@@ -100,9 +141,10 @@ class Maker:
             u = torch.stack([(d[..., 0] * a.cos() + d[..., 1] * a.sin()) / s, (-d[..., 0] * a.sin() + d[..., 1] * a.cos()) / s], -1)
             inside = lambda v, soft: torch.sigmoid((.5 - v.abs().amax(-1)) / soft)
             shade = inside(u - r(1, 1, 2, a=-.05, b=.05), .025) * r(1, 1, a=.2, b=.8)
-            m = inside(u, .004) * on[:, None, None]
+            pic = F.grid_sample(self.pictures(tile), u * 2, align_corners=False, padding_mode='border')
+            m = inside(u, .004) * on[:, None, None] * pic[:, 3]
             out = out * (1 - shade * on[:, None, None])[:, None]
-            out = out * (1 - m[:, None]) + F.grid_sample(self.tiles[tile], u * 2, align_corners=False, padding_mode='border') * m[:, None]
+            out = out * (1 - m[:, None]) + pic[:, :3] * m[:, None]
         # Ink and light: tint, strength, falloff, reflections, haze.
         out = out.clamp(0, 1) ** r(1, 1, 1, a=.7, b=1.4)
         grey = out.mean(1, keepdim=True)
@@ -148,16 +190,44 @@ def exam(net, folder, names, dev):
     return right, res
 
 
+def tile_exam(net, make, held, names, dev, poses=24):
+    """Held-back tile photos laid on the boards in many ways."""
+    net.eval(); wrong, sure_wrong, sure, seen = {}, 0, 0, {}
+    state = torch.random.get_rng_state(), torch.mps.get_rng_state() if dev == 'mps' else None
+    torch.manual_seed(99)
+    parts = torch.tensor([c - 1 for c, _ in held], device=dev)
+    with torch.no_grad():
+        for _ in range(poses):
+            x, y = make.batch(len(parts), parts)
+            top = net(normalise(x)).softmax(1).max(1)
+            for want, got, p in zip(y.tolist(), top.indices.tolist(), top.values.tolist()):
+                seen[want] = seen.get(want, 0) + 1; sure += p >= .8
+                if want != got:
+                    wrong[want, got] = wrong.get((want, got), 0) + 1; sure_wrong += p >= .8
+    torch.random.set_rng_state(state[0])
+    if state[1] is not None:
+        torch.mps.set_rng_state(state[1])
+    net.train()
+    n = sum(seen.values())
+    print(f'HELD-BACK TILES {1 - sum(wrong.values()) / n:.2%} right of {n} ({len(held)} photos), sure {sure / n:.1%}, sure and wrong {sure_wrong / n:.2%}')
+    for (w, g), c in sorted(wrong.items(), key=lambda t: -t[1])[:14]:
+        print(f'   {names[w]} read as {names[g]}: {c} of {seen[w]}')
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--resources', type=Path, required=True); a.add_argument('--out', type=Path, required=True)
     a.add_argument('--steps', type=int, default=3000); a.add_argument('--batch', type=int, default=256)
     a.add_argument('--exam', type=Path); a.add_argument('--seed', type=int, default=1); a.add_argument('--samples', action='store_true')
+    a.add_argument('--tiles', type=Path); a.add_argument('--check', type=Path)
     a = a.parse_args()
     torch.manual_seed(a.seed); np.random.seed(a.seed)
     dev = 'mps' if torch.backends.mps.is_available() else 'cpu'
     names = ['empty'] + sorted(f.stem for f in (a.resources / 'reference/luminary/src/assets/ship-parts').glob('*.webp') if not f.stem.endswith('_mod'))
-    make = Maker(a.resources, dev, names)
+    learn, held = tile_photos(a.tiles, names) if a.tiles else ([], [])
+    make = Maker(a.resources, dev, names, learn)
+    examiner = Maker(a.resources, dev, names, held, 1.) if held else None
+    print(f'{len(learn)} tile photos to learn from, {len(held)} held back')
     a.out.mkdir(parents=True, exist_ok=True)
     if a.samples:
         x, y = make.batch(48)
@@ -165,9 +235,12 @@ def main():
         Image.fromarray(np.concatenate([np.concatenate(list(im[r * 12:r * 12 + 12]), 1) for r in range(4)], 0)).resize((1728, 576)).save(a.out / 'samples.png')
         print([names[i] for i in y.tolist()]); return
     net = Net(len(names)).to(dev)
+    if a.check:
+        net.load_state_dict(torch.load(a.check, map_location=dev)['net'])
+        a.steps = 0
     print(f'{len(names)} classes, {sum(p.numel() for p in net.parameters())} numbers, on {dev}', flush=True)
     opt = torch.optim.AdamW(net.parameters(), 3e-3, weight_decay=.02)
-    plan = torch.optim.lr_scheduler.OneCycleLR(opt, 6e-3, total_steps=a.steps, pct_start=.15)
+    plan = torch.optim.lr_scheduler.OneCycleLR(opt, 6e-3, total_steps=max(1, a.steps), pct_start=.15)
     t0 = time.time()
     for step in range(1, a.steps + 1):
         x, y = make.batch(a.batch)
@@ -181,6 +254,8 @@ def main():
             real = f', real photos {exam(net, a.exam, names, dev)[0]}' if a.exam else ''
             print(f'step {step} {time.time() - t0:.0f}s loss {loss.item():.3f}, new artificial pictures {acc:.1%}{real}', flush=True)
             torch.save({'names': names, 'net': net.state_dict()}, a.out / 'model.pt')
+    if held:
+        tile_exam(net, examiner, held, names, dev)
     if a.exam:
         right, res = exam(net, a.exam, names, dev)
         print(f'REAL {right}/{len(res)} right (matching: {sum(i["matching"] == i["want"] for i, *_ in res)})')

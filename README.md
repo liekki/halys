@@ -66,7 +66,7 @@ Every push to `main` is linted, tested and deployed to https://halys.app by
 ### Blueprint scanner (experimental)
 
 The camera button on a blueprint fills it in from a photo, which is read on the phone and never
-uploaded. It has only been measured on artificial photos (`tests/scan-*.test.ts`), not real ones.
+uploaded. It has been measured on artificial photos (`tests/scan-*.test.ts`) and only a few real ones.
 
 The button is hidden unless `npm run tiles` was run before the build. That needs the tile pictures in
 `resources/reference/`, which aren't in git, so the deployed site doesn't have it. Phones only allow
