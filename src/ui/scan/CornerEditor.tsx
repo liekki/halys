@@ -13,12 +13,12 @@ interface Props {
 }
 
 /** Draws a picture into a canvas of its own size. */
-export function Picture({ image, className, label }: { image: Rgba; className?: string; label: string }) {
+function Picture({ image, label }: { image: Rgba; label: string }) {
   const el = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     el.current!.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), 0, 0);
   }, [image]);
-  return <canvas ref={el} className={className} width={image.width} height={image.height} role="img" aria-label={label} />;
+  return <canvas ref={el} width={image.width} height={image.height} role="img" aria-label={label} />;
 }
 
 export function CornerEditor({ board, photo, start, note, onDone, onRetake, onClose }: Props) {

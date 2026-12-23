@@ -360,15 +360,11 @@ button, input, select { font: inherit; color: inherit; }
 .scan-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .scan-stage path { fill: none; stroke: #58e08a; stroke-width: 2px; vector-effect: non-scaling-stroke; } .scan-stage path.bad { stroke: #ff7a6b; }
 .scan-stage circle { fill: #58e08a30; stroke: #fff; stroke-width: 2px; vector-effect: non-scaling-stroke; }
-.scan-review { display: flex; align-items: center; flex: none; gap: 12px; padding: 8px 0; border-block: 1px solid #e9f1fa30; }
-.scan-flat { max-width: 40%; max-height: 104px; flex: none; }
-.scan-side { flex: 1; min-width: 0; }
-.scan-side p { margin: 0; font-size: 11.5px; line-height: 1.35; color: #9fb0c8; }
-.scan-side p b { display: block; margin-bottom: 2px; font: 700 13px 'Oxanium', system-ui; color: #fff; }
-.scan-species b { display: block; margin-bottom: 5px; font: 700 13px/1.2 'Oxanium', system-ui; color: #ffb020; }
-.scan-species select { width: 100%; height: 34px; padding: 0 8px; border: 1.5px solid #e9f1fa80; border-radius: 0; background: #0e1522; color: #fff; font-size: 16px; /* smaller makes iPhones zoom in */ }
-.scan-species p { margin-top: 5px; } .scan-species em { display: block; font-style: normal; color: #ffb020; }
-.scan-links { display: flex; gap: 14px; } .scan-links .link { padding: 8px 0; }
+.scan-review { display: flex; flex-direction: column; flex: none; gap: 10px; padding: 10px 0 12px; border-block: 1px solid #e9f1fa30; }
+.scan-note { display: flex; flex-direction: column; gap: 6px; }
+.scan-note b { font: 700 14px/1.2 'Oxanium', system-ui; color: #fff; } .scan-note.warn b { color: #ffb020; }
+.scan-note p { margin: 0; font-size: 12.5px; line-height: 1.35; color: #c3cfdf; } .scan-note .loss { color: #ffb020; }
+.scan-note select { width: 100%; height: 38px; padding: 0 10px; border: 1.5px solid #e9f1fa80; border-radius: 0; background: #0e1522; color: #fff; font-size: 16px; /* smaller makes iPhones zoom in */ }
 .scan-actions { display: flex; gap: 8px; } .scan-actions .scan-btn { flex: 1; padding: 0 6px; }
-@media (max-height: 720px) { .scan-review { padding: 4px 0; } .scan-flat { max-height: 84px; } .scan-links .link { padding: 3px 0; } .scan-actions .scan-btn { min-height: 34px; } }
+@media (max-height: 720px) { .scan-review { gap: 7px; padding: 6px 0 8px; } .scan-note { gap: 4px; } .scan-note select { height: 34px; } .scan-actions .scan-btn { min-height: 36px; } }
 .slot.unsure::after { content: ''; position: absolute; inset: 1px; border: 2.5px dashed #ffb020; pointer-events: none; }

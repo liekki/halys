@@ -2,7 +2,7 @@
 // reading the live picture never waits for the slower jobs.
 import type { ShipType } from '../data/types';
 import { align } from './align';
-import { cornersOf, cutOut, homography, type Board, type Point, type Rgba } from './geometry';
+import { cornersOf, homography, type Board, type Point, type Rgba } from './geometry';
 import { onLarger } from './larger';
 import { readFrame } from './live';
 import { onFrame, readMarks, type Marks } from './marks';
@@ -23,8 +23,8 @@ export interface Jobs {
   setup: { ask: { tiles: TilesFile | null; model: ArrayBuffer | null }; answer: null };
   /** Reads the `wanted` slots of a live frame, each by the outline that makes it surest. */
   frame: { ask: { frame: Frame; board: Board; outlines: Point[][]; wanted: number[]; candidates: (string | null)[][] }; answer: { readings: SlotReading[]; ms: number } };
-  /** The last live frame, and its blueprint straightened. */
-  keep: { ask: Placed; answer: { photo: Rgba; flat: Rgba } };
+  /** The last live frame. */
+  keep: { ask: null; answer: Rgba };
   /** The outline moved onto the printed frame. */
   align: { ask: Placed & { frame: Frame }; answer: Point[] };
   /** Whether any of the outlines lies on part of one of the `bigger` blueprints. */
@@ -40,14 +40,12 @@ export interface PhotoReading {
   readings: SlotReading[];
   marks: Marks;
   corners: Point[];
-  flat: Rgba;
   /** The outline seems to lie on part of a bigger ship's blueprint. */
   larger: boolean;
 }
 export type Job = { [K in keyof Jobs]: { id: number; job: K; ask: Jobs[K]['ask'] } }[keyof Jobs];
 export type Answer = { id: number; answer: unknown } | { id: number; error: string };
 
-const FLAT = 110; // pixels per slot in the picture shown beside the result
 let refs: References | null = null, model: Model | null = null, last: Rgba | null = null, canvas: OffscreenCanvas | null = null;
 
 function pixels(f: Frame): Rgba {
@@ -58,11 +56,6 @@ function pixels(f: Frame): Rgba {
   f.bitmap.close();
   return { data: ctx.getImageData(0, 0, f.width, f.height).data, width: f.width, height: f.height };
 }
-const straighten = (photo: Rgba, { board, corners }: Placed) => {
-  const h = homography(cornersOf(board), corners);
-  if (!h) throw new Error('The corners don’t form a blueprint.');
-  return cutOut(photo, h, 0, 0, board.w, board.h, Math.round(board.w * FLAT), Math.round(board.h * FLAT));
-};
 const marksOf = (photo: Rgba, board: Board, outlines: Point[][], shipType: ShipType) => readMarks(photo, outlines.map((c) => homography(cornersOf(board), c)).filter((h) => h !== null), board, shipType);
 
 function reader(): Reader {
@@ -88,7 +81,7 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
     }
     case 'keep':
       if (!last) throw new Error('No picture was kept.');
-      return { photo: last, flat: straighten(last, j.ask) };
+      return last;
     case 'align':
       return align(pixels(j.ask.frame), j.ask.board, j.ask.corners);
     case 'larger': {
@@ -101,11 +94,11 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
       const { photo, board, corners: placed } = j.ask, moved = align(photo, board, placed);
       const on = (c: Point[]) => onFrame(photo, homography(cornersOf(board), c)!, board);
       const at = { board, corners: moved !== placed && on(moved) > on(placed) ? moved : placed };
-      return { corners: at.corners, larger: isLarger(photo, at, j.ask.bigger), marks: marksOf(photo, board, [moved, placed, j.ask.held], j.ask.shipType), flat: straighten(photo, at) };
+      return { corners: at.corners, larger: isLarger(photo, at, j.ask.bigger), marks: marksOf(photo, board, [moved, placed, j.ask.held], j.ask.shipType) };
     }
     case 'photo': {
       const { photo, board, candidates, snap, bigger, shipType } = j.ask, { readings, corners } = readSlots(photo, board, j.ask.corners, candidates, reader(), snap), at = { board, corners };
-      return { readings, corners, larger: isLarger(photo, at, bigger), marks: marksOf(photo, board, [corners, j.ask.corners], shipType), flat: straighten(photo, at) };
+      return { readings, corners, larger: isLarger(photo, at, bigger), marks: marksOf(photo, board, [corners, j.ask.corners], shipType) };
     }
   }
 }

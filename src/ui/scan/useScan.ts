@@ -25,8 +25,6 @@ export interface Draft {
   species: string | null;
   /** What the scanner read, before the user changed or checked anything. */
   read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; live: LiveInfo };
-  /** The photographed blueprint, straightened. */
-  flat: Rgba;
   /** The outline seems to lie on part of a bigger ship's blueprint. */
   larger: boolean;
 }
@@ -96,7 +94,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
       slots[x.slot] = x.part;
       runnerUp[x.slot] = x.runnerUp;
     }
-    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info }, flat: r.flat } });
+    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info } } });
   };
 
   const read = async (photo: Rgba, corners: Point[], first: boolean, snap: boolean) => {
@@ -123,11 +121,11 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     const got = await scan.look(grab).catch(() => null);
     if (mine !== turn.current || !got) return null;
     if (!('photo' in got)) return got;
-    const { photo, flat, corners, placed, settled } = got;
+    const { photo, corners, placed, settled } = got;
     // Two long pulses: many phones' motors barely start within a short one.
     const info = liveInfo(settled, true, navigator.vibrate?.([90, 60, 90]) ?? null), none: Marks = { energy: null, initiative: null }, since = performance.now();
     turn.current++;
-    show({ readings: settled, corners, flat, marks: none, larger: false }, photo, placed, true, settled, info);
+    show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
     logTiming(info, since);
     // What takes longer than anyone should wait for is added to the review when it is there: the marks,
     // which can show it's another species' board, then the outline lined up and a closer look all round.
@@ -142,7 +140,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
       c.ask('checker', 'marks', { photo, board, outlines: [corners, placed], shipType }).then((marks) => add({ marks })),
       c.ask('aligner', 'finish', { photo, board, corners, held: placed, bigger, shipType }),
     ])
-      .then(([, m]) => add({ marks: m.marks, flat: m.flat, larger: m.larger }, m.corners))
+      .then(([, m]) => add({ marks: m.marks, larger: m.larger }, m.corners))
       .catch(() => {});
     return null;
   };
@@ -175,7 +173,6 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     photo: (photo: Rgba, corners: Point[] | null) =>
       corners ? void read(photo, corners, true, true) : setStage({ at: 'corners', photo, corners: middleOf(photo, board), snap: true, note: 'Drag the corners so the lines sit on the slot edges.' }),
     confirmCorners: (photo: Rgba, corners: Point[], snap = false) => void read(photo, corners, false, snap),
-    adjust: () => setStage((s) => (s?.at === 'review' ? { at: 'corners', photo: s.photo, corners: s.corners, note: 'Drag the corners so the lines sit on the slot edges.' } : s)),
     seen: (slot: number) => inDraft((d) => ({ ...d, unsure: d.unsure.filter((x) => x !== slot) })),
     setSpecies: (species: string | null) => inDraft((d) => ({ ...d, species })),
     setPart: (slot: number, part: string | null) => inDraft((d) => ({ ...d, slots: d.slots.map((p, i) => (i === slot ? part : p)) })),

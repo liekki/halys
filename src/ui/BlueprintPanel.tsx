@@ -173,8 +173,6 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
             scan.close();
           }}
           onCancel={() => (setSel(null), scan.close())}
-          onAdjust={() => (setSel(null), scan.adjust())}
-          onRetake={() => (setSel(null), scan.start())}
         />
       )}
       {scan.stage &&

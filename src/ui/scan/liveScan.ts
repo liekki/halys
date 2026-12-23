@@ -19,7 +19,6 @@ export interface Seen {
 }
 export interface Finished {
   photo: Rgba;
-  flat: Rgba;
   corners: Point[];
   placed: Point[];
   settled: SlotReading[];
@@ -95,8 +94,8 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], candidates: 
           check = null; // look again at the next frame
           return { settled: now.sure, maybe: [], larger: true };
         }
-        const corners = moved(g.corners), { photo, flat } = await crew.ask('reader', 'keep', { board, corners });
-        return { photo, flat, corners, placed: g.corners, settled };
+        const photo = await crew.ask('reader', 'keep', null);
+        return { photo, corners: moved(g.corners), placed: g.corners, settled };
       }
       return { settled: now.sure, maybe: believe(latest).sure.filter((r) => !now.sure.some((s) => s.slot === r.slot)), larger: false };
     },
