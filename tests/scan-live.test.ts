@@ -8,6 +8,7 @@ import { checkSpecies } from '../src/scan/species';
 import { washedOut } from '../src/scan/model';
 import { speciesVotes } from '../src/scan/strip';
 import { votes, withSettled } from '../src/scan/live';
+import { follower } from '../src/scan/motion';
 import type { Crew } from '../src/ui/scan/crew';
 import { liveScan } from '../src/ui/scan/liveScan';
 import type { SlotReading } from '../src/scan/recognise';
@@ -39,6 +40,14 @@ describe('settling', () => {
   });
   it('settles an empty slot as fast as a part', () => {
     expect(after([[r(0, null)], [r(0, null)], [r(0, null)]])).toEqual([[0, null]]);
+  });
+  it('counts only frames where the picture was in the same place, as elsewhere a slot shows its neighbour', () => {
+    const v = votes(), add = (part: string, at: number, x: number) => v.add([r(0, part)], at, [x, 0]);
+    [0, 300, 600].forEach((t) => add('hull', t, 0));
+    v.add([], 900, [1, 0]);
+    expect([v.settled(), v.latest()]).toEqual([[], []]);
+    v.add([], 1200, [0.2, 0]);
+    expect(v.settled().map((x) => x.part)).toEqual(['hull']);
   });
   it('goes by the latest sure frames, so what was seen while aiming holds nothing back', () => {
     const hull = Array.from({ length: 3 }, () => [r(0, 'hull')]), ion = (n: number) => Array.from({ length: n }, () => [r(0, 'ion_cannon')]);
@@ -102,7 +111,7 @@ describe('a bigger ship under the outline', () => {
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     const board = { slots: [{ slot: 0, x: 0, y: 0 }], w: 1, h: 1 }, larger = [true, false, true, false, false, false];
     let asked = 0;
-    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], ms: 1 }), ship: () => ({ wrong: larger[asked++], strip: { species: null, ship: null, guess: null } }), keep: () => 'p', align: () => [] };
+    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], at: [0, 0], ms: 1 }), ship: () => ({ wrong: larger[asked++], place: 'on', strip: { species: null, ship: null, guess: null } }), keep: () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 }), align: () => [] };
     const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
     const scan = liveScan(fake, board, [board], 'interceptor', [[null, 'hull']], (r) => ({ sure: r, complete: r.length === 1 }));
     let got: Awaited<ReturnType<typeof scan.look>> = null;
@@ -116,10 +125,46 @@ describe('a bigger ship under the outline', () => {
   });
 });
 
+it('never finishes with the outline beside the ship, and looks longer when its place cannot be told', async () => {
+  const run = async (places: ('on' | 'beside' | null)[]) => {
+    let now = 0, asked = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now), told: string[] = [], pic = () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 });
+    const answers = { frame: () => ({ readings: [r(0, 'hull')], at: [0, 0], ms: 1 }), ship: () => ({ wrong: false, place: places[Math.min(asked++, places.length - 1)], strip: { species: null, ship: null, guess: null } }), keep: pic, align: () => [] };
+    const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
+    const scan = liveScan(fake, { slots: [{ slot: 0, x: 0, y: 0 }], w: 1, h: 1 }, [], 'interceptor', [['hull']], (x) => ({ sure: x, complete: x.length === 1 }));
+    for (let i = 0; i < 30; i++) {
+      now += 150;
+      const got = await scan.look(async () => ({ frame: pic(), corners: [[0, 0], [1, 0], [1, 1], [0, 1]] }) as never);
+      if (got && 'photo' in got) {
+        clock.mockRestore();
+        return { asked, told };
+      }
+      if (got?.wrong) told.push(...Object.keys(got.wrong));
+    }
+    clock.mockRestore();
+    return null;
+  };
+  expect(await run(['on'])).toEqual({ asked: 1, told: [] });
+  expect(await run(['beside'])).toBe(null);
+  expect((await run(['beside', 'on']))?.told).toContain('beside');
+  expect(await run([null])).toEqual({ asked: 3, told: [] });
+});
+
+it('follows the picture as the phone moves', () => {
+  const blob = (x: number, y: number) => Math.sin(x / 31) * 60 + Math.cos(y / 23 + x / 57) * 50 + Math.sin((x * y) / 9000) * 40 + 120;
+  const at = (dx: number, dy: number) => ({ width: 360, height: 640, data: Uint8ClampedArray.from({ length: 360 * 640 * 4 }, (_, i) => blob(((i >> 2) % 360) + dx, Math.floor((i >> 2) / 360) + dy)) });
+  const follow = follower();
+  let p = follow(at(0, 0));
+  for (const x of [20, 40, 60, 80]) p = follow(at(x, x / 4));
+  expect(Math.hypot(p[0] + 80, p[1] + 20)).toBeLessThan(8);
+  p = follow(at(0, 0));
+  expect(Math.hypot(...p)).toBeLessThan(8);
+});
+
 it("asks for another outline when the strip names a species whose slots lie otherwise", async () => {
   const corners = [[0, 0], [1, 0], [1, 1], [0, 1]], look = async (chosen: string, named: string, ship: 'interceptor' | 'starbase') => {
     const board = boardOf(layoutOf(chosen, ship)), strip = { species: named, ship, guess: { species: named, chance: 1 } };
-    const answers = { frame: () => ({ readings: board.slots.map(({ slot }) => r(slot, null, slot > 0)), ms: 1 }), ship: () => ({ wrong: false, strip }), align: () => corners };
+    const answers = { frame: () => ({ readings: board.slots.map(({ slot }) => r(slot, null, slot > 0)), at: [0, 0], ms: 1 }), ship: () => ({ wrong: false, place: 'on', strip }), align: () => corners };
     const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
     const scan = liveScan(fake, board, [], ship, board.slots.map(() => [null]), (x) => ({ sure: x.filter((y) => y.sure), complete: false }));
     for (let i = 0; i < 12; i++) {

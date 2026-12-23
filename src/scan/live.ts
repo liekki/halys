@@ -12,23 +12,28 @@ const RECENT = 4;
 const AGREE = 3, SPAN = 400;
 /** Two readings do when both are at least this sure. */
 const VERY_SURE = 0.9, SPAN_TWO = 200;
+/** Readings count together only while the picture stays within this many slots: further off, a slot shows its neighbour's part. */
+const STAYED = 0.4;
+export const samePlace = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= STAYED;
 
 export interface Votes {
-  add: (readings: SlotReading[], at: number) => void;
+  /** `place`: where the picture was, in slots. */
+  add: (readings: SlotReading[], at: number, place?: Point) => void;
   settled: () => SlotReading[];
   /** Each slot's last sure reading of the latest few frames, settled or not. */
   latest: () => SlotReading[];
 }
 
 export function votes(): Votes {
-  let kept: { at: number; readings: SlotReading[] }[] = [];
+  let kept: { at: number; readings: SlotReading[]; place: Point }[] = [];
+  const here = () => kept.filter((f) => samePlace(f.place, kept[kept.length - 1].place));
   return {
-    add: (readings, at) => {
-      kept = [...kept, { at, readings }].slice(-KEPT);
+    add: (readings, at, place = [0, 0]) => {
+      kept = [...kept, { at, readings, place }].slice(-KEPT);
     },
     settled: () => {
       const bySlot = new Map<number, { at: number; r: SlotReading }[]>();
-      for (const { at, readings } of kept) for (const r of readings) if (r.sure) bySlot.set(r.slot, [...(bySlot.get(r.slot) ?? []), { at, r }]);
+      for (const { at, readings } of here()) for (const r of readings) if (r.sure) bySlot.set(r.slot, [...(bySlot.get(r.slot) ?? []), { at, r }]);
       return [...bySlot.values()].flatMap((v) => {
         // Only the latest run counts: what was seen while still aiming shouldn't hold a slot back.
         const last = v[v.length - 1], from = v.findLastIndex((x) => x.r.part !== last.r.part) + 1;
@@ -36,7 +41,7 @@ export function votes(): Votes {
         return (run.length >= AGREE && span >= SPAN) || (two.length === 2 && span >= SPAN_TWO && two.every((x) => x.r.fit >= VERY_SURE)) ? [last.r] : [];
       });
     },
-    latest: () => [...new Map(kept.slice(-RECENT).flatMap((f) => f.readings).filter((r) => r.sure).map((r) => [r.slot, r])).values()],
+    latest: () => [...new Map(here().slice(-RECENT).flatMap((f) => f.readings).filter((r) => r.sure).map((r) => [r.slot, r])).values()],
   };
 }
 

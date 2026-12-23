@@ -6,9 +6,10 @@ import { cornersOf, homography, type Board, type Point, type Rgba } from './geom
 import { onLarger } from './larger';
 import { readFrame } from './live';
 import { onFrame, readMarks, type Marks } from './marks';
+import { follower } from './motion';
 import { classify, readModel, readWithModel, type Model } from './model';
 import { readSlots, type Reader } from './read';
-import { readStrip, type Strip } from './strip';
+import { placeOf, readStrip, type Strip } from './strip';
 import { recognise, type References, type SlotReading } from './recognise';
 import { readTiles, type TilesFile } from './references';
 
@@ -23,7 +24,7 @@ export interface Jobs {
   /** What to read with; the models are used when there are any. Sent once, before anything else. */
   setup: { ask: { tiles: TilesFile | null; model: ArrayBuffer | null; species: ArrayBuffer | null }; answer: null };
   /** Reads the `wanted` slots of a live frame, each by the outline that makes it surest. */
-  frame: { ask: { frame: Frame; board: Board; outlines: Point[][]; wanted: number[]; candidates: (string | null)[][] }; answer: { readings: SlotReading[]; ms: number } };
+  frame: { ask: { frame: Frame; board: Board; outlines: Point[][]; wanted: number[]; candidates: (string | null)[][] }; answer: { readings: SlotReading[]; /** Where the picture is, in frame pixels: only good for comparing with other frames'. */ at: Point; ms: number } };
   /** The last live frame. */
   keep: { ask: null; answer: Rgba };
   /** The outline moved onto the printed frame. */
@@ -39,6 +40,8 @@ export interface Jobs {
 }
 export interface ShipCheck {
   wrong: boolean;
+  /** Whether the outline lies on the ship or beside it; null = can't tell. */
+  place: 'on' | 'beside' | null;
   strip: Strip;
 }
 export interface PhotoReading {
@@ -52,6 +55,7 @@ export type Job = { [K in keyof Jobs]: { id: number; job: K; ask: Jobs[K]['ask']
 export type Answer = { id: number; answer: unknown } | { id: number; error: string };
 
 let refs: References | null = null, model: Model | null = null, strips: Model | null = null, last: Rgba | null = null, canvas: OffscreenCanvas | null = null;
+const follow = follower();
 
 function pixels(f: Frame): Rgba {
   if (!('bitmap' in f)) return f;
@@ -85,7 +89,7 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
     case 'frame': {
       const began = performance.now(), { board, outlines, wanted, candidates } = j.ask;
       last = pixels(j.ask.frame);
-      return { readings: readFrame(last, board, outlines, wanted, candidates, reader()), ms: Math.round(performance.now() - began) };
+      return { readings: readFrame(last, board, outlines, wanted, candidates, reader()), at: follow(last), ms: Math.round(performance.now() - began) };
     }
     case 'keep':
       if (!last) throw new Error('No picture was kept.');
@@ -94,7 +98,10 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
       return align(pixels(j.ask.frame), j.ask.board, j.ask.corners);
     case 'ship': {
       const { board, outlines, bigger, shipType } = j.ask, photo = pixels(j.ask.frame), strip = stripOf(photo, board, outlines);
-      return { wrong: strip.ship ? strip.ship !== shipType : isLarger(photo, board, outlines, bigger), strip };
+      if (strip.ship && strip.ship !== shipType) return { wrong: true, place: null, strip };
+      // Without the strip's model there is nothing to tell the place by.
+      const place = strips ? placeOf(photo, placedBy(board, outlines), shipType, strips) : 'on';
+      return { wrong: !strip.ship && place !== 'beside' && isLarger(photo, board, outlines, bigger), place, strip };
     }
     case 'marks':
       return marksOf(j.ask.photo, j.ask.board, j.ask.outlines, j.ask.shipType, stripOf(j.ask.photo, j.ask.board, j.ask.outlines));
