@@ -82,8 +82,8 @@ the part in each slot, and `species.model` tells the species and ship from the s
 blueprint. Both are in `public/scan/` and are trained by the scripts in `ml/`.
 
 `npm run tiles` adds tile measurements, which some of the scanner's tests need and which read the parts
-if there is no model. It needs the tile pictures in `resources/reference/`, which aren't in git. In a git
-worktree, pass the resources folder:
+if there is no model. It assumes the necessary tile pictures can be found in `resources/reference/`, which
+are not included in this repository. In a git worktree, pass the resources folder:
 `npm run tiles -- <path>/resources/reference` and `SAROS_RESOURCES=<path>/resources npm test`.
 
 `npm run dev:phone` serves the app on the local network, to try the scanner on a phone. It uses HTTPS, as
