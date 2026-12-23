@@ -44,4 +44,5 @@ jobs:
           printf '%s\n' "$DOKKU_SSH_KEY" > ~/.ssh/dokku && chmod 600 ~/.ssh/dokku
           printf '%s\n' "$DOKKU_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes"
-          git push "ssh://dokku@$DOKKU_HOST/saros" HEAD:refs/heads/main
+          # Forced, so that a rewritten main deploys too.
+          git push --force "ssh://dokku@$DOKKU_HOST/saros" HEAD:refs/heads/main
