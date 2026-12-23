@@ -46,13 +46,16 @@ button, input, select { font: inherit; color: inherit; }
   padding: 5px 9px; font: 600 10.5px/1 'Oxanium', system-ui; letter-spacing: .04em; color: #fff;
   background: #0b0f16f5; border: 1.5px solid #e9f1fab0; box-shadow: 0 4px 14px #000a;
   opacity: 0; transition: opacity .15s, transform .15s; }
-.fbtn.attacker::after { left: calc(100% + 8px); transform: translate(-3px, -50%); }
+:is(.fbtn.attacker, .fbtn.battles)::after { left: calc(100% + 8px); transform: translate(-3px, -50%); }
 :is(.fbtn.defender, .fbtn.undo)::after { right: calc(100% + 8px); transform: translate(3px, -50%); }
 .fbtn:hover::after, .fbtn:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 @media (hover: none) { .fbtn::after { display: none; } }
 .fbtn.undo svg { width: 17px; height: 17px; }
 .app:has(.scan-review) :is(.fbtn.undo, .undo-here) { display: none; } /* undo could discard the scan */
 .fbtn.flat { position: relative; } .fbtn.flat::after { display: none; }
+
+.fbtn.battles svg { width: 15px; height: 15px; }
+.app:has(.scan-review) .fbtn.battles { display: none; } /* opening a battle would discard the scan */
 
 /* No WebGL: the fleets as a list of pills */
 .field.flat { overflow: auto; padding: 116px 12px calc(var(--under) + 12px); box-sizing: border-box; }
@@ -324,6 +327,38 @@ button, input, select { font: inherit; color: inherit; }
 .install-steps svg { width: 13px; height: 17px; margin: 0 6px; vertical-align: -3px; }
 .install-actions { display: flex; flex-direction: column; gap: 6px; padding-bottom: env(safe-area-inset-bottom); }
 .install-no { padding: 12px; background: none; border: none; color: #b9c3d6; cursor: pointer; font: 600 13px 'Oxanium', system-ui; }
+
+/* Sharing and saved battles */
+.battle-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.battle-actions .choice { display: flex; align-items: center; justify-content: center; gap: 8px; } .battle-actions svg { width: 16px; height: 16px; }
+.battle-status { margin: 10px 0 0; font-size: 13px; line-height: 1.4; color: #b9c3d6; } .battle-status.bad { color: #ff9a8d; }
+.battle-form { display: flex; gap: 8px; margin: 10px 0 0; }
+.battle-form input, .battle-link { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; height: 44px; padding: 0 10px; background: #151b27; border: 1px solid #2c3850; border-radius: 0; font-size: 16px; /* smaller makes iPhones zoom in */ }
+.battle-link { margin-top: 10px; }
+.battle-form button, .battle-update { flex: none; min-height: 44px; padding: 0 16px; background: #24507a; border: 1.5px solid #e9f1fa; cursor: pointer; font: 600 13px 'Oxanium', system-ui; color: #fff; }
+.battle-form button:disabled { opacity: .45; cursor: default; }
+.battle-update { width: 100%; margin-top: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battle-list { list-style: none; margin: 0; padding: 0; }
+.battle-list > li { border-bottom: 1px solid #e9f1fa20; }
+.battle-row { display: flex; align-items: stretch; }
+.battle-open { flex: 1; min-width: 0; padding: 10px 0; background: none; border: 0; text-align: left; cursor: pointer; }
+.battle-open:disabled { cursor: default; opacity: .6; }
+.battle-open b { display: block; overflow-wrap: anywhere; font: 600 14px/1.25 'Oxanium', system-ui; color: #fff; }
+.battle-open span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.35; color: #b9c3d6; } .battle-open small { display: block; margin-top: 3px; font-size: 11px; color: #7d8fb0; }
+.battle-more { flex: none; width: 44px; margin-right: -12px; background: none; border: 0; cursor: pointer; font-size: 20px; line-height: 1; color: #b9c3d6; }
+.battle-menu { display: flex; gap: 20px; padding-bottom: 6px; }
+.battle-menu button { min-height: 40px; padding: 0; background: none; border: 0; cursor: pointer; font: 600 13px 'Oxanium', system-ui; color: #8fd0ff; } .battle-menu .danger { color: #ff7a6b; }
+.battle-list .battle-form { margin: 0 0 12px; }
+:is(.battle-form button, .battle-update, .battle-more, .battle-menu button):focus-visible, .battle-open:focus-visible { outline: 1px dashed #ffd34d; }
+.battles-end { height: env(safe-area-inset-bottom); }
+
+/* What happened on opening a battle: at the bottom of the screen, clear of the battlefield */
+.notice { position: fixed; z-index: 10; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 10px); transform: translateX(-50%); box-sizing: border-box; width: calc(100% - 20px); max-width: 440px; display: flex; align-items: center; gap: 4px; padding: 4px 0 4px 12px;
+  background: #0b0f16; border: 1.5px solid #e9f1fab0; box-shadow: 0 4px 20px #000c; animation: fade .2s; }
+.notice p { flex: 1; margin: 0; padding: 6px 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.35; color: #dbe6f7; }
+.notice button { flex: none; min-width: 44px; min-height: 44px; padding: 0 8px; background: none; border: 0; cursor: pointer; white-space: nowrap; font: 600 13px 'Oxanium', system-ui; color: #ffcf8a; }
+.notice button:focus-visible { outline: 1px dashed currentColor; outline-offset: -4px; }
+.notice svg { display: block; width: 14px; height: 14px; margin: auto; color: #b9c3d6; }
 
 /* ---------- blueprint scanner ---------- */
 .scan-open { margin-left: auto; flex: none; width: 34px; height: 31px; padding: 0; display: grid; place-items: center; color: #fff; cursor: pointer; background: none; border: 1.5px solid #e9f1fa80; }

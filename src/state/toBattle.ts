@@ -1,9 +1,10 @@
 // BattleState -> the solver's input, plus what the UI shows for each group.
 import { computeStats, isShortOfEnergy, toProfile } from '../blueprint/stats';
 import type { Battle, CombatProfile, Side } from '../combat/types';
+import { SPECIES } from '../data/blueprints';
 import { NEUTRALS } from '../data/neutrals';
 import { SHIP_TYPE_NAMES } from '../data/types';
-import { groupsOf, sideOf, type BattleState, type GroupRef, type PlayerShip, type SideId } from './battle';
+import { groupsOf, sideOf, type BattleState, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from './battle';
 
 export interface GroupInfo {
   ref: GroupRef;
@@ -32,6 +33,9 @@ export function plural(name: string, n: number): string {
   const m = /^(\S+)(.*)$/.exec(name)!;
   return (PLURAL[m[1]] ?? m[1] + 's') + m[2];
 }
+
+/** Who a fleet belongs to: a species, or "Neutrals". */
+export const fleetName = (sd: PlayerSide | NeutralSide) => (sd.kind === 'neutral' ? 'Neutrals' : SPECIES.find((x) => x.id === sd.species)!.name);
 
 export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
   const sd = sideOf(s, side);

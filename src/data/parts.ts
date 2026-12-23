@@ -100,3 +100,6 @@ export function getPart(id: string): ShipPart {
   if (!p) throw new Error(`Unknown ship part: ${id}`);
   return p;
 }
+
+/** The parts that may be placed outside the grid, at most one per ship. */
+export const OUTSIDE_PARTS = ['muon_source'];

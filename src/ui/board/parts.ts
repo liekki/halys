@@ -52,9 +52,6 @@ export function pickerOrder(template: BlueprintTemplate, current: string | null,
     .map(([p]) => p.id);
 }
 
-/** Parts that may go outside the grid. */
-export const OUTSIDE_PARTS = ['muon_source'];
-
 export interface DiceView {
   color: string;
   dmg: number;

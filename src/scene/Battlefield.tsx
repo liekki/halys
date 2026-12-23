@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
-import { NoPower, Plus, Undo } from '../ui/board/Icons';
+import { Bookmark, NoPower, Plus, Undo } from '../ui/board/Icons';
 import type { Look } from './looks';
 import { loadScene } from './lazy';
 import type { FleetSpec, Stage, StageLayout } from './stage';
@@ -20,6 +20,8 @@ interface Props {
   onAdd: (side: SideId) => void;
   /** Takes back the last change; null when there is none. */
   onUndo: (() => void) | null;
+  /** Opens sharing and saved battles. */
+  onBattles: () => void;
   /** Overlays drawn on the field (the odds bar). */
   children?: ReactNode;
 }
@@ -64,7 +66,7 @@ function buttonPlaces(view: View, safeTop: number) {
   return { attacker, defender };
 }
 
-export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onUndo, children }: Props) {
+export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onUndo, onBattles, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -199,6 +201,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
             );
           })}
           {onUndo && <UndoButton className="flat" onUndo={onUndo} />}
+          <BattlesButton className="flat" onOpen={onBattles} />
         </div>
       </div>
     );
@@ -247,6 +250,8 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
           <AddButton side="defender" style={places.defender} onAdd={onAdd} />
           {/* Opposite the lower fleet's +. */}
           {onUndo && <UndoButton style={{ right: places.attacker.left, top: places.attacker.top }} onUndo={onUndo} />}
+          {/* Opposite the upper fleet's +. */}
+          <BattlesButton style={{ left: places.defender.right, top: places.defender.top }} onOpen={onBattles} />
         </>
       )}
       {children}
@@ -308,6 +313,14 @@ const UndoButton = ({ className = '', style, onUndo }: { className?: string; sty
   <button className={'fbtn undo ' + className} data-tip="Undo" style={style} aria-label="Undo the last change" onClick={onUndo}>
     <span className="fbtn-face">
       <Undo />
+    </span>
+  </button>
+);
+
+const BattlesButton = ({ className = '', style, onOpen }: { className?: string; style?: React.CSSProperties; onOpen: () => void }) => (
+  <button className={'fbtn battles ' + className} data-tip="Battles" style={style} aria-label="Share, save and open battles" onClick={onOpen}>
+    <span className="fbtn-face">
+      <Bookmark />
     </span>
   </button>
 );

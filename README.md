@@ -22,6 +22,8 @@ offline.
 - **Fight a battle:** put two fleets against each other, or attack Ancients, Guardians and the GCDS.
 - **See the odds:** each side's chance to win, and which ships are likely to survive. The part picker
   shows how much your odds would change with each part fitted.
+- **Save and share battles:** keep several on your device, or send someone a link that opens the same battle.
+  The battle is in the link itself and is never sent to the server.
 - **Scan a blueprint:** point your camera at a real blueprint, and an ML model running locally on your phone
   (or other device) detects it and reads its configuration. **Nothing you scan leaves your device**, so your
   pictures are never used to train the model.

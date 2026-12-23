@@ -1,22 +1,37 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Battlefield } from '../scene/Battlefield';
 import { fleetLooks } from '../scene/looks';
-import { SPECIES } from '../data/blueprints';
-import { countOf, loadBattle, openGroup, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
 import { lastStep, newHistory, reduceHistory } from '../state/history';
-import { groupInfos, toBattle } from '../state/toBattle';
+import { countOf, defaultBattle, loadBattle, openGroup, sameRef, STORAGE_KEY, type BattleState, type GroupRef, type PlayerShip, type SideId } from '../state/battle';
+import { decodeBattle, encodeBattle } from '../state/battleCode';
+import { goBack, openOver, type Opened, type Saved } from '../state/savedBattles';
+import { fleetName, groupInfos, toBattle } from '../state/toBattle';
 import { AddSheet } from './AddSheet';
+import { BattlesSheet } from './BattlesSheet';
 import { BlueprintPanel } from './BlueprintPanel';
 import { InstallSheet } from './InstallSheet';
 import { installOffer, showInstallDialog, useInstallDeclined, useInstallWay } from './install';
 import { NeutralCard } from './NeutralCard';
+import { Notice } from './Notice';
 import { OddsBar } from './OddsBar';
 import { OddsSheet } from './OddsSheet';
+import { codeIn, PROBLEM } from './share';
 import { SideSheet } from './SideSheet';
 import { applyUpdate, useUpdateReady } from './update';
+import { changeSaved } from './useSaved';
 import { useSolver } from './useSolver';
 
-type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId; /** Steps made before it opened. */ since: number } | { kind: 'install' } | null;
+type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId; /** Steps made before it opened. */ since: number } | { kind: 'install' } | { kind: 'battles' } | null;
+
+interface NoticeState {
+  text: string;
+  /** The battle it is about: at the next edit it goes. */
+  on: BattleState;
+  /** What opening it did to the saved battles, for undoing that. */
+  back?: Opened;
+}
+
+const STARTING = encodeBattle(defaultBattle());
 
 /** Pause before offering to install, so the battle is seen first. */
 const ASK_AFTER = 1000;
@@ -30,10 +45,73 @@ export default function App() {
   const updateReady = useUpdateReady();
   const asked = useRef(false);
   const [sheet, setSheet] = useState<SheetState>(null);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+  /** How many battles were opened over another: a new one starts with its panel afresh. */
+  const [openings, setOpenings] = useState(0);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // No room: the battle stays open, but isn't there next time.
+    }
   }, [state]);
+
+  /** Puts another battle in place of the open one, with its blueprints as if just opened. */
+  const replace = useCallback((battle: BattleState) => {
+    dispatch({ type: 'replace', battle });
+    setSelected(null);
+    setSheet(null);
+    setOpenings((n) => n + 1);
+  }, []);
+
+  /** Opens a saved battle, or a link's when `saved` is null. The open one is kept first: if it can't be, nothing opens. */
+  const open = useCallback(
+    (code: string, saved: Saved | null) => {
+      const read = decodeBattle(code);
+      if ('problem' in read) {
+        setNotice({ text: `${PROBLEM[read.problem]} Your battle hasn’t been changed.`, on: state });
+        return;
+      }
+      let opened: Opened | null = null;
+      const current = encodeBattle(state), next = encodeBattle(read.battle);
+      const ok = changeSaved((s) => {
+        const o = openOver(s, current, next, saved, STARTING, Date.now());
+        opened = o.opened;
+        return o.store;
+      });
+      // Without storage there may still be nothing to lose.
+      const done = opened as Opened | null;
+      if (!ok && (!done || done.kept)) {
+        setSheet(null);
+        setNotice({ text: 'This browser has no room to keep your battle, so the other one wasn’t opened. Delete a saved battle and try again.', on: state });
+        return;
+      }
+      const what = saved ? `Opened “${saved.name}”.` : 'Opened a shared battle.';
+      setNotice({
+        text: done?.kept ? `${what} Yours is saved as “${done.kept.name}”.` : what,
+        on: current === next ? state : read.battle,
+        back: done && current !== next ? done : undefined,
+      });
+      if (current === next) setSheet(null);
+      else replace(read.battle);
+    },
+    [state, replace],
+  );
+
+  // A battle in the address, on arrival or when a link is opened in this tab. Before painting, so that one's own doesn't flash by.
+  useLayoutEffect(() => {
+    const arrive = () => {
+      if (!location.hash.startsWith('#b=')) return;
+      const code = codeIn(location.hash);
+      window.history.replaceState(window.history.state, '', location.pathname + location.search);
+      asked.current = true; // the shared battle comes first: no offer to install on this visit
+      open(code ?? '', null);
+    };
+    arrive();
+    addEventListener('hashchange', arrive);
+    return () => removeEventListener('hashchange', arrive);
+  }, [open]);
 
   // Offer to install soon after opening, when nothing else is open.
   useEffect(() => {
@@ -64,9 +142,15 @@ export default function App() {
   /** Takes back the last change and opens the group it changed. Not during a scan, which that could discard. */
   const undo = useCallback(() => {
     if (!step || document.querySelector('.scan-full, .scan-review')) return;
+    // Right after opening a battle, the saved ones go back to how they were too.
+    if (notice?.back && notice.on === state) {
+      const { back } = notice;
+      changeSaved((s) => goBack(s, back));
+      setOpenings((n) => n + 1);
+    }
     dispatch({ type: 'undo', open: sel });
     setSelected(step.ref ?? sel);
-  }, [step, sel]);
+  }, [step, sel, notice, state]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -82,8 +166,7 @@ export default function App() {
 
   const looks = fleetLooks(state.attacker.species, state.defender.kind === 'neutral' ? null : state.defender.species);
   const colors = { attacker: looks.attacker.glow, defender: looks.defender.glow };
-  const nameOf = (sd: PlayerSide | NeutralSide) => (sd.kind === 'neutral' ? 'Neutrals' : SPECIES.find((x) => x.id === sd.species)!.name);
-  const names = { attacker: nameOf(state.attacker), defender: nameOf(state.defender) };
+  const names = { attacker: fleetName(state.attacker), defender: fleetName(state.defender) };
   const groups = useMemo(() => ({ attacker: groupInfos(state, 'attacker'), defender: groupInfos(state, 'defender') }), [state]);
   const built = useMemo(() => toBattle(state), [state]);
   const { status, last } = useSolver(built);
@@ -99,6 +182,7 @@ export default function App() {
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
         onUndo={step ? undo : null}
+        onBattles={() => setSheet({ kind: 'battles' })}
       >
         <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s, since: history.made })}
           onInstall={offer === 'button' ? () => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })) : null}
@@ -106,7 +190,7 @@ export default function App() {
       </Battlefield>
       <section id="editor">
         {side.kind === 'player' && (
-          <BlueprintPanel key={sel.side + sel.key + side.species} state={state} refG={sel} bp={side.blueprints[sel.key as PlayerShip]!} dispatch={dispatch} />
+          <BlueprintPanel key={openings + sel.side + sel.key + side.species} state={state} refG={sel} bp={side.blueprints[sel.key as PlayerShip]!} dispatch={dispatch} />
         )}
         {side.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
       </section>
@@ -126,6 +210,14 @@ export default function App() {
       )}
       {sheet?.kind === 'install' && install && <InstallSheet way={install} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'side' && <SideSheet state={state} side={sheet.side} dispatch={dispatch} onUndo={step && step.n > sheet.since ? undo : null} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'battles' && <BattlesSheet state={state} onOpen={open} onClose={() => setSheet(null)} />}
+      {notice?.on === state && (
+        <Notice
+          text={notice.text}
+          onBack={notice.back ? undo : null}
+          onClose={() => setNotice(null)}
+        />
+      )}
     </div>
   );
 }

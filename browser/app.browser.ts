@@ -49,6 +49,36 @@ test('a battle that cannot be opened leads to a way out, and is kept', async ({ 
   expect(await page.evaluate((key) => localStorage.getItem(key + '/set-aside'), SAVE)).toBe('bad save');
 });
 
+const LINK = '/#b=1-7-ply16.i3.c1pchupcnsecndOmu-pte00.d2.s4-vy';
+const lowerFleet = (page: Page) => page.locator('.odds-side.a .who');
+
+for (const back of ['Go back', 'Undo the last change'])
+  test(`a shared battle opens over one's own, and "${back}" returns it`, async ({ page }) => {
+    await page.goto('/');
+    await slot(page, 'Ion Cannon').first().click();
+    await page.getByRole('button', { name: 'EMPTY SLOT' }).click();
+    const empty = await slot(page, 'empty').count();
+    // Another page first: a new # alone doesn't load the app again.
+    await page.goto('about:blank');
+    await page.goto(LINK);
+    await expect(lowerFleet(page)).toContainText('Lyra');
+    await expect(page.locator('.notice')).toContainText('Yours is saved as “Before shared link”');
+    expect(new URL(page.url()).hash).toBe('');
+
+    await page.getByRole('button', { name: back }).click();
+    await expect(lowerFleet(page)).toContainText('Orion');
+    await expect(slot(page, 'empty')).toHaveCount(empty);
+    await expect(page.locator('.notice')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Share, save and open battles' }).click();
+    await expect(page.getByText('None yet.')).toBeVisible();
+  });
+
+test('a damaged link leaves the battle alone', async ({ page }) => {
+  await page.goto(LINK.slice(0, -5));
+  await expect(page.locator('.notice')).toContainText('damaged or incomplete');
+  await expect(lowerFleet(page)).toContainText('Orion');
+});
+
 test('works without the 3D scene', async ({ page }) => {
   await page.route('**/assets/scene-*.js', (route) => route.abort());
   await page.goto('/');

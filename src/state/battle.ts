@@ -3,7 +3,7 @@
 import { newBlueprint, validate } from '../blueprint/stats';
 import { SPECIES, TEMPLATES, templateFor } from '../data/blueprints';
 import { NEUTRALS } from '../data/neutrals';
-import { PART_BY_ID } from '../data/parts';
+import { OUTSIDE_PARTS, PART_BY_ID } from '../data/parts';
 import type { Blueprint, Expansion, ShipType } from '../data/types';
 
 export type PlayerShip = ShipType;
@@ -60,6 +60,9 @@ export const MAX_COUNT: Record<string, number> = {
   gcds: 1,
   gcds_adv: 1,
 };
+
+/** Lyra's Colony Ships. */
+export const MAX_REROLLS = 6;
 
 export function shipTypesOf(species: string): PlayerShip[] {
   return SHIP_ORDER.filter((t) => TEMPLATES.some((x) => x.species === species && x.shipType === t));
@@ -298,7 +301,7 @@ export function reduce(s: BattleState, a: Action): BattleState {
       };
     case 'setSideOption':
       return withPlayer(s, a.side, (sd) =>
-        a.option === 'rerolls' ? { ...sd, rerolls: Math.max(0, Math.min(6, Math.round(a.value))) } : { ...sd, antimatterSplitter: a.value },
+        a.option === 'rerolls' ? { ...sd, rerolls: Math.max(0, Math.min(MAX_REROLLS, Math.round(a.value))) } : { ...sd, antimatterSplitter: a.value },
       );
     case 'setExpansion':
       return { ...s, expansions: { ...s.expansions, [a.id]: a.on } };
@@ -309,14 +312,65 @@ export function reduce(s: BattleState, a: Action): BattleState {
 
 export const STORAGE_KEY = 'eclipse-calc/v2';
 
-/** Whether a saved side can be used. Blueprints saved before their board was corrected restart from the board. */
-function usable(sd: PlayerSide | NeutralSide): boolean {
-  if (sd.kind === 'neutral') return Array.isArray(sd.groups) && sd.groups.every((g) => NEUTRALS.some((n) => n.id === g.neutralId));
-  if (sd.kind !== 'player' || !SPECIES.some((x) => x.id === sd.species) || typeof sd.counts !== 'object' || typeof sd.blueprints !== 'object') return false;
-  for (const t of Object.keys(sd.counts)) if (!sd.blueprints[t as PlayerShip]) return false;
-  for (const [t, bp] of Object.entries(sd.blueprints) as [PlayerShip, Blueprint][])
-    if (bp && bp.slots.length !== templateFor(sd.species, t)?.slots.length) sd.blueprints[t] = newBlueprint(sd.species, t);
-  return true;
+type Unknown = Record<string, unknown>;
+const isObject = (x: unknown): x is Unknown => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isCount = (n: unknown, max: number): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= max;
+const isPart = (x: unknown): x is string => typeof x === 'string' && Object.hasOwn(PART_BY_ID, x);
+
+/** A side from data that may be anything; null when it can't be used. */
+function checkSide(x: unknown): PlayerSide | NeutralSide | null {
+  if (!isObject(x)) return null;
+  if (x.kind === 'neutral') {
+    if (!Array.isArray(x.groups)) return null;
+    const groups: NeutralSide['groups'] = [];
+    for (const g of x.groups as unknown[]) {
+      if (!isObject(g)) return null;
+      const id = NEUTRALS.find((n) => n.id === g.neutralId)?.id;
+      if (!id || !isCount(g.count, MAX_COUNT[id]) || groups.some((y) => y.neutralId === id)) return null;
+      groups.push({ neutralId: id, count: g.count });
+    }
+    return groups.some((g) => g.count > 0) ? { kind: 'neutral', groups } : null;
+  }
+  const species = SPECIES.find((sp) => sp.id === x.species)?.id;
+  if (x.kind !== 'player' || !species || !isObject(x.counts) || !isObject(x.blueprints)) return null;
+  if (typeof x.antimatterSplitter !== 'boolean' || !isCount(x.rerolls, MAX_REROLLS)) return null;
+  const side: PlayerSide = { ...playerSide(species), antimatterSplitter: x.antimatterSplitter, rerolls: species === 'lyra' ? x.rerolls : 0 };
+  const types = shipTypesOf(species) as string[];
+  if ([...Object.keys(x.counts), ...Object.keys(x.blueprints)].some((t) => !types.includes(t))) return null;
+  for (const t of types as PlayerShip[]) {
+    const count = x.counts[t], bp = x.blueprints[t], fresh = side.blueprints[t]!;
+    if (count !== undefined) {
+      if (!isCount(count, MAX_COUNT[t])) return null;
+      side.counts[t] = count;
+    }
+    if (bp === undefined) continue;
+    if (!isObject(bp) || !Array.isArray(bp.slots) || !Array.isArray(bp.outside)) return null;
+    const slots = bp.slots as unknown[], outside = bp.outside as unknown[];
+    if (!slots.every((p) => p === null || isPart(p)) || outside.length > 1 || !outside.every((p) => isPart(p) && OUTSIDE_PARTS.includes(p))) return null;
+    // Saved before its board was corrected: it restarts from the board.
+    if (slots.length !== fresh.slots.length) continue;
+    side.blueprints[t] = { ...fresh, ...(typeof bp.id === 'string' && { id: bp.id }), slots: slots.slice() as Blueprint['slots'], outside: outside.slice() as string[] };
+  }
+  return Object.values(side.counts).some((n) => n > 0) ? side : null;
+}
+
+/**
+ * A battle from data that may be anything, such as a save or a stranger's link; null when it can't be used. Built
+ * anew from the fields Halys knows, so nothing else gets in. Battles that only break the game's rules pass.
+ */
+export function checkBattle(x: unknown): BattleState | null {
+  if (!isObject(x) || x.version !== 2 || !isObject(x.expansions)) return null;
+  const attacker = checkSide(x.attacker), defender = checkSide(x.defender);
+  if (attacker?.kind !== 'player' || !defender) return null;
+  const { expansions } = defaultBattle();
+  for (const id of Object.keys(expansions) as (keyof Expansions)[]) {
+    const on = x.expansions[id];
+    if (typeof on === 'boolean') expansions[id] = on;
+    else if (on !== undefined) return null;
+  }
+  // The benched fleet is only a convenience: a broken one is dropped, not the whole battle.
+  const benched = checkSide(x.benched);
+  return { version: 2, expansions, attacker, defender, ...(benched && benched.kind !== defender.kind && { benched }) };
 }
 
 /** The group whose blueprint is open: the one picked while it exists, else the first with ships. */
@@ -330,13 +384,7 @@ export function openGroup(s: BattleState, picked: GroupRef | null): GroupRef {
 export function loadBattle(raw: string | null): BattleState {
   if (!raw) return defaultBattle();
   try {
-    const s = JSON.parse(raw) as BattleState;
-    if (s?.version !== 2 || s.attacker?.kind !== 'player' || !s.defender || !s.expansions) return defaultBattle();
-    if (!usable(s.attacker) || !usable(s.defender)) return defaultBattle();
-    // The benched fleet is only a convenience: a broken one is dropped, not the whole battle.
-    if (s.benched && (s.benched.kind === s.defender.kind || !usable(s.benched))) delete s.benched;
-    s.expansions = { ...defaultBattle().expansions, ...s.expansions };
-    return s;
+    return checkBattle(JSON.parse(raw)) ?? defaultBattle();
   } catch {
     return defaultBattle();
   }
