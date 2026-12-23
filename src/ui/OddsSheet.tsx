@@ -1,8 +1,6 @@
 // Details behind the odds bar: the ships left after combat by who wins, initiative, and the margin if the odds are an estimate.
-import { useState } from 'react';
 import type { BattleResult } from '../combat/types';
 import type { Look } from '../scene/looks';
-import { canDrawShips } from '../scene/thumbnails';
 import type { SideId } from '../state/battle';
 import type { BuiltBattle } from '../state/toBattle';
 import { plural } from '../state/toBattle';
@@ -10,6 +8,7 @@ import { GitHub } from './board/Icons';
 import { pct } from './OddsBar';
 import { Sheet } from './Sheet';
 import { ShipIcon } from './ShipPicture';
+import { useShipPictures } from './shipPictures';
 
 interface Props {
   result: BattleResult;
@@ -20,7 +19,7 @@ interface Props {
 }
 
 export function OddsSheet({ result, ms, built, looks, onClose }: Props) {
-  const [pictures] = useState(canDrawShips);
+  const pictures = useShipPictures();
   // None so rare that they'd read 0.00%.
   const top = result.outcomes.filter((o) => o.probability >= 0.00005).slice(0, 12);
   const approx = result.approximate;

@@ -1,7 +1,7 @@
 // The sector tile the battle takes place on: a hex printed behind the fleets in the player board's style
 // (off-white double frame, blue fill, faint grid and rings). It lies on the battle plane, seen as the ships are.
 import * as THREE from 'three';
-import { sectorTile, type Tile, type View } from './camera';
+import { sectorTile, type Tile, type View } from './tile';
 import { Planet } from './planet';
 
 /** Radius of the tile's inner frame, in hex radii. */

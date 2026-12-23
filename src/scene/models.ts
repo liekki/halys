@@ -1,7 +1,7 @@
 // Ship models, all built in code: the ships in ships/, the GCDS in gcds.ts, the Orbital here. Each comes
 // centred and scaled to its length.
 import * as THREE from 'three';
-import { ELEVATION } from './camera';
+import { ELEVATION } from './tile';
 import type { Reach } from './formation';
 import { buildGcds } from './gcds';
 import { SHIPS } from './ships';

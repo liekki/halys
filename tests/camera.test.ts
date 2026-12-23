@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { frame, sectorTile, slantAt, type View } from '../src/scene/camera';
+import { frame } from '../src/scene/camera';
+import { sectorTile, slantAt, type View } from '../src/scene/tile';
 import { layoutFleet } from '../src/scene/formation';
 import { loadModel, MODELS, PLUME, type ModelProto } from '../src/scene/models';
 

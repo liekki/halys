@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { sectorTile } from '../src/scene/camera';
+import { sectorTile } from '../src/scene/tile';
 import { pct } from '../src/ui/OddsBar';
 
 it.each([

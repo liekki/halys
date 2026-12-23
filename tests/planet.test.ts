@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
-import { FOV, frame, sectorTile } from '../src/scene/camera';
+import { frame } from '../src/scene/camera';
+import { FOV, sectorTile } from '../src/scene/tile';
 import { drawPlanet, Planet, REACH } from '../src/scene/planet';
 
 // No canvas here: the globe's surface is painted on nothing.

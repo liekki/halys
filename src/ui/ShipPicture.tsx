@@ -1,14 +1,14 @@
 // Still pictures of one ship in its fleet's colour. Decorative: the text beside them names the ship.
 import { useEffect, useState } from 'react';
+import { loadScene, THUMB } from '../scene/lazy';
 import type { Look } from '../scene/looks';
-import { shipThumbnail, THUMB } from '../scene/thumbnails';
 
 /** Null until it is drawn. */
 function usePicture(model: string, look: Look, icon: boolean) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    shipThumbnail(model, look, icon).then(
+    loadScene().then((s) => s.shipThumbnail(model, look, icon)).then(
       (url) => live && setSrc(url),
       (err) => console.warn(`No picture of ${model}.`, err),
     );

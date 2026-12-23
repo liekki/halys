@@ -2,11 +2,11 @@
 // picture (for the add sheet), or a square icon (for the odds sheet). Drawn once per model and colour by one small offscreen renderer.
 import * as THREE from 'three';
 import { addRig, aimRig } from './lighting';
+import { THUMB } from './lazy';
 import type { Look } from './looks';
 import { loadModel } from './models';
 
-/** Picture size in CSS px; drawn at twice that. */
-export const THUMB = { w: 160, h: 92 };
+/** Drawn px per CSS px of THUMB. */
 const SCALE = 2;
 const EXPOSURE = 1.15;
 /** Icons of dark hulls are lit up to this much more, or they'd be lost at their size. */

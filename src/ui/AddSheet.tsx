@@ -1,15 +1,15 @@
 // Add a ship type (player side) or a neutral (neutral defender) to a fleet.
-import { useState, type Dispatch } from 'react';
+import type { Dispatch } from 'react';
 import { newBlueprint, toProfile } from '../blueprint/stats';
 import { NEUTRALS } from '../data/neutrals';
 import { SHIP_TYPE_NAMES, type ShipType } from '../data/types';
 import type { Look } from '../scene/looks';
-import { canDrawShips } from '../scene/thumbnails';
 import { addable, sideOf, type Action, type BattleState, type GroupRef, type SideId } from '../state/battle';
 import { modelOf } from '../state/toBattle';
 import { Tally } from './board/Tally';
 import { Sheet } from './Sheet';
 import { ShipPicture } from './ShipPicture';
+import { useShipPictures } from './shipPictures';
 
 interface Props {
   state: BattleState;
@@ -23,7 +23,7 @@ interface Props {
 
 export function AddSheet({ state, side, look, dispatch, onAdded, onClose }: Props) {
   const sd = sideOf(state, side);
-  const [pictures] = useState(canDrawShips);
+  const pictures = useShipPictures();
   const keys = addable(state, side);
   return (
     <Sheet title="Add ships" onClose={onClose}>

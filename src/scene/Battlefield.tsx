@@ -3,8 +3,9 @@ import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
 import { NoPower, Plus } from '../ui/board/Icons';
 import type { Look } from './looks';
-import { sectorTile, slantAt, type View } from './camera';
-import { Stage, type FleetSpec, type StageLayout } from './stage';
+import { loadScene } from './lazy';
+import type { FleetSpec, Stage, StageLayout } from './stage';
+import { sectorTile, slantAt, type View } from './tile';
 
 export interface FleetProps {
   look: Look;
@@ -65,7 +66,8 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   const field = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
-  const [noGL, setNoGL] = useState(false);
+  /** The 3D scene is loaded after the rest of the app, or can't be: then the fleets are a list. */
+  const [scene, setScene] = useState<'loading' | 'ready' | 'none'>('loading');
   const [size, setSize] = useState<{ W: number; H: number } | null>(null);
   const [layout, setLayout] = useState<StageLayout | null>(null);
   const [hover, setHover] = useState<string | null>(null);
@@ -90,12 +92,18 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   const built = useRef(false);
 
   useEffect(() => {
-    try {
-      stage.current = new Stage(canvas.current!);
-    } catch (err) {
-      console.warn('No WebGL; showing the fleet list instead.', err);
-      setNoGL(true);
-    }
+    let live = true;
+    loadScene()
+      .then(({ Stage }) => {
+        if (!live) return;
+        stage.current = new Stage(canvas.current!);
+        setScene('ready');
+      })
+      .catch((err) => {
+        if (!live) return;
+        console.warn('No WebGL, or the scene could not be loaded; showing the fleet list instead.', err);
+        setScene('none');
+      });
     // Runs after layout, before paint: the fleets re-fit the new size in the same frame.
     const ro = new ResizeObserver(() => {
       const el = field.current;
@@ -106,6 +114,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
     });
     ro.observe(field.current!);
     return () => {
+      live = false;
       ro.disconnect();
       stage.current?.dispose();
       stage.current = null;
@@ -138,7 +147,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
       clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneKey, sized]);
+  }, [sceneKey, sized, scene]);
 
   const selKey = selected ? keyOf(selected) : null;
   useEffect(() => {
@@ -163,9 +172,9 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
 
   const groups = [...attacker.groups, ...defender.groups];
   const W = size?.W ?? 0, H = size?.H ?? 0;
-  const places = layout && buttonPlaces(viewOf(W, H), safeTop());
+  const places = sized && buttonPlaces(viewOf(W, H), safeTop());
 
-  if (noGL) {
+  if (scene === 'none') {
     return (
       <div className="field flat">
         {children}

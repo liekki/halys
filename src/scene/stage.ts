@@ -1,7 +1,8 @@
 // The battlefield's 3D side: one persistent renderer, scene and post chain. `build` swaps the fleets
 // and re-frames; `paint` outlines groups; `pick` maps a point to a group.
 import * as THREE from 'three';
-import { FOV, frame, shipsOf, type View } from './camera';
+import { frame, shipsOf } from './camera';
+import { FOV, type View } from './tile';
 import { layoutFleet } from './formation';
 import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plumeMaterial, rng, type Post, type Rig } from './lighting';
 import type { Look } from './looks';

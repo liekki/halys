@@ -2,31 +2,14 @@
 // from one fixed angle, on a sector hex that lies on the battle plane (y = 0). The hex is always as large on
 // screen as the field allows; its size in the scene, and with it the camera's distance, follows the fleets.
 import * as THREE from 'three';
+import { ELEVATION, FOV, SQRT3, sectorTile, type View } from './tile';
 
 export const shipsOf = (sq: THREE.Object3D) => sq.children.filter((c) => !c.userData.glow);
 
-/** The field in CSS px, and the bands at its edges kept clear of the hex (`side`: left and right each; negative lets its corners run off the field). */
-export interface View {
-  W: number;
-  H: number;
-  top: number;
-  bottom: number;
-  side: number;
-  /** Puts the hex halfway up the clear part, not near the bottom of it. */
-  centred?: boolean;
-}
-
-const SQRT3 = Math.sqrt(3);
-/** Camera height above the battle plane. High enough that formations read as designed. */
-export const ELEVATION = THREE.MathUtils.degToRad(55);
-/** The camera's vertical field of view, in degrees. */
-export const FOV = 26;
 /** Space between the two front rows, in scene units. */
 const GAP = 0.4;
 /** Largest scale, in CSS px per scene unit, so a lone ship doesn't fill the screen. */
 const MAX_SCALE = 72;
-/** Most the hex is raised from the bottom of the clear part of the field, in CSS px. */
-const LIFT = 16;
 /** How far the hex's centre goes from the middle of all the ships (0) to where the fleets meet (1): halfway, a deeper fleet doesn't crowd its edge. */
 const MEET = 0.5;
 /** Most the hex may grow, and the ships shrink, to have its centre there. */
@@ -35,37 +18,6 @@ const SHRINK = 1.1;
 const EDGE = 6;
 /** Share of the hex's radius kept clear between its outline and the ships. */
 const MARGIN = 0.12;
-
-export interface Tile {
-  /** Camera distance from the hex's centre, in hex radii (centre to corner). */
-  dist: number;
-  /** Focal length in CSS px. */
-  f: number;
-  /** Height on screen of the hex's centre, in CSS px. */
-  y: number;
-  /** A point on the battle plane, in hex radii from the centre (u right, v towards the viewer), in CSS px. */
-  project: (u: number, v: number) => [number, number];
-}
-
-/** The sector hex as seen on screen, two sides level: as large as the clear part of the field allows, near the bottom of it or centred. */
-export function sectorTile({ W, H, top, bottom, side, centred }: View): Tile {
-  const roomX = Math.max(40, W - 2 * side), roomY = Math.max(40, H - top - bottom);
-  const f = H / 2 / Math.tan(THREE.MathUtils.degToRad(FOV) / 2); // focal length in px
-  const s = Math.sin(ELEVATION), c = Math.cos(ELEVATION), a = SQRT3 / 2; // a: centre to a level side
-  // Wide enough at the left and right corners; high enough between the near and far sides (a quadratic in the distance).
-  const dist = Math.max((2 * f) / roomX, (f * a * s + Math.hypot(f * a * s, roomY * a * c)) / roomY);
-  const at = (v: number) => (f * v * s) / (dist - v * c); // px below the centre
-  // Unless centred, at the bottom of the clear part, raised a little into any height to spare: its near side divides the battle from the blueprint.
-  const spare = roomY - (at(a) - at(-a));
-  const y = H - bottom - (centred ? spare / 2 : Math.min(spare / 2, LIFT)) - at(a);
-  return { dist, f, y, project: (u, v) => [W / 2 + (f * u) / (dist - v * c), y + at(v)] };
-}
-
-/** How far right of the hex's left corner its slanted sides are at a height on screen, in CSS px; the right side mirrors it. */
-export function slantAt({ project }: Tile, y: number): number {
-  const [x0, y0] = project(-1, 0), [x1, y1] = project(-0.5, y < y0 ? -SQRT3 / 2 : SQRT3 / 2);
-  return (x1 - x0) * Math.min(1, (y - y0) / (y1 - y0));
-}
 
 /** Height of each group's lowest hull above the hex, in scene units: the ships hover, their shadows fall beside them. */
 const HOVER = 0.4;
