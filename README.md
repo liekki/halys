@@ -68,6 +68,10 @@ Every push to `main` is linted, tested and deployed to https://halys.app by
 The camera button on a blueprint fills it in by pointing the phone at a real one. The parts, the
 species and the ship are read on the phone by two small models, and no picture is uploaded.
 
+<p align="center">
+  <img src="images/blueprint-scan.gif" width="360" alt="Two Terran Interceptors and a Dreadnought against the advanced GCDS: pointing the phone at a Lyra Dreadnought's blueprint reads its eight parts, and accepting the scan turns the fleet into the Enlightened of Lyra and raises the win chance from 6% to 96%">
+</p>
+
 The models are in `public/scan/`, made by the scripts in `ml/`. Phones only allow the camera over HTTPS.
 
 `npm run tiles` adds tile measurements, which some of the scanner's tests need and which read the parts
