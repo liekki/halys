@@ -1,10 +1,19 @@
-# Halys
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/logo-dark.webp">
+    <img src="images/logo-light.webp" width="330" alt="Halys: Eclipse Planner">
+  </picture>
+</h1>
 
 *Pronounced HAL-iss (rhymes with "Alice"). Named after the Battle of the Halys (585 BC), said to have
 been halted by a solar eclipse that Thales of Miletus had predicted.*
 
 Blueprint planner and combat odds for the board game *Eclipse: Second Dawn for the Galaxy*.
 Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
+
+<p align="center">
+  <img src="images/plasma-turret.gif" width="360" alt="Two Orion Interceptors and a Cruiser against two advanced Ancients: adding a second Cruiser and swapping their Ion Cannons for Plasma Turrets raises the win chance from 36% to 95%">
+</p>
 
 - **Plan blueprints:** fit parts to any species' ships and see their energy, initiative, hull and dice.
   Covers the base game and the Outcasts, Seekers and Rift Cannon expansions.
