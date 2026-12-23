@@ -1,27 +1,27 @@
-// The header's logo: the app icon's eclipse beside the name, with what it is below. The same drawing as public/icons/icon.svg, cropped
-// to the glow and without its background; the ring is thicker, to stay crisp at this size.
+// The header's logo, set like a ship's name on its blueprint: the copper cost disc, with an eclipse where the cost would be, then the
+// name, with what it is below. The same drawing as public/icons/icon.svg, cropped to the disc and without its background.
 export const Logo = () => (
   <span className="logo">
-    <svg viewBox="51 51 410 410" aria-hidden>
+    <svg viewBox="0 0 100 100" aria-hidden>
       <defs>
-        <radialGradient id="logo-corona" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="205">
-          <stop offset=".6" stopColor="#ffd58a" />
-          <stop offset=".7" stopColor="#ff9d3c" stopOpacity=".55" />
-          <stop offset="1" stopColor="#ff7a1a" stopOpacity="0" />
+        <radialGradient id="logo-copper" cx=".4" cy=".35" r=".7">
+          <stop offset="0" stopColor="#b5603c" />
+          <stop offset="1" stopColor="#6e2f17" />
         </radialGradient>
-        <radialGradient id="logo-flare" gradientUnits="userSpaceOnUse" cx="346" cy="166" r="66">
+        <radialGradient id="logo-flare">
           <stop offset="0" stopColor="#fff" />
-          <stop offset=".25" stopColor="#fff3d6" />
+          <stop offset=".3" stopColor="#fff3d6" />
           <stop offset="1" stopColor="#ffc061" stopOpacity="0" />
         </radialGradient>
       </defs>
-      <circle cx="256" cy="256" r="205" fill="url(#logo-corona)" />
-      <circle cx="256" cy="256" r="127" fill="#07090f" stroke="#fff3d6" strokeWidth="14" />
-      <circle cx="346" cy="166" r="66" fill="url(#logo-flare)" />
+      <circle cx="50" cy="50" r="49" fill="#2a1208" />
+      <circle cx="50" cy="50" r="42" fill="url(#logo-copper)" stroke="#e9d2c4" strokeWidth="6" />
+      <circle cx="50" cy="50" r="22" fill="#07090f" stroke="#fff3d6" strokeWidth="4.5" />
+      <circle cx="65.5" cy="34.5" r="15" fill="url(#logo-flare)" />
     </svg>
     <span className="logo-text">
       HALYS
-      <small>Eclipse Planner</small>
+      <small>ECLIPSE PLANNER</small>
     </span>
   </span>
 );
