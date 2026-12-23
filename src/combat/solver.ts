@@ -25,6 +25,7 @@ import {
   buildOneHitGraph,
   flattenRerollTree,
   FastTreeArena,
+  FLAT_TABLE_MAX_SIDE,
   hasDice,
   HitEngine,
   lookupGroupRank,
@@ -43,7 +44,7 @@ import {
   type RerollTree,
   type SideIdx,
 } from './state';
-import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type Side, type SurvivorOutcome } from './types';
+import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type CombatProfile, type Side, type SurvivorOutcome } from './types';
 import { solveHybrid } from './hybrid';
 import { hasRift, solveRiftBattle } from './rift';
 import { hasRepair, solveRepairBattle } from './repair';
@@ -71,6 +72,11 @@ export interface SolveOptions {
   mcSeed?: number;
   /** Skip survivor-distribution computation (returns `outcomes: []`) for faster win-odds previews. */
   oddsOnly?: boolean;
+}
+
+interface SolverOptions extends SolveOptions {
+  /** Use dense arrays up to this many slots, instead of the usual limits. */
+  denseSlots?: number;
 }
 
 export interface EndgameTable {
@@ -313,13 +319,147 @@ function solveBattleExact(battle: Battle, opts: SolveOptions = {}): BattleResult
     new HitEngine(codecs[1], battle.attacker.isNeutral),
     new HitEngine(codecs[0], battle.defender.isNeutral),
   ];
-  const shared = new TreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
+  return solveOrders(battle, groups, codecs, engines, cannonGeneratesAll, opts);
+}
 
+export interface FocusOptions extends SolveOptions {
+  /** Limit only this side's shots. Its odds then come out no better than with optimal play. */
+  onlySide?: 'attacker' | 'defender';
+}
+
+/** How many damaged ships each group of a side may have. Neutral ships aim by the rulebook, so what they shoot at isn't limited. */
+const damagedLimits = (battle: Battle, maxDamaged: number, onlySide?: FocusOptions['onlySide']): [number, number] => [
+  battle.defender.isNeutral || onlySide === 'attacker' ? Infinity : maxDamaged,
+  battle.attacker.isNeutral || onlySide === 'defender' ? Infinity : maxDamaged,
+];
+
+/** Multisets of up to `count` ships from `numDamages` damage values (0 among them), at most `maxDamaged` of them damaged. */
+function limitedMultisetCount(count: number, numDamages: number, maxDamaged: number): number {
+  let total = 0;
+  let ways = 1; // multisets of `damaged` ships from the values above 0
+  for (let damaged = 0; damaged <= Math.min(count, maxDamaged); damaged++) {
+    total += ways * (count - damaged + 1);
+    ways = (ways * (numDamages - 1 + damaged)) / (damaged + 1);
+  }
+  return Math.round(total);
+}
+
+/** The size of a battle for `solveFocused`: its states over all firing orders, and whether the limit leaves any out. */
+export function focusedSize(battle: Battle, maxDamaged: number, onlySide?: FocusOptions['onlySide']): { states: number; orders: number; complete: boolean } {
+  const limits = damagedLimits(battle, maxDamaged, onlySide);
+  const groups: { side: SideIdx; profile: CombatProfile }[] = [];
+  let states = ((battle.attacker.rerolls ?? 0) + 1) * ((battle.defender.rerolls ?? 0) + 1);
+  let complete = true;
+  for (const s of [0, 1] as const) {
+    const [side, enemy] = s === 0 ? [battle.attacker, battle.defender] : [battle.defender, battle.attacker];
+    const damages = sideHitDamages(enemy, 'all');
+    let wide = 1;
+    for (const g of side.groups) {
+      if (g.count <= 0) continue;
+      groups.push({ side: s, profile: g.profile });
+      const values = damages.length === 0 ? 1 : reachableDamages(g.profile.hull, damages).length;
+      const all = damages.length === 0 ? 2 : multisetCount(g.count, values);
+      const kept = damages.length === 0 ? 2 : limitedMultisetCount(g.count, values, limits[s]);
+      wide *= all;
+      states *= kept;
+      if (kept < all) complete = false;
+    }
+    if (wide > FLAT_TABLE_MAX_SIDE) states = Infinity; // hits are applied in tables of the unlimited side
+  }
+  states *= groups.filter((g) => hasDice(g.profile.cannons)).length;
+  const { aOrders, dOrders } = ordersToTry(battle, groups);
+  const orders = new Set(dOrders.flatMap((d) => aOrders.map((a) => orderKey(groups, firingOrder(groups, a, d)))));
+  return { states: states * orders.size, orders: orders.size, complete };
+}
+
+/**
+ * Whether an exact solve would have to look states up one by one, because its tables would be too big. That can take
+ * half a minute, often only to find that the battle has too many states.
+ */
+export function exactIsSlow(battle: Battle): boolean {
+  const { states, orders } = focusedSize(battle, Infinity);
+  const missileOnly = ([battle.attacker, battle.defender] as const).some((side, s) => {
+    const damages = sideHitDamages(side, 'all'), byCannon = sideHitDamages(side, 'cannons');
+    const enemy = s === 0 ? battle.defender : battle.attacker;
+    return enemy.groups.some(
+      ({ profile: { hull }, count }) => count > 0 && reachableDamages(hull, damages).length !== reachableDamages(hull, byCannon).length,
+    );
+  });
+  return states / orders > (missileOnly ? DENSE_DIVERGENT_MAX_SLOTS : DENSE_MAX_SLOTS);
+}
+
+/**
+ * Solves the battle with one rule added: a player's shots leave at most `maxDamaged` damaged ships in each enemy
+ * group. That is close to optimal play and has far fewer states. See docs/specs/2026-12-24-focus-fire-design.md.
+ */
+export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, ...opts }: FocusOptions = {}): BattleResult {
+  const limit = opts.stateLimit ?? DEFAULT_STATE_LIMIT;
+  const { states, complete } = focusedSize(battle, maxDamaged, onlySide);
+  if (states > limit) throw new TooLargeError(limit);
+
+  const limits = damagedLimits(battle, maxDamaged, onlySide);
+  const groups: FlatGroup[] = [];
+  const codecs: SideCodec[] = [];
+  const wide: SideCodec[] = [];
+  let cannonGeneratesAll = true;
+  for (const s of [0, 1] as const) {
+    const [side, enemy] = s === 0 ? [battle.attacker, battle.defender] : [battle.defender, battle.attacker];
+    const damages = sideHitDamages(enemy, 'all');
+    const byCannon = sideHitDamages(enemy, 'cannons');
+    const mine: FlatGroup[] = [];
+    const mineWide: FlatGroup[] = [];
+    side.groups.forEach((g, i) => {
+      if (g.count <= 0) return;
+      const group = buildFlatGroup(s, i, g.profile, g.count, damages, 0, limits[s]);
+      mine.push(group);
+      mineWide.push(g.count <= limits[s] ? group : buildFlatGroup(s, i, g.profile, g.count, damages, 0, Infinity, false));
+      if (damages.length > 0 && (byCannon.length === 0 || reachableDamages(g.profile.hull, damages).length !== reachableDamages(g.profile.hull, byCannon).length))
+        cannonGeneratesAll = false;
+    });
+    groups.push(...mine);
+    codecs.push(new SideCodec(mine));
+    wide.push(mineWide.every((g, i) => g === mine[i]) ? codecs[s] : new SideCodec(mineWide));
+  }
+  const engines: [HitEngine, HitEngine] = [
+    new HitEngine(codecs[1], battle.attacker.isNeutral, false, wide[1]),
+    new HitEngine(codecs[0], battle.defender.isNeutral, false, wide[0]),
+  ];
+  const result = solveOrders(battle, groups, codecs as [SideCodec, SideCodec], engines, cannonGeneratesAll, {
+    ...opts,
+    stateLimit: limit,
+    denseSlots: limit,
+  });
+  return complete ? result : { ...result, approximate: { method: 'focused', maxDamaged } };
+}
+
+/** The orders each side may choose from for its tied groups; only the listed ones when there are too many. */
+function ordersToTry(battle: Battle, groups: { side: SideIdx; profile: CombatProfile }[]) {
   const attackerOrders = tieOrders(groups, 0, battle.attacker.isNeutral);
   const defenderOrders = tieOrders(groups, 1, battle.defender.isNeutral);
   const tooMany = attackerOrders.length * defenderOrders.length > 24;
-  const aOrders = tooMany ? attackerOrders.slice(0, 1) : attackerOrders;
-  const dOrders = tooMany ? defenderOrders.slice(0, 1) : defenderOrders;
+  return {
+    aOrders: tooMany ? attackerOrders.slice(0, 1) : attackerOrders,
+    dOrders: tooMany ? defenderOrders.slice(0, 1) : defenderOrders,
+  };
+}
+
+/** Firing orders with the same key play out the same. */
+function orderKey(groups: { profile: CombatProfile }[], order: number[]): string {
+  const armed = (kind: 'missiles' | 'cannons') => order.filter((g) => hasDice(groups[g].profile[kind])).join(',');
+  return armed('missiles') + '|' + armed('cannons');
+}
+
+/** Solves the battle for every order tied groups may fire in, and picks the one both sides settle on. */
+function solveOrders(
+  battle: Battle,
+  groups: FlatGroup[],
+  codecs: [SideCodec, SideCodec],
+  engines: [HitEngine, HitEngine],
+  cannonGeneratesAll: boolean,
+  opts: SolverOptions,
+): BattleResult {
+  const shared = new TreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
+  const { aOrders, dOrders } = ordersToTry(battle, groups);
 
   // Defender commits to a tie order first; the attacker responds (spec §5.2).
   const orderCache = new Map<string, BattleResult>();
@@ -330,7 +470,7 @@ function solveBattleExact(battle: Battle, opts: SolveOptions = {}): BattleResult
       const order = firingOrder(groups, aOrder, dOrder);
       const mOrd = order.filter((g) => hasDice(groups[g].profile.missiles));
       const eOrd = order.filter((g) => hasDice(groups[g].profile.cannons));
-      const key = mOrd.join(',') + '|' + eOrd.join(',');
+      const key = orderKey(groups, order);
       let r = orderCache.get(key);
       if (!r) {
         r = new Solver(battle, groups, codecs, shared, mOrd, eOrd, cannonGeneratesAll, opts).run();
@@ -543,7 +683,7 @@ function evalRerollSlots(
 }
 
 /** All orderings a side may choose for its groups that are tied on initiative. */
-export function tieOrders(groups: FlatGroup[], side: SideIdx, isNeutral: boolean): number[][] {
+export function tieOrders(groups: { side: SideIdx; profile: CombatProfile }[], side: SideIdx, isNeutral: boolean): number[][] {
   const mine = groups.map((g, i) => ({ g, i })).filter((x) => x.g.side === side);
   // Neutral ships don't choose: groups with the same initiative fire as listed.
   if (isNeutral) return [mine.sort((a, b) => b.g.profile.initiative - a.g.profile.initiative).map((x) => x.i)];
@@ -567,7 +707,7 @@ function permutations<T>(xs: T[]): T[][] {
 }
 
 /** Merge both sides' orders by initiative; ties between sides go to the defender. */
-export function firingOrder(groups: FlatGroup[], aOrder: number[], dOrder: number[]): number[] {
+export function firingOrder(groups: { profile: CombatProfile }[], aOrder: number[], dOrder: number[]): number[] {
   const out: number[] = [];
   let i = 0;
   let j = 0;
@@ -818,7 +958,7 @@ class Solver {
   private side1HasCannons: boolean;
   private useDense: boolean;
   private limit: number;
-  private opts: SolveOptions;
+  private opts: SolverOptions;
 
   // Engagement value storage (either dense unit-stride arrays or sparse map)
   private denseVal: Float64Array[] | null = null;
@@ -836,7 +976,7 @@ class Solver {
     missileOrder: number[],
     engageOrder: number[],
     cannonGeneratesAll: boolean,
-    opts: SolveOptions,
+    opts: SolverOptions,
   ) {
     this.groups = groups;
     this.codecs = codecs;
@@ -886,7 +1026,7 @@ class Solver {
     let useDense = false;
     if (has0 && has1 && codecs[0].hasFlatTables && codecs[1].hasFlatTables) {
       const totalSlots = this.layerSize * this.nR * ne;
-      if (totalSlots <= (cannonGeneratesAll ? DENSE_MAX_SLOTS : DENSE_DIVERGENT_MAX_SLOTS)) {
+      if (totalSlots <= (this.opts.denseSlots ?? (cannonGeneratesAll ? DENSE_MAX_SLOTS : DENSE_DIVERGENT_MAX_SLOTS))) {
         let noC0 = 0;
         let noC1 = 0;
         const hc0 = codecs[0].hasCannon;

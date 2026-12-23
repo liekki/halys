@@ -28,7 +28,7 @@ interface Props {
 }
 
 export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall, onUpdate }: Props) {
-  const result = status.kind === 'done' ? status.result : status.kind === 'running' ? last : null;
+  const result = status.kind === 'done' || status.kind === 'refining' ? status.result : status.kind === 'running' ? last : null;
   const message = status.kind === 'idle' || status.kind === 'error' ? status.message : null;
   const approx = result?.approximate ? '≈' : '';
   const a = result?.attackerWin ?? 0, d = result?.defenderWin ?? 0;
@@ -45,7 +45,7 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
       <span className="odds-split-bar">
         {a > 0 && <i className="fill-a" style={{ width: a * 100 + '%' }} />}
         {d > 0 && <i className="fill-d" style={{ width: d * 100 + '%' }} />}
-        {status.kind === 'running' && <span className="odds-progress" />}
+        {(status.kind === 'running' || status.kind === 'refining') && <span className="odds-progress" />}
       </span>
       <span className="odds-side a">
         <b>

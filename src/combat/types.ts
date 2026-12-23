@@ -53,10 +53,20 @@ export interface SurvivorOutcome {
   probability: number;
 }
 
-export interface ApproximateMeta {
+/** How odds that aren't exact were worked out. */
+export type ApproximateMeta = FocusedMeta | SampledMeta;
+
+/** Solved like an exact battle, but players leave at most `maxDamaged` damaged ships in each enemy group. */
+export interface FocusedMeta {
+  method: 'focused';
+  maxDamaged: 1 | 2;
+}
+
+export interface SampledMeta {
+  method: 'sampled';
   /** Number of Monte Carlo trials evaluated. */
   samples: number;
-  /** Half-width of the 95% confidence interval on attackerWin (probability units, 0..1). */
+  /** Half-width of the 95% confidence interval on attackerWin (0..1). Covers chance only, not the rule of thumb it aims by. */
   margin95: number;
   /** Number of exact states pre-solved in the Rao-Blackwellized endgame table. */
   exactEndgameStates: number;
@@ -82,7 +92,7 @@ export interface BattleResult {
   firingOrder: string[];
   /** The same order as data, missiles included. Absent on estimates. */
   order?: ActivationOrder;
-  /** Present when the battle exceeded the exact state limit and used the hybrid MC fallback. */
+  /** Present when the battle was too big to solve exactly. */
   approximate?: ApproximateMeta;
 }
 

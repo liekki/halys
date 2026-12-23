@@ -6,7 +6,7 @@ import { selfDamageOptions, solveRiftBattle } from '../src/combat/rift';
 import { solveBattle } from '../src/combat/solver';
 import type { Battle, CombatProfile, Side } from '../src/combat/types';
 import { mulberry32 } from './montecarlo';
-import { ion, ship } from './testkit';
+import { ion, ship, sampled } from './testkit';
 
 const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
   groups: groups.map(([profile, count]) => ({ profile, count })),
@@ -132,7 +132,7 @@ describe('Rift rules', () => {
     };
     const res = solveBattle(huge, { allowApproximate: true, mcSamples: 2000, mcSeed: 77 });
     expect(res.approximate).toBeDefined();
-    expect(res.approximate!.exactEndgameStates).toBeGreaterThan(0);
+    expect(sampled(res).exactEndgameStates).toBeGreaterThan(0);
     expect(res.outcomes.reduce((s, o) => s + o.probability, 0)).toBeCloseTo(1, 12);
     expect(res.attackerWin).toBeGreaterThan(0.8);
   });

@@ -6,7 +6,7 @@ import { solveRiftBattle } from '../src/combat/rift';
 import { solveBattle } from '../src/combat/solver';
 import { TooLargeError, type Battle, type CombatProfile, type Side } from '../src/combat/types';
 import { mulberry32, simulate } from './montecarlo';
-import { ion, ship } from './testkit';
+import { ion, ship, sampled } from './testkit';
 
 const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
   groups: groups.map(([profile, count]) => ({ profile, count })),
@@ -210,8 +210,8 @@ describe('rules', () => {
     const exact = solveBattle(b);
     const approx = solveBattle(b, { stateLimit: 100, allowApproximate: true, mcSamples: 2000, mcSeed: 123 });
     expect(approx.approximate).toBeDefined();
-    expect(approx.approximate!.samples).toBeGreaterThanOrEqual(2000);
-    expect(approx.approximate!.exactEndgameStates).toBeGreaterThan(0);
+    expect(sampled(approx).samples).toBeGreaterThanOrEqual(2000);
+    expect(sampled(approx).exactEndgameStates).toBeGreaterThan(0);
     expect(Math.abs(approx.attackerWin - exact.attackerWin)).toBeLessThan(0.01);
     const total = approx.outcomes.reduce((a, o) => a + o.probability, 0);
     const att = approx.outcomes.filter((o) => o.winner === 'attacker').reduce((a, o) => a + o.probability, 0);

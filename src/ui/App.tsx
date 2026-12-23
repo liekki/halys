@@ -110,7 +110,7 @@ export default function App() {
         )}
         {side.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
       </section>
-      {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} ms={last.ms} built={last.built} looks={looks} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} refining={status.kind === 'refining'} built={last.built} looks={looks} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'add' && (
         <AddSheet
           state={state}

@@ -1,5 +1,5 @@
-// Details behind the odds bar: the ships left after combat by who wins, initiative, and the margin if the odds are an estimate.
-import type { BattleResult } from '../combat/types';
+// Details behind the odds bar: the ships left after combat by who wins, initiative, and how close the odds are if they aren't exact.
+import type { ApproximateMeta, BattleResult } from '../combat/types';
 import type { Look } from '../scene/looks';
 import type { SideId } from '../state/battle';
 import type { BuiltBattle } from '../state/toBattle';
@@ -12,18 +12,17 @@ import { useShipPictures } from './shipPictures';
 
 interface Props {
   result: BattleResult;
-  ms: number;
+  /** Better odds are on their way. */
+  refining: boolean;
   built: BuiltBattle;
   looks: Record<SideId, Look>;
   onClose: () => void;
 }
 
-export function OddsSheet({ result, ms, built, looks, onClose }: Props) {
+export function OddsSheet({ result, refining, built, looks, onClose }: Props) {
   const pictures = useShipPictures();
   // None so rare that they'd read 0.00%.
   const top = result.outcomes.filter((o) => o.probability >= 0.00005).slice(0, 12);
-  const approx = result.approximate;
-  const elapsed = ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
   const draw = Math.max(0, 1 - result.attackerWin - result.defenderWin);
   const rarer = result.outcomes.length - top.length;
   const sides = [
@@ -96,11 +95,7 @@ export function OddsSheet({ result, ms, built, looks, onClose }: Props) {
           );
         })}
       </ol>
-      {approx && (
-        <p className="muted small">
-          {`Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95% margin, ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? `, ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}, ${elapsed})`}
-        </p>
-      )}
+      {result.approximate && <p className="muted small">{accuracy(result.approximate, refining)}</p>}
       <footer className="sheet-foot">
         <a href="https://github.com/liekki/halys" target="_blank" rel="noreferrer">
           <GitHub />
@@ -109,6 +104,13 @@ export function OddsSheet({ result, ms, built, looks, onClose }: Props) {
       </footer>
     </Sheet>
   );
+}
+
+/** How far off odds that aren't exact may be. */
+function accuracy(a: ApproximateMeta, refining: boolean): string {
+  if (a.method === 'sampled') return 'Rough estimate, can be off by several points: this battle is too big to calculate.';
+  if (a.maxDamaged === 2) return 'Very close estimate, usually within 0.1 points.';
+  return refining ? 'Close estimate, still being refined.' : 'Close estimate, usually within about 1 point. This battle is too big to refine.';
 }
 
 /** 1st, 2nd, 3rd, 4th… */

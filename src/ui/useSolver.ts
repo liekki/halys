@@ -7,6 +7,8 @@ import { startSolver, type SolverWorker } from './solverWorker';
 export type SolveStatus =
   | { kind: 'idle'; message: string }
   | { kind: 'running'; states: number }
+  /** Close odds are in, better ones are on their way. */
+  | { kind: 'refining'; result: BattleResult; ms: number }
   | { kind: 'done'; result: BattleResult; ms: number }
   | { kind: 'error'; message: string };
 
@@ -71,24 +73,36 @@ export function useSolver(built: BuiltBattle | string): { status: SolveStatus; l
       const id = ++reqId.current;
       busy.current = true;
       setSolve({ key, status: { kind: 'running', states: 0 } });
+      let close: { result: BattleResult; ms: number } | null = null;
+      const finish = (solved: { result: BattleResult; ms: number }) => {
+        cacheSet(key, solved);
+        setSolve({ key, status: { kind: 'done', ...solved } });
+        setLast({ ...solved, built });
+      };
       // The next battle gets a new worker. This one isn't tried again: it would most likely end the same way.
       w.ondeath = (started) => {
         worker.current = null;
         if (!busy.current) return;
         busy.current = false;
+        // Most likely out of memory: an estimate is then the best there is.
+        if (close) return finish(close);
         setSolve({ key, status: { kind: 'error', message: started ? 'Too large: try fewer ships' : 'Solver didn’t load: reload the page' } });
       };
       w.onmessage = (msg) => {
         if (msg.id !== reqId.current) return;
         if (msg.type === 'progress') {
-          setSolve({ key, status: { kind: 'running', states: msg.states } });
+          if (!close) setSolve({ key, status: { kind: 'running', states: msg.states } });
+          return;
+        }
+        if (msg.type === 'estimate') {
+          close = { result: msg.result, ms: msg.ms };
+          setSolve({ key, status: { kind: 'refining', ...close } });
+          setLast({ ...close, built });
           return;
         }
         busy.current = false;
         if (msg.type === 'done') {
-          cacheSet(key, { result: msg.result, ms: msg.ms });
-          setSolve({ key, status: { kind: 'done', result: msg.result, ms: msg.ms } });
-          setLast({ result: msg.result, ms: msg.ms, built });
+          finish({ result: msg.result, ms: msg.ms });
         } else {
           setSolve({ key, status: { kind: 'error', message: msg.tooLarge ? 'Too large: try fewer ships' : msg.message } });
         }

@@ -1,4 +1,4 @@
-import { noDice, type CombatProfile, type DiceCounts } from '../src/combat/types';
+import { noDice, type BattleResult, type CombatProfile, type DiceCounts, type SampledMeta } from '../src/combat/types';
 
 export function ship(p: Partial<Omit<CombatProfile, 'cannons' | 'missiles'>> & {
   cannons?: Partial<DiceCounts>;
@@ -17,3 +17,9 @@ export function ship(p: Partial<Omit<CombatProfile, 'cannons' | 'missiles'>> & {
 }
 
 export const ion = (extra: Parameters<typeof ship>[0] = {}) => ship({ cannons: { yellow: 1 }, ...extra });
+
+/** How a sampled result was sampled. */
+export function sampled(r: BattleResult): SampledMeta {
+  if (r.approximate?.method !== 'sampled') throw new Error('Not sampled');
+  return r.approximate;
+}

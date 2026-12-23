@@ -42,9 +42,11 @@ Guardians and the GCDS pick targets by the rulebook. A round where everyone miss
 state, and that loop is solved with algebra rather than by repeating it. The odds are therefore exact, not
 simulated.
 
-Battles with millions of states can be too big for this, and are estimated with Monte Carlo sampling instead.
-Those odds are marked ≈, with the margin of error in the details. It all runs in your browser, and the maths
-is in [`docs/specs/`](docs/specs/).
+Battles with millions of states can be too big for this. They are solved with one rule added: shots leave at
+most one or two damaged ships in a group when they can. That is very close to the best play, with far fewer
+states. Only battles too big even for that are estimated with Monte Carlo sampling. Odds that aren't exact are
+marked ≈, and the details say how close they are. It all runs in your browser, and the maths is in
+[`docs/specs/`](docs/specs/).
 
 ## Development
 

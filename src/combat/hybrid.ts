@@ -1096,6 +1096,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     states: exactStates,
     firingOrder,
     approximate: {
+      method: 'sampled',
       samples: actualSamples,
       margin95,
       exactEndgameStates: exactStates,

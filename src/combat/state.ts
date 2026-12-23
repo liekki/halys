@@ -448,22 +448,30 @@ function repairedDamages(hull: number, hitDamages: number[], repair: number): nu
  * sorted by ascending remaining HP so rank 0 is [] (all dead), rank M-1 is fresh,
  * and any positive damage strictly decreases rank.
  * If `allowedDamages` is null (enemy has no weapons), only [] and fresh are generated.
+ * Those with more than `maxDamaged` damaged ships are left out.
  */
-export function buildMultisets(count: number, hull: number, allowedDamages: number[] | null): GroupDamage[] {
+export function buildMultisets(
+  count: number,
+  hull: number,
+  allowedDamages: number[] | null,
+  maxDamaged = Infinity,
+): GroupDamage[] {
   if (allowedDamages === null) {
     return [[], new Array(count).fill(0)];
   }
   const out: GroupDamage[] = [];
-  const rec = (prefix: number[], maxIdx: number) => {
+  const rec = (prefix: number[], maxIdx: number, damaged: number) => {
     out.push(prefix.slice());
     if (prefix.length === count) return;
     for (let i = maxIdx; i >= 0; i--) {
+      const now = damaged + (allowedDamages[i] > 0 ? 1 : 0);
+      if (now > maxDamaged) continue;
       prefix.push(allowedDamages[i]);
-      rec(prefix, i);
+      rec(prefix, i, now);
       prefix.pop();
     }
   };
-  rec([], allowedDamages.length - 1);
+  rec([], allowedDamages.length - 1, 0);
 
   const hp = (m: GroupDamage): number => {
     let s = 0;
@@ -480,6 +488,10 @@ export function buildMultisets(count: number, hull: number, allowedDamages: numb
   return out;
 }
 
+/**
+ * `maxDamaged` leaves out the states with more damaged ships than that. `withDominance` false skips the dominance
+ * matrix, whose size is the square of the number of states.
+ */
 export function buildFlatGroup(
   side: SideIdx,
   index: number,
@@ -487,9 +499,11 @@ export function buildFlatGroup(
   count: number,
   enemyHitDamages: number[],
   repair = 0,
+  maxDamaged = Infinity,
+  withDominance = true,
 ): FlatGroup {
   const allowed = enemyHitDamages.length === 0 ? null : reachableDamages(profile.hull, enemyHitDamages, repair);
-  const multisets = buildMultisets(count, profile.hull, allowed);
+  const multisets = buildMultisets(count, profile.hull, allowed, maxDamaged);
   const M = multisets.length;
   const rank = new Map<string, number>();
   const rankAlive = new Uint8Array(M);
@@ -516,8 +530,9 @@ export function buildFlatGroup(
         if (ships[s] === prev) continue;
         prev = ships[s];
         const nextShips = applyDamage([ships], 0, s, dmg, profile.hull)[0];
-        const nr = rank.get(nextShips.join(','))!;
-        nexts.push(nr);
+        const nr = rank.get(nextShips.join(','));
+        // Over the limit. Hitting a damaged ship again never is, so some target is always left.
+        if (nr !== undefined) nexts.push(nr);
       }
       table[r] = Int32Array.from(nexts);
     }
@@ -525,8 +540,8 @@ export function buildFlatGroup(
   }
 
   // Precompute Pareto dominance matrix: dom[a * M + b] = 1 iff a is at least as damaged as b.
-  const dom = new Uint8Array(M * M);
-  for (let a = 0; a < M; a++) {
+  const dom = new Uint8Array(withDominance ? M * M : 0);
+  for (let a = 0; withDominance && a < M; a++) {
     const ma = multisets[a];
     const la = ma.length;
     dom[a * M + a] = 1;
@@ -604,7 +619,7 @@ export function lookupGroupRank(trie: GroupRankTrie, ships: number[]): number {
   return trie.rank[cur];
 }
 
-const FLAT_TABLE_MAX_SIDE = 500_000;
+export const FLAT_TABLE_MAX_SIDE = 500_000;
 
 /** Integer encoding of one side's state: mixed radix over its groups' HP-sorted multiset ranks. */
 export class SideCodec {
@@ -844,6 +859,11 @@ export interface HitType {
  */
 export class HitEngine {
   private codec: SideCodec;
+  /** Where hits are applied one by one: `codec` itself, or the same side without the limit on damaged ships. */
+  private wide: SideCodec;
+  /** Rank translations by group, when `wide` is another codec; -1 for ranks over the limit. */
+  private toWide: Int32Array[] | null = null;
+  private toNarrow: Int32Array[] | null = null;
   private neutral: boolean;
   private keepDominated: boolean;
   private seenStamp: Int32Array;
@@ -856,20 +876,24 @@ export class HitEngine {
   /**
    * `keepDominated`: also offer choices that another choice outdoes in damage everywhere. Those can be the best
    * against Rift weapons, whose damage to their own side must first destroy what it can.
+   * `wide`: the same groups without the limit on damaged ships that `codec` has. The limit then only applies to what
+   * a whole roll leaves, so two ships may be damaged on the way to destroying both.
    */
-  constructor(codec: SideCodec, neutral: boolean, keepDominated = false) {
+  constructor(codec: SideCodec, neutral: boolean, keepDominated = false, wide: SideCodec = codec) {
     this.codec = codec;
+    this.wide = wide;
+    if (wide !== codec) {
+      const translate = (from: SideCodec, to: SideCodec) =>
+        from.groups.map((g, i) => Int32Array.from(g.multisets, (m) => to.groups[i].rank.get(m.join(',')) ?? -1));
+      this.toWide = translate(codec, wide);
+      this.toNarrow = translate(wide, codec);
+    }
     this.neutral = neutral;
     this.keepDominated = keepDominated;
-    if (codec.hasFlatTables) {
-      this.seenStamp = new Int32Array(codec.size);
-      this.scratch = new Int32Array(codec.size);
-      this.roots = new Array(codec.size);
-    } else {
-      this.seenStamp = EMPTY_I32;
-      this.scratch = EMPTY_I32;
-      this.roots = new Map();
-    }
+    // `wide` has at least the states of `codec`, so its tables are big enough for both.
+    this.seenStamp = wide.hasFlatTables ? new Int32Array(wide.size) : EMPTY_I32;
+    this.scratch = wide.hasFlatTables ? new Int32Array(wide.size) : EMPTY_I32;
+    this.roots = codec.hasFlatTables ? new Array(codec.size) : new Map();
   }
 
   private cachedBinom(n: number, hitFaces: number): Float64Array {
@@ -896,27 +920,41 @@ export class HitEngine {
   }
 
   private getRoot(enemyIdx: number): TrieNode {
-    if (Array.isArray(this.roots)) {
-      let node = this.roots[enemyIdx];
-      if (!node) {
-        const raw = Int32Array.of(enemyIdx);
-        node = { raw, final: raw, children: null };
-        this.roots[enemyIdx] = node;
-      }
-      return node;
-    }
-    let node = this.roots.get(enemyIdx);
+    let node = Array.isArray(this.roots) ? this.roots[enemyIdx] : this.roots.get(enemyIdx);
     if (!node) {
-      const raw = Int32Array.of(enemyIdx);
-      node = { raw, final: raw, children: null };
-      this.roots.set(enemyIdx, node);
+      const final = Int32Array.of(enemyIdx);
+      node = { raw: this.toWide ? Int32Array.of(this.widen(enemyIdx, this.toWide)) : final, final, children: null };
+      if (Array.isArray(this.roots)) this.roots[enemyIdx] = node;
+      else this.roots.set(enemyIdx, node);
     }
     return node;
   }
 
+  /** The wide codec's index for a state. */
+  private widen(idx: number, toWide: Int32Array[]): number {
+    let out = 0;
+    for (let g = 0; g < toWide.length; g++) out += toWide[g][this.codec.rankOf(idx, g)] * this.wide.radix[g];
+    return out;
+  }
+
+  /** The given wide states that are within the limit on damaged ships, as this codec's indices (the order is kept). */
+  private narrow(states: Int32Array, toNarrow: Int32Array[]): Int32Array {
+    const out: number[] = [];
+    next: for (let i = 0; i < states.length; i++) {
+      let idx = 0;
+      for (let g = 0; g < toNarrow.length; g++) {
+        const r = toNarrow[g][this.wide.rankOf(states[i], g)];
+        if (r < 0) continue next;
+        idx += r * this.codec.radix[g];
+      }
+      out.push(idx);
+    }
+    return Int32Array.from(out);
+  }
+
   private applyOneHit(states: Int32Array, damage: number, maxShield: number): Int32Array {
     if (states.length === 1 && states[0] === 0) return states;
-    const codec = this.codec;
+    const codec = this.wide;
     const nGroups = codec.nGroups;
     const shields = codec.shields;
     const radix = codec.radix;
@@ -992,13 +1030,14 @@ export class HitEngine {
   }
 
   private finalize(states: Int32Array): Int32Array {
+    if (this.toNarrow) states = this.narrow(states, this.toNarrow);
     const len = states.length;
     if (len <= 1) return states;
     const codec = this.codec;
 
     if (this.neutral) {
       let bestCount = 1;
-      const bestArr = codec.hasFlatTables ? this.scratch : new Int32Array(len);
+      const bestArr = this.wide.hasFlatTables ? this.scratch : new Int32Array(len);
       bestArr[0] = states[0];
       let bestRef = states[0];
       for (let i = 1; i < len; i++) {
@@ -1019,7 +1058,7 @@ export class HitEngine {
 
     // Player shooter: Pareto dominance pruning (states is sorted ascending by HP,
     // so only an earlier state can dominate a later state).
-    const kept = codec.hasFlatTables ? this.scratch : new Int32Array(len);
+    const kept = this.wide.hasFlatTables ? this.scratch : new Int32Array(len);
     let keptLen = 0;
     for (let i = 0; i < len; i++) {
       const b = states[i];

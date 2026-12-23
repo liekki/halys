@@ -7,7 +7,7 @@ import type { Battle, BattleResult, CombatProfile, Side } from '../src/combat/ty
 import { buildAutomaton } from './automaton';
 import { mulberry32, simulate } from './montecarlo';
 import { computeStats, newBlueprint, toProfile } from '../src/blueprint/stats';
-import { ship } from './testkit';
+import { ship, sampled } from './testkit';
 
 const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
   groups: groups.map(([profile, count]) => ({ profile, count })),
@@ -228,7 +228,7 @@ describe('the estimate with repair', () => {
     const exact = solveBattle(battle);
     expect(exact.approximate).toBeUndefined();
     const est = solveHybrid(battle);
-    expect(est.approximate!.exactEndgameStates).toBeLessThan(exact.states);
+    expect(sampled(est).exactEndgameStates).toBeLessThan(exact.states);
     // Until the endgame it aims by a rule of thumb that knows nothing of repair. That costs up to 5 points here
     // (2 without repair), which the margin, for sampling error only, doesn't show.
     expect(Math.abs(est.attackerWin - exact.attackerWin)).toBeLessThan(0.06);

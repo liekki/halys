@@ -34,8 +34,9 @@ export const keyOf = (b: BuiltBattle) => JSON.stringify(b.battle);
 function lookup(key: string): Odds | 'error' | undefined {
   const hit = cache.get(key);
   if (hit) return hit;
+  // Only exact odds: others may be worked out in another way than here, and that would look like the part's doing.
   const main = peekSolved(key);
-  return main && { attackerWin: main.attackerWin, defenderWin: main.defenderWin };
+  return main && !main.approximate ? { attackerWin: main.attackerWin, defenderWin: main.defenderWin } : undefined;
 }
 
 let nextId = 0;
@@ -62,7 +63,7 @@ function pump() {
       pump();
     };
     me.w.onmessage = (msg) => {
-      if (msg.id !== id || msg.type === 'progress') return;
+      if (msg.id !== id || msg.type === 'progress' || msg.type === 'estimate') return;
       finish(msg.type === 'done' ? { attackerWin: msg.result.attackerWin, defenderWin: msg.result.defenderWin } : 'error');
     };
     // Leaves the pool, so that a new worker takes its place. Its battle isn't tried again.
@@ -70,7 +71,7 @@ function pump() {
       pool.splice(pool.indexOf(me), 1);
       if (me.busy) finish('error');
     };
-    me.w.send({ id, battle: battles.get(key)!, oddsOnly: true });
+    me.w.send({ id, battle: battles.get(key)!, preview: true });
   }
 }
 
