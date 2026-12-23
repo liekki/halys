@@ -29,8 +29,10 @@ export interface Jobs {
   align: { ask: Placed & { frame: Frame }; answer: Point[] };
   /** Whether the outline lies on part of one of the `bigger` blueprints. */
   larger: { ask: Placed & { frame: Frame; bigger: Board[] }; answer: boolean };
-  /** For a photo whose slots are known: the outline lined up, and what that shows. */
-  marks: { ask: Placed & { photo: Rgba; bigger: Board[]; shipType: ShipType }; answer: Omit<PhotoReading, 'readings'> };
+  /** The marks beside the blueprint, seen by any of the outlines. */
+  marks: { ask: { photo: Rgba; board: Board; outlines: Point[][]; shipType: ShipType }; answer: Marks };
+  /** For a photo whose slots are known: the outline lined up, and all that shows. `held`: as it was held. */
+  finish: { ask: Placed & { photo: Rgba; held: Point[]; bigger: Board[]; shipType: ShipType }; answer: Omit<PhotoReading, 'readings'> };
   /** Everything about a photo. `snap`: move the corners onto the printed frame first; not when the user has just corrected them. */
   photo: { ask: Placed & { photo: Rgba; snap: boolean; bigger: Board[]; shipType: ShipType; candidates: (string | null)[][] }; answer: PhotoReading };
 }
@@ -61,7 +63,7 @@ const straighten = (photo: Rgba, { board, corners }: Placed) => {
   if (!h) throw new Error('The corners don’t form a blueprint.');
   return cutOut(photo, h, 0, 0, board.w, board.h, Math.round(board.w * FLAT), Math.round(board.h * FLAT));
 };
-const marksOf = (photo: Rgba, { board, corners }: Placed, shipType: ShipType) => readMarks(photo, homography(cornersOf(board), corners)!, board, shipType);
+const marksOf = (photo: Rgba, board: Board, outlines: Point[][], shipType: ShipType) => readMarks(photo, outlines.map((c) => homography(cornersOf(board), c)).filter((h) => h !== null), board, shipType);
 
 function reader(): Reader {
   if (model) return (crops) => readWithModel(crops, model!);
@@ -91,15 +93,17 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
       return align(pixels(j.ask.frame), j.ask.board, j.ask.corners);
     case 'larger':
       return isLarger(pixels(j.ask.frame), j.ask, j.ask.bigger);
-    case 'marks': {
+    case 'marks':
+      return marksOf(j.ask.photo, j.ask.board, j.ask.outlines, j.ask.shipType);
+    case 'finish': {
       const { photo, board, corners: placed } = j.ask, moved = align(photo, board, placed);
       const on = (c: Point[]) => onFrame(photo, homography(cornersOf(board), c)!, board);
       const at = { board, corners: moved !== placed && on(moved) > on(placed) ? moved : placed };
-      return { corners: at.corners, larger: isLarger(photo, at, j.ask.bigger), marks: marksOf(photo, at, j.ask.shipType), flat: straighten(photo, at) };
+      return { corners: at.corners, larger: isLarger(photo, at, j.ask.bigger), marks: marksOf(photo, board, [moved, placed, j.ask.held], j.ask.shipType), flat: straighten(photo, at) };
     }
     case 'photo': {
       const { photo, board, candidates, snap, bigger, shipType } = j.ask, { readings, corners } = readSlots(photo, board, j.ask.corners, candidates, reader(), snap), at = { board, corners };
-      return { readings, corners, larger: isLarger(photo, at, bigger), marks: marksOf(photo, at, shipType), flat: straighten(photo, at) };
+      return { readings, corners, larger: isLarger(photo, at, bigger), marks: marksOf(photo, board, [corners, j.ask.corners], shipType), flat: straighten(photo, at) };
     }
   }
 }

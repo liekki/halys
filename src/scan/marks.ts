@@ -2,6 +2,7 @@
 // arrows. Places are in board units, measured on the Eridani and Terran board scans.
 import type { ShipType } from '../data/types';
 import { OUTER } from './align';
+import { arrows, arrowsMiddle, BADGE, findMark, type Drawing } from './find';
 import { cutOut, type Board, type Homography, type Rgba } from './geometry';
 
 export interface Marks {
@@ -31,46 +32,6 @@ export function flanks(photo: Rgba, h: Homography, board: Board, [x, y]: [number
   return (Math.max(...sides) - dark) / Math.max(20, white - dark);
 }
 
-/** n arrows in a column, white on black, as printed: tips up, notched below. */
-const isArrow = (x: number, y: number, n: number) => {
-  const k = Math.floor((y - 0.058) / 0.121), t = y - 0.058 - k * 0.121;
-  if (k < 0 || k >= n || t > 0.104) return false;
-  const half = (t / 0.104) * 0.07;
-  return Math.abs(x) <= half && !(t > 0.075 && Math.abs(x) < ((t - 0.075) / 0.029) * 0.022);
-};
-
-/** How well each number of arrows (1 to MOST) fits beside the top column, with small shifts. */
-export function arrowFits(photo: Rgba, h: Homography, board: Board): number[] {
-  const right = Math.max(...board.slots.filter((s) => s.y === 0).map((s) => s.x)) + 1;
-  // Down to the next column, whose tile would confuse it.
-  const hgt = Math.min(0.74, ...board.slots.filter((s) => s.x === right).map((s) => s.y - 0.09)), most = Math.min(MOST, Math.floor((hgt - 0.03) / 0.121));
-  const S = 0.08, w = 0.2, p = grey(photo, h, right + 0.18 - w / 2 - S, -S, w + 2 * S, hgt + S + 0.04);
-  const cw = Math.round(w * PX), ch = Math.round(hgt * PX), fits: number[] = [];
-  for (let n = 1; n <= most; n++) {
-    const t = Float32Array.from({ length: cw * ch }, (_, i) => {
-      let s = 0;
-      for (let k = 0; k < 9; k++) s += +isArrow(((i % cw) + ((k % 3) + 0.5) / 3) / PX - w / 2, (Math.floor(i / cw) + (Math.floor(k / 3) + 0.5) / 3) / PX, n);
-      return s / 9;
-    });
-    const mt = t.reduce((a, b) => a + b, 0) / t.length;
-    let best = 0;
-    for (let oy = 0; oy + ch <= p.H; oy++) for (let ox = 0; ox + cw <= p.W; ox++) {
-      let sv = 0, svv = 0, stv = 0, stt = 0;
-      for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
-        const v = p.v[(oy + j) * p.W + ox + i], d = t[j * cw + i] - mt;
-        sv += v;
-        svv += v * v;
-        stv += d * v;
-        stt += d * d;
-      }
-      const dev = svv - (sv * sv) / (cw * ch);
-      if (dev / (cw * ch) > 60) best = Math.max(best, stv / Math.sqrt(dev * stt));
-    }
-    fits.push(best);
-  }
-  return fits;
-}
-
 /** How bright the print in the badge's place is, against the board's print (1) and its background (0). */
 export function badgeShare(photo: Rgba, h: Homography, board: Board, [x, y]: [number, number]): number {
   const all = grey(photo, h, 0, 0, board.w, board.h).v, spot = grey(photo, h, x - 0.2, y - 0.13, 0.4, 0.26).v;
@@ -78,10 +39,7 @@ export function badgeShare(photo: Rgba, h: Homography, board: Board, [x, y]: [nu
   return (at(spot, 0.93) - dark) / Math.max(20, white - dark);
 }
 
-/**
- * How much of the board's outermost line lies where the outline says, 0 to 1. The marks are small, so
- * they are only looked for when the outline is right on.
- */
+/** How much of the board's outermost line lies where the outline says, 0 to 1. */
 export function onFrame(photo: Rgba, h: Homography, board: Board): number {
   const P = 0.25, w = board.w + 2 * P, p = grey(photo, h, -P, -P, w, board.h + 2 * P), N = 12;
   const px = (x: number, y: number) => p.v[Math.max(0, Math.min(p.H - 1, Math.round((y + P) * PX - 0.5))) * p.W + Math.max(0, Math.min(p.W - 1, Math.round((x + P) * PX - 0.5)))];
@@ -101,15 +59,24 @@ export function onFrame(photo: Rgba, h: Homography, board: Board): number {
   return hits / all;
 }
 
-export function readMarks(photo: Rgba, h: Homography, board: Board, shipType: ShipType): Marks {
-  if (onFrame(photo, h, board) < ON_FRAME) return { energy: null, initiative: null };
-  const spot = ENERGY_AT[shipType];
+/** The badge scored 0.56 or more on real photos that have one, crooked tiles and all, and at most 0.49 on others. */
+const BADGE_FITS = 0.56;
+/** The right number of arrows scored 0.81 or more and led the others by 0.07; without arrows none got over 0.64. */
+const ARROWS_FIT = 0.77, ARROWS_LEAD = 0.05, NO_ARROWS = 0.66;
+
+/**
+ * `outlines`: ways the blueprint may lie, as tiles can pull a lined-up outline off. Marks count as seen
+ * by whichever shows them best; that they are missing is only believed when an outline is right on.
+ */
+export function readMarks(photo: Rgba, outlines: Homography[], board: Board, shipType: ShipType): Marks {
+  const spot = ENERGY_AT[shipType], right = Math.max(...board.slots.filter((s) => s.y === 0).map((s) => s.x)) + 1;
+  const best = (at: [number, number], d: Drawing) => Math.max(...outlines.map((h) => findMark(photo, h, at, d).fit)), exact = outlines.find((h) => onFrame(photo, h, board) >= ON_FRAME);
   let energy: boolean | null = null;
   if (spot) {
-    const s = badgeShare(photo, h, board, spot);
-    energy = flanks(photo, h, board, spot) > 0.25 ? null : s > 0.5 ? true : s < 0.3 ? false : null;
+    if (best(spot, BADGE) >= BADGE_FITS) energy = true;
+    else if (exact && flanks(photo, exact, board, spot) <= 0.25 && badgeShare(photo, exact, board, spot) < 0.3) energy = false;
   }
-  const fits = arrowFits(photo, h, board), ranked = fits.map((f, i) => [f, i + 1]).sort((a, b) => b[0] - a[0]);
-  const initiative = ranked[0][0] > 0.55 && ranked[0][0] - (ranked[1]?.[0] ?? 0) > 0.05 ? ranked[0][1] : ranked[0][0] < 0.3 ? 0 : null;
+  const ranked = Array.from({ length: MOST }, (_, i) => [best([right + 0.18, arrowsMiddle(i + 1)], arrows(i + 1)), i + 1]).sort((a, b) => b[0] - a[0]);
+  const initiative = ranked[0][0] >= ARROWS_FIT && ranked[0][0] - ranked[1][0] >= ARROWS_LEAD ? ranked[0][1] : ranked[0][0] < NO_ARROWS && exact ? 0 : null;
   return { energy, initiative };
 }

@@ -129,18 +129,20 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     turn.current++;
     show({ readings: settled, corners, flat, marks: none, larger: false }, photo, placed, true, settled, info);
     logTiming(info, since);
-    // Lining up the outline, the marks and a closer look for a bigger ship take longer than anyone should
-    // wait for: they are added to the review when they are there.
-    void getCrew()
-      .ask('checker', 'marks', { photo, board, corners, bigger, shipType })
-      .then((m) => {
-        const { others } = check(settled, m.marks);
-        setStage((s) => {
-          if (s?.at !== 'review' || s.photo !== photo || s.corners !== corners) return s;
-          const same = others.join() === s.draft.others.join();
-          return { ...s, corners: m.corners, draft: { ...s.draft, flat: m.flat, larger: m.larger, others, species: same ? s.draft.species : others.length === 1 ? others[0] : null, read: { ...s.draft.read, others, marks: m.marks } } };
-        });
-      })
+    // What takes longer than anyone should wait for is added to the review when it is there: the marks,
+    // which can show it's another species' board, then the outline lined up and a closer look all round.
+    const add = (more: Partial<Draft> & { marks: Marks }, to = corners) =>
+      setStage((s) => {
+        if (s?.at !== 'review' || s.photo !== photo || s.corners !== corners) return s;
+        const { marks, ...rest } = more, { others } = check(settled, marks), same = others.join() === s.draft.others.join();
+        return { ...s, corners: to, draft: { ...s.draft, ...rest, others, species: same ? s.draft.species : others.length === 1 ? others[0] : null, read: { ...s.draft.read, others, marks } } };
+      });
+    const c = getCrew();
+    void Promise.all([
+      c.ask('checker', 'marks', { photo, board, outlines: [corners, placed], shipType }).then((marks) => add({ marks })),
+      c.ask('aligner', 'finish', { photo, board, corners, held: placed, bigger, shipType }),
+    ])
+      .then(([, m]) => add({ marks: m.marks, flat: m.flat, larger: m.larger }, m.corners))
       .catch(() => {});
     return null;
   };

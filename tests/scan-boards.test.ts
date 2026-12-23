@@ -22,7 +22,7 @@ describe.skipIf(!existsSync(ART))('scans of species boards', () => {
     for (const type of ['interceptor', 'cruiser', 'dreadnought', 'starbase'] as const) {
       const t = templateFor(species, type)!, board = boardOf(layoutFor(t)), off = () => (rnd() - 0.5) * 0.25;
       const placed = cornersOf(board).map(([x, y]): Point => [AT[type][0] + (x + off()) * SLOT, AT[type][1] + (y + off()) * SLOT]);
-      const m = readMarks(photo, homography(cornersOf(board), align(photo, board, placed))!, board, type);
+      const m = readMarks(photo, [align(photo, board, placed), placed].map((c) => homography(cornersOf(board), c)!), board, type);
       if (type !== 'starbase') expect(m.energy, type).toBe(!!t.base.energy);
       expect([t.base.initiative, null], type).toContain(m.initiative);
       if (type !== 'starbase') expect(m.initiative, type).not.toBeNull();
