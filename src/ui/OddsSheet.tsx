@@ -1,9 +1,7 @@
 // Details behind the odds bar: most likely endings, firing order, and how the numbers were found.
-import { useState } from 'react';
 import type { BattleResult } from '../combat/types';
 import type { BuiltBattle } from '../state/toBattle';
 import { plural } from '../state/toBattle';
-import { battleInStateForge } from './automaton/stateforge';
 import { pct } from './OddsBar';
 import { Sheet } from './Sheet';
 
@@ -17,12 +15,6 @@ interface Props {
 }
 
 export function OddsSheet({ result, ms, built, colors, onDraw, onClose }: Props) {
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const openStateForge = () => {
-    const r = battleInStateForge(built.battle, result.order);
-    if ('url' in r) window.open(r.url, '_blank', 'noopener');
-    setRefusal('message' in r ? r.message : null);
-  };
   const top = result.outcomes.slice(0, 12);
   const approx = result.approximate;
   const elapsed = ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
@@ -88,15 +80,6 @@ export function OddsSheet({ result, ms, built, colors, onDraw, onClose }: Props)
       <button className="link" onClick={onDraw}>
         Draw as a state machine
       </button>
-      <br />
-      <button className="link" onClick={openStateForge}>
-        Open in StateForge
-      </button>
-      {refusal && (
-        <p className="muted small" role="alert">
-          {refusal}
-        </p>
-      )}
     </Sheet>
   );
 }
