@@ -20,8 +20,9 @@ Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
 - **Fight a battle:** put two fleets against each other, or attack Ancients, Guardians and the GCDS.
 - **See the odds:** each side's chance to win, and which ships are likely to survive. The part picker
   shows how much your odds would change with each part fitted.
-- **Scan a blueprint:** point the phone's camera at a real one, and a machine learning model running on the
-  phone reads its parts, ship and species. No picture is uploaded.
+- **Scan a blueprint:** point your camera at a real blueprint, and an ML model running locally on your phone
+  (or other device) detects it and reads its configuration. **Nothing you scan leaves your device**, so your
+  pictures are never used to train the model.
 
 <p align="center">
   <img src="images/blueprint-scan.gif" width="360" alt="Two Terran Interceptors and a Dreadnought against the advanced GCDS: pointing the phone at a Lyra Dreadnought's blueprint reads its eight parts, and accepting the scan turns the fleet into the Enlightened of Lyra and raises the win chance from 6% to 96%">
