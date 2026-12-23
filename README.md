@@ -72,8 +72,8 @@ It's built with React, TypeScript, three.js and Vite.
 | `ml/` | training the blueprint scanner's models |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
 
-Every push to `main` is linted, tested and deployed to https://halys.app by
-`.github/workflows/deploy.yml`.
+Every push to `main` is linted, tested and deployed to https://halys.app (see
+[`deploy.yml`](.github/workflows/deploy.yml)).
 
 ### Blueprint scanner
 
