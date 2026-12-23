@@ -26,7 +26,7 @@ export interface AutomatonState {
   turn: number;
   /** The side that fires, and so chooses. */
   shooter: 0 | 1;
-  /** Distinct rolls; empty on end states. */
+  /** Distinct rolls: first the one where nothing hits, then the likeliest first. Empty on end states. */
   rolls: Roll[];
 }
 
@@ -163,6 +163,7 @@ export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultO
     const shields = [...new Set(targets[foe].filter((_, g) => enemy[g].length > 0).map((t) => t.shield))].sort((x, y) => x - y);
 
     const rolls = new Map<string, Roll>();
+    let miss: Roll | undefined;
     const assigned = new Map<string, GroupDamage[][]>();
     for (const { p, hits, self } of rollDice(sides[shooter], index, kind, own[index].length, shields)) {
       const hitKey = hits.map((h) => h.damage + ':' + h.maxShield).sort().join(',');
@@ -181,8 +182,9 @@ export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultO
       const same = rolls.get(rollKey);
       if (same) same.p += p;
       else rolls.set(rollKey, { p, targets: to });
+      if (hits.length === 0 && self === 0) miss = rolls.get(rollKey);
     }
-    states[id].rolls = [...rolls.values()];
+    states[id].rolls = [...rolls.values()].sort((x, y) => Number(y === miss) - Number(x === miss) || y.p - x.p);
 
     const out = new Map<number, Transition>();
     for (const r of states[id].rolls)

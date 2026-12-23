@@ -2,9 +2,9 @@
 // Drag to pan, pinch or scroll to zoom.
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AutomatonRequest, AutomatonResponse } from '../../automaton.worker';
-import { DRAW_LIMITS } from '../../combat/automaton';
 import type { ActivationOrder, Battle } from '../../combat/types';
 import type { Drawing } from './layout';
+import { count, ENDING_NAMES, hasRerolls, REROLLS_MESSAGE, tooLargeMessage } from './text';
 
 interface Props {
   battle: Battle;
@@ -12,17 +12,15 @@ interface Props {
   onClose: () => void;
 }
 
-const ENDING_NAMES = { attacker: 'A wins', defender: 'D wins', draw: 'Draw' };
 /** State names smaller than this on screen, in pixels, are hidden. */
 const MIN_TEXT = 5;
 const NAME_SIZE = 13;
 /** Below this scale a dash is about a pixel long: too small to see, but slow to draw by the thousand. */
 const MIN_DASH_SCALE = 0.3;
 const MAX_SCALE = 4;
-const count = (n: number) => n.toLocaleString('en-US');
 
 export function AutomatonView({ battle, order, onClose }: Props) {
-  const rerolls = (battle.attacker.rerolls ?? 0) + (battle.defender.rerolls ?? 0) > 0;
+  const rerolls = hasRerolls(battle);
   const [reply, setReply] = useState<AutomatonResponse | null>(null);
 
   useEffect(() => {
@@ -42,9 +40,8 @@ export function AutomatonView({ battle, order, onClose }: Props) {
 
   const drawing = reply && 'drawing' in reply ? reply.drawing : null;
   let message = 'Drawing…';
-  if (rerolls) message = 'Lyra rerolls can’t be drawn yet. Set them to 0 to see the machine.';
-  else if (reply && 'tooLarge' in reply)
-    message = `This machine has more than ${count(DRAW_LIMITS[reply.tooLarge])} ${reply.tooLarge}, too many to draw. Try fewer ships.`;
+  if (rerolls) message = REROLLS_MESSAGE;
+  else if (reply && 'tooLarge' in reply) message = tooLargeMessage(reply.tooLarge);
   else if (reply && 'error' in reply) message = reply.error;
 
   return (

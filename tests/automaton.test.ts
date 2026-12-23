@@ -6,6 +6,7 @@ import { NEUTRALS } from '../src/data/neutrals';
 import { defaultBattle } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { layoutAutomaton } from '../src/ui/automaton/layout';
+import { battleInStateForge, stateForgeUrl } from '../src/ui/automaton/stateforge';
 import { ion, ship } from './testkit';
 
 const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
@@ -142,5 +143,75 @@ describe('the fight as a state machine', () => {
     expect(buildAutomaton(duel, undefined, { states: 3, transitions: 99 })).toEqual({ tooLarge: 'states' });
     expect(buildAutomaton(duel, undefined, { states: 4, transitions: 3 })).toEqual({ tooLarge: 'transitions' });
     expect(buildAutomaton(duel, undefined, { states: 4, transitions: 4 })).toHaveProperty('states');
+  });
+});
+
+/** Reads a StateForge link the way StateForge does (src/lib/url.ts there). */
+function readLink(url: string) {
+  const base64 = url.slice(url.indexOf('#B') + 2).replace(/-/g, '+').replace(/_/g, '/');
+  const buf = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  let at = 0;
+  const uint = () => {
+    let n = 0;
+    for (let shift = 0; ; shift += 7) {
+      const b = buf[at++];
+      n |= (b & 127) << shift;
+      if (b < 128) return n >>> 0;
+    }
+  };
+  const int = () => {
+    const n = uint();
+    return (n >>> 1) ^ -(n & 1);
+  };
+  const text = () => {
+    const len = uint();
+    at += len;
+    return new TextDecoder().decode(buf.subarray(at - len, at));
+  };
+  const list = <T,>(read: () => T): T[] => Array.from({ length: uint() }, read);
+  const version = buf[at++];
+  const mode = buf[at++];
+  const states = list(() => ({ flags: buf[at++], name: text(), x: int(), y: int() }));
+  const arrows = list(() => ({ from: uint(), to: uint(), symbols: list(text) }));
+  return { version, mode, states, arrows, grammar: buf[at++], left: buf.length - at };
+}
+
+describe('the StateForge link', () => {
+  it.each(Object.entries({ duel, ...CASES }))('%s: holds the whole machine', (_, battle) => {
+    const a = build(battle);
+    const m = readLink(stateForgeUrl(a));
+    expect([m.version, m.grammar, m.left]).toEqual([1, 0, 0]);
+    expect(m.states.map((s) => s.flags & 1)).toEqual(a.states.map((_, i) => (i === 0 ? 1 : 0)));
+    expect(m.states.map((s) => !!(s.flags & 2))).toEqual(a.states.map((s) => s.ending === 'attacker'));
+    expect(new Set(m.states.map((s) => s.name)).size).toBe(a.states.length);
+    expect(m.arrows.map((t) => [t.from, t.to])).toEqual(a.transitions.map((t) => [t.from, t.to]));
+
+    // Following a roll's letter leads exactly where the roll does.
+    a.states.forEach((s, i) => {
+      const out = m.arrows.filter((t) => t.from === i);
+      const letters = [...new Set(out.flatMap((t) => t.symbols))].sort();
+      expect(letters).toHaveLength(s.rolls.length);
+      const led = letters.map((c) => out.filter((t) => t.symbols.includes(c)).map((t) => t.to).sort((x, y) => x - y));
+      expect(led).toEqual(s.rolls.map((r) => [...r.targets].sort((x, y) => x - y)));
+      expect(letters.every((c) => [...c].length === 1)).toBe(true);
+    });
+    expect(m.mode).toBe(a.transitions.some((t) => t.choice) ? 1 : 0);
+  });
+
+  it('"a" leaves the damage as it was', () => {
+    for (const battle of Object.values(CASES)) {
+      const a = build(battle);
+      for (const s of a.states) {
+        if (s.ending) continue;
+        expect(s.rolls[0].targets).toHaveLength(1);
+        const to = a.states[s.rolls[0].targets[0]];
+        expect(to.ending === 'defender' || to.damage === s.damage).toBe(true);
+      }
+    }
+  });
+
+  it('says why there is no link', () => {
+    expect(battleInStateForge({ ...duel, attacker: { ...duel.attacker, rerolls: 1 } })).toHaveProperty('message', expect.stringMatching(/Lyra/));
+    expect(battleInStateForge({ attacker: side([[cru, 4], [int, 8]]), defender: side([[cru, 4], [int, 8]]) })).toHaveProperty('message', expect.stringMatching(/1,500 states/));
   });
 });
