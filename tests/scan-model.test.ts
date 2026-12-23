@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { readModel, readWithModel } from '../src/scan/model';
 import { templateFor } from '../src/data/blueprints';
+import { PART_BY_ID } from '../src/data/parts';
 import { layoutFor } from '../src/data/boardLayout';
 import { boardOf } from '../src/scan/geometry';
 import { readSlots } from '../src/scan/read';
@@ -31,3 +32,9 @@ it.skipIf(!existsSync(FILE)).each([['simulator art', simulatorTiles], ['rulebook
   expect(right / slots).toBeGreaterThanOrEqual(0.95);
   expect(falselySure / slots).toBeLessThanOrEqual(0.01);
 }, 60_000);
+
+it.skipIf(!existsSync(FILE))('knows no part that the app lacks, as the scanner could never name it', () => {
+  const b = readFileSync(FILE), { names } = readModel(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer);
+  // Morph Shield repairs damage in combat, which the solver can't do yet.
+  expect(names.filter((n) => n !== 'empty' && !PART_BY_ID[n])).toEqual(['morph_shield']);
+});

@@ -26,6 +26,8 @@ export interface ShipPart {
   /** + produced, - consumed. */
   energy: number;
   isDrive: boolean;
+  /** Moves without wormholes: drawn as a ring of sectors instead of a number. */
+  jump?: boolean;
   discovery: boolean;
   /** Where the numbers come from: a document + page, a tile image or a board scan. "unverified" if not given, which the tests reject. */
   source: string;

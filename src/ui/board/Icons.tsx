@@ -19,6 +19,13 @@ export const Hex = () => (
   </svg>
 );
 
+/** Jump Drive: a sector and all its neighbours. */
+export const JumpIcon = () => (
+  <svg viewBox="0 0 100 100" className="jump">
+    <path d="M67.0,50.0L58.5,64.7L41.5,64.7L33.0,50.0L41.5,35.3L58.5,35.3ZM92.5,64.7L84.0,79.4L67.0,79.4L58.5,64.7L67.0,50.0L84.0,50.0ZM67.0,79.4L58.5,94.2L41.5,94.2L33.0,79.4L41.5,64.7L58.5,64.7ZM41.5,64.7L33.0,79.4L16.0,79.4L7.5,64.7L16.0,50.0L33.0,50.0ZM41.5,35.3L33.0,50.0L16.0,50.0L7.5,35.3L16.0,20.6L33.0,20.6ZM67.0,20.6L58.5,35.3L41.5,35.3L33.0,20.6L41.5,5.8L58.5,5.8ZM92.5,35.3L84.0,50.0L67.0,50.0L58.5,35.3L67.0,20.6L84.0,20.6Z" fill="none" stroke="#fff" strokeWidth="5" strokeLinejoin="miter" />
+  </svg>
+);
+
 export const HullIcon = () => (
   <svg viewBox="0 0 100 100" style={{ width: '.95em' }}>
     <circle cx="50" cy="50" r="44" fill="none" stroke="#fff" strokeWidth="8" />
