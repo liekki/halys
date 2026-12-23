@@ -19,7 +19,7 @@ interface Props {
 const nameOf = (id: string) => SPECIES.find((s) => s.id === id)?.name ?? id;
 
 export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccept, onCancel }: Props) {
-  const n = draft.unsure.length, named = draft.read.marks.named;
+  const n = draft.unsure.length, named = draft.read.marks.named, toCheck = n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check.` : '';
   const list = (ships: ShipType[]) => ships.map((t) => SHIP_TYPE_NAMES[t]).join(' and ');
   /** Words of the sentence that open the list of species: the real one lies over them, unseen. */
   const choice = (text: string) => (
@@ -54,9 +54,9 @@ export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccep
         ) : draft.larger ? (
           'This looks like another ship’s blueprint.'
         ) : draft.checked && !named ? (
-          `${n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check. ` : ''}Couldn’t tell the species, so it stays ${nameOf(species)}.`
+          `${toCheck} Couldn’t tell the species. Keeping ${nameOf(species)}.`
         ) : (
-          `${n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check.` : 'Experimental scan.'} Tap a part to change it.`
+          toCheck
         )}
       </p>
       <button className="scan-btn" onClick={onCancel}>

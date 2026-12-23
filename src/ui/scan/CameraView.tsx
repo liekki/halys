@@ -12,8 +12,6 @@ import { CAUGHT } from './useScan';
 interface Props {
   board: Board;
   name: string;
-  /** Named on screen: the slots are read by this species' board, so the wrong one misreads them. */
-  species: string;
   /** Whether tilt may be read. */
   motion: Promise<boolean>;
   /** Reads a frame of the live picture and gives what it has shown so far; null = stop. Without it, only photos are read. */
@@ -71,7 +69,7 @@ function flash(ctx: CanvasRenderingContext2D, board: Board, squares: Point[][], 
   ctx.stroke();
 }
 
-export function CameraView({ board, name, species, motion, look, caught, onPhoto, onClose }: Props) {
+export function CameraView({ board, name, motion, look, caught, onPhoto, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null), file = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLDivElement>(null), bottom = useRef<HTMLDivElement>(null);
   /** The outline's corners in the video, as last drawn. */
@@ -228,9 +226,9 @@ export function CameraView({ board, name, species, motion, look, caught, onPhoto
       <video ref={video} playsInline muted />
       <canvas ref={canvas} hidden={!ready} />
       <div ref={top} className="scan-bar top">
-        <span>{error || (caught ? 'All parts read' : low ? 'Raise the phone' : wrong ? (
-            'species' in wrong ? `This is ${aBlueprintOf(wrong.species)}. Close, and choose that species first` : `This looks like ${wrong.ship === 'bigger' ? 'a bigger ship' : `the ${SHIP_TYPE_NAMES[wrong.ship]}`}. Point at the ${name}`
-          ) : count ? `${species} ${name}: ${count} of ${board.slots.length} read. Tilt a little if there’s glare` : `${species}: fit the ${name} to the outline`)}</span>
+        <span>{error || (caught ? `${board.slots.length} of ${board.slots.length} read` : low ? 'Raise the phone' : wrong ? (
+            'species' in wrong ? `This is ${aBlueprintOf(wrong.species)}. Choose that species first` : `This looks like ${wrong.ship === 'bigger' ? 'a bigger ship' : `the ${SHIP_TYPE_NAMES[wrong.ship]}`}. Point at the ${name}`
+          ) : count ? `${count} of ${board.slots.length} read` : `Fit the ${name} to the outline`)}</span>
         <button className="scan-btn" onClick={onClose}>
           Close
         </button>

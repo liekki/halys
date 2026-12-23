@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useState, type Dispatch } from '
 import { createPortal } from 'react-dom';
 import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { labelOf, layoutFor, layoutOf, shapeOf } from '../data/boardLayout';
-import { SPECIES, templateFor } from '../data/blueprints';
+import { templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint, type ShipType } from '../data/types';
 import { convert, countOf, discoveriesInUse, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, sameRef, sideOf, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
@@ -155,7 +155,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         scan.stage.at !== 'review' &&
         createPortal(
           scan.stage.at === 'camera' ? (
-            <CameraView board={boardShape} name={name} species={SPECIES.find((s) => s.id === scan.laid)?.name ?? scan.laid} motion={scan.stage.motion} caught={scan.stage.caught ?? null} look={scan.look} onPhoto={scan.photo} onClose={scan.close} />
+            <CameraView board={boardShape} name={name} motion={scan.stage.motion} caught={scan.stage.caught ?? null} look={scan.look} onPhoto={scan.photo} onClose={scan.close} />
           ) : scan.stage.at === 'corners' ? (
             <CornerEditor
               board={boardShape}
