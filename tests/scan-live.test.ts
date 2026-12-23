@@ -24,10 +24,8 @@ describe('settling', () => {
   it('bridges frames where a reflection hides the slot', () => {
     expect(after([[r(0, 'hull')], [r(0, null, false)], [r(0, 'hull')], [r(0, 'ion_cannon', false)], [r(0, 'hull')]])).toEqual([[0, 'hull']]);
   });
-  it('takes longer to believe a slot is empty', () => {
-    const empty = (n: number) => Array.from({ length: n }, () => [r(0, null)]);
-    expect(after(empty(5))).toEqual([]);
-    expect(after(empty(6))).toEqual([[0, null]]);
+  it('settles an empty slot as fast as a part', () => {
+    expect(after([[r(0, null)], [r(0, null)], [r(0, null)]])).toEqual([[0, null]]);
   });
   it('waits while frames disagree, until the old ones are forgotten', () => {
     const hull = Array.from({ length: 3 }, () => [r(0, 'hull')]), ion = (n: number) => Array.from({ length: n }, () => [r(0, 'ion_cannon')]);

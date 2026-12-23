@@ -6,10 +6,6 @@ import type { SlotReading } from './recognise';
 const KEPT = 12;
 /** A slot is settled once this many frames, over at least this long (ms), were sure of the same part. */
 const AGREE = 3, SPAN = 500;
-/** For an empty slot, as a reflection can hide a part for a while. */
-const AGREE_EMPTY = 6, SPAN_EMPTY = 1200;
-
-const agreed = (part: string | null, times: number, span: number) => (part ? times >= AGREE && span >= SPAN : times >= AGREE_EMPTY && span >= SPAN_EMPTY);
 
 export interface Votes {
   add: (readings: SlotReading[], at: number) => void;
@@ -28,7 +24,7 @@ export function votes(): Votes {
     settled: () => {
       const bySlot = new Map<number, { at: number; r: SlotReading }[]>();
       for (const { at, readings } of kept) for (const r of readings) if (r.sure) bySlot.set(r.slot, [...(bySlot.get(r.slot) ?? []), { at, r }]);
-      return [...bySlot.values()].filter((v) => agreed(v[0].r.part, v.length, v[v.length - 1].at - v[0].at) && v.every((x) => x.r.part === v[0].r.part)).map((v) => v[v.length - 1].r);
+      return [...bySlot.values()].filter((v) => v.length >= AGREE && v[v.length - 1].at - v[0].at >= SPAN && v.every((x) => x.r.part === v[0].r.part)).map((v) => v[v.length - 1].r);
     },
     frames: () => frames,
   };
