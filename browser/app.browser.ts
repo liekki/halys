@@ -68,3 +68,27 @@ test('says so when the solver cannot be loaded', async ({ page }) => {
   await slot(page, 'Ion Cannon').first().click();
   await expect(page.getByRole('dialog', { name: 'Choose a part' })).toBeVisible();
 });
+
+test.describe('offline', () => {
+  test.use({ serviceWorkers: 'allow' });
+
+  test('opens and solves without a connection, with the 3D scene stored', async ({ page, context }) => {
+    await page.goto('/');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+
+    await context.setOffline(true);
+    await page.reload();
+    await expect(odds(page)).toBeVisible();
+    const before = await odds(page).getAttribute('aria-label');
+    await slot(page, 'Ion Cannon').first().click();
+    await page.getByRole('button', { name: 'EMPTY SLOT' }).click();
+    await expect(odds(page)).not.toHaveAttribute('aria-label', before!);
+
+    const stored = await page.evaluate(async () => {
+      const files = await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((r) => r.url)));
+      return files.flat().filter((f) => /\/assets\/scene-.*\.js$/.test(f)).length;
+    });
+    expect(stored).toBe(1);
+  });
+});

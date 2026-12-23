@@ -2,6 +2,7 @@
 // it is opened again at every start, so without a way past it the app would stay broken.
 import { Component, type ReactNode } from 'react';
 import { setAside } from '../state/setAside';
+import { applyUpdate } from './update';
 
 export class Recovery extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -17,7 +18,8 @@ export class Recovery extends Component<{ children: ReactNode }, { failed: boole
         <h1>Halys couldn’t open this battle</h1>
         <p>Your saved battle hasn’t been changed. Try again, or start a new battle in its place.</p>
         <div>
-          <button onClick={() => location.reload()}>Try again</button>
+          {/* A newer version, if one is waiting, may be what mends it. */}
+          <button onClick={applyUpdate}>Try again</button>
           <button
             onClick={() => {
               setAside(localStorage);

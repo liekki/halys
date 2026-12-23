@@ -14,6 +14,8 @@ export default defineConfig({
   use: {
     ...devices['Pixel 7'],
     baseURL: `http://localhost:${PORT}`,
+    // It would answer the requests that tests make fail. The offline test allows it.
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
     // No WebGL: drawn in software, as in CI, the scene takes many seconds. The fleets are a list instead.
     launchOptions: { args: ['--disable-3d-apis'] },
