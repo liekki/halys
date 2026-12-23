@@ -72,7 +72,8 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const parts = pickerOrder(template, null, battle.expansions);
   const scan = useScan(
     boardShape,
-    template.slots.map((printed) => [...new Set([...parts, printed, null])]),
+    // A printed part shows whenever no tile covers it, so only a slot printed empty can be empty.
+    template.slots.map((printed) => [...new Set([...parts, printed])]),
   );
   const draft = scan.stage?.at === 'review' ? scan.stage.draft : null;
   const state = draft ? reduce(battle, { type: 'setSlots', ref: refG, slots: draft.slots }) : battle;

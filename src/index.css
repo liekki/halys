@@ -366,4 +366,5 @@ button, input, select { font: inherit; color: inherit; }
 .scan-side p b { display: block; margin-bottom: 2px; font: 700 13px 'Oxanium', system-ui; color: #fff; }
 .scan-links { display: flex; gap: 14px; } .scan-links .link { padding: 8px 0; }
 .scan-actions { display: flex; gap: 8px; } .scan-actions .scan-btn { flex: 1; padding: 0 6px; }
+@media (max-height: 720px) { .scan-review { padding: 4px 0; } .scan-flat { max-height: 84px; } .scan-links .link { padding: 3px 0; } .scan-actions .scan-btn { min-height: 34px; } }
 .slot.unsure::after { content: ''; position: absolute; inset: 1px; border: 2.5px dashed #ffb020; pointer-events: none; }
