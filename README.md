@@ -50,11 +50,11 @@ Needs Node 22.12 or newer.
 
 ```sh
 npm install
-npm run tiles    # optional: tile data for the scanner's tests (see below)
-npm run dev      # http://localhost:5173
+npm run dev        # http://localhost:5173
+npm run dev:phone  # over HTTPS on the local network, to try the scanner on a phone
 npm run lint
-npm test         # unit tests, including a Monte Carlo cross-check
-npm run build    # into dist/; fails if a models/ folder of old mod files is in it
+npm test           # unit tests, including a Monte Carlo cross-check
+npm run build      # into dist/; fails if a models/ folder of old mod files is in it
 BENCH=1 npx vitest run tests/bench.test.ts --silent=false   # timings
 ```
 
@@ -69,7 +69,7 @@ It's built with React, TypeScript, three.js and Vite.
 | `src/scan/` | reading a photographed blueprint |
 | `src/state/` | the battle being planned |
 | `src/ui/` | the rest of the interface |
-| `ml/` | training the blueprint scanner's model |
+| `ml/` | training the blueprint scanner's models |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
 
 Every push to `main` is linted, tested and deployed to https://halys.app by
@@ -80,14 +80,6 @@ Every push to `main` is linted, tested and deployed to https://halys.app by
 The scanner opens from the camera button on a blueprint and uses two small models: `parts.model` recognises
 the part in each slot, and `species.model` tells the species and ship from the strip printed above the
 blueprint. Both are in `public/scan/` and are trained by the scripts in `ml/`.
-
-`npm run tiles` adds tile measurements, which some of the scanner's tests need and which read the parts
-if there is no model. It assumes the necessary tile pictures can be found in `resources/reference/`, which
-are not included in this repository.
-
-`npm run dev:phone` serves the app on the local network, to try the scanner on a phone. It uses HTTPS, as
-phones don't allow the camera without it. Each accepted scan is saved to `resources/scans/` (or
-`SCANS_DIR`) with what was read and what was accepted.
 
 ## License
 
