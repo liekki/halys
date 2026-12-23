@@ -13,7 +13,7 @@
 // precision however rarely a round changes anything, and which finds battles that never end: those
 // count as a win for the defender.
 import { partSide, type SideParts } from './repairSides';
-import { hasRift, RiftTreeStore, riftDice, SelfTable, type RiftEndgameTable } from './rift';
+import { hasCannon, hasRift, RiftTreeStore, riftDice, SelfTable, type RiftEndgameTable } from './rift';
 import { firingOrder, multisetCount, tieOrders, TreeStore, type EndgameTable } from './solver';
 import { hasDice, HitEngine, reachableDamages, SideCodec, sideHitDamages, type FastTree, type FlatGroup, type RerollChance, type SideIdx } from './state';
 import { TooLargeError, type Battle, type BattleResult, type CombatProfile, type Side, type SurvivorOutcome } from './types';
@@ -37,8 +37,6 @@ const repairOf = (p: CombatProfile) => (p.hull > 0 ? (p.repair ?? 0) : 0);
 /** Whether repair can matter: a ship without hull is destroyed by any hit. */
 export const hasRepair = (battle: Battle) =>
   [battle.attacker, battle.defender].some((s) => s.groups.some((g) => g.count > 0 && repairOf(g.profile) > 0));
-
-const hasCannon = (p: CombatProfile) => riftDice(p) > 0 || hasDice(p.cannons);
 
 export interface RepairSolveOptions {
   stateLimit?: number;

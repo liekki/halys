@@ -31,6 +31,7 @@ import {
   reachableDamages,
   SideCodec,
   sideHitDamages,
+  sideName,
   UNCHANGED_FAST_TREE,
   UNCHANGED_REROLL_TREE,
   type FastTree,
@@ -3299,5 +3300,3 @@ class Solver {
     return [...outcomes.values()].sort((a, b) => b.probability - a.probability);
   }
 }
-
-const sideName = (s: SideIdx) => (s === 0 ? 'Attacker' : 'Defender');

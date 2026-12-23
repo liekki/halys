@@ -11,7 +11,7 @@
 
 import { categoryProbabilities, compositions } from './dice';
 import { buildRepairEndgame, hasRepair } from './repair';
-import { buildRiftEndgameTable, hasRift, riftDice, type RiftEndgameTable } from './rift';
+import { buildRiftEndgameTable, hasCannon, hasRift, riftDice, type RiftEndgameTable } from './rift';
 import { buildEndgameTable, type EndgameTable, type SolveOptions } from './solver';
 import { hasDice, reachableDamages, sideHitDamages, type SideIdx } from './state';
 import {
@@ -33,8 +33,6 @@ const REPAIR_MAX_ROUNDS = 200;
 const CUT_OFF_ALLOWED = 0.001;
 const MAX_FIRST_STRATA = 128;
 const RIFT_FACE_PROBS = [2 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
-
-const hasCannon = (p: CombatProfile): boolean => hasDice(p.cannons) || riftDice(p) > 0;
 
 interface SimGroup {
   side: SideIdx;

@@ -27,8 +27,11 @@ import {
   HitEngine,
   lookupGroupRank,
   reachableDamages,
+  resizeF64,
+  resizeI32,
   SideCodec,
   sideHitDamages,
+  sideName,
   type FlatGroup,
   type GroupRankTrie,
   type HitType,
@@ -74,9 +77,8 @@ export const riftDice = (p: CombatProfile) => p.rift ?? 0;
 export const hasRift = (battle: Battle) =>
   [battle.attacker, battle.defender].some((s) => s.groups.some((g) => g.count > 0 && riftDice(g.profile) > 0));
 
-const hasCannon = (p: CombatProfile) => riftDice(p) > 0 || hasDice(p.cannons);
+export const hasCannon = (p: CombatProfile) => riftDice(p) > 0 || hasDice(p.cannons);
 const hasMissile = (p: CombatProfile) => hasDice(p.missiles);
-const sideName = (s: SideIdx) => (s === 0 ? 'Attacker' : 'Defender');
 
 /** Applies `self` points of damage to the shooter's Rift-armed ships by the fixed rule. */
 export function selfDamageOptions(targets: TargetGroup[], rift: boolean[], start: GroupDamage[], self: number): GroupDamage[][] {
@@ -263,18 +265,6 @@ export class SelfTable {
 }
 
 // ---------- Flat RiftArena ----------
-
-function resizeF64(src: Float64Array, newCap: number): Float64Array {
-  const dst = new Float64Array(newCap);
-  dst.set(src);
-  return dst;
-}
-
-function resizeI32(src: Int32Array, newCap: number): Int32Array {
-  const dst = new Int32Array(newCap);
-  dst.set(src);
-  return dst;
-}
 
 function resizeU16(src: Uint16Array, newCap: number): Uint16Array {
   const dst = new Uint16Array(newCap);

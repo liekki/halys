@@ -6,6 +6,7 @@ import { categoryProbabilities, compositions } from './dice';
 import { DIE_COLOURS, DIE_DAMAGE, type CombatProfile, type DiceCounts, type DieColour, type Side } from './types';
 
 export type SideIdx = 0 | 1; // 0 = attacker, 1 = defender
+export const sideName = (s: SideIdx) => (s === 0 ? 'Attacker' : 'Defender');
 
 export interface FlatGroup {
   side: SideIdx;
@@ -315,13 +316,13 @@ export class FastTreeArena {
   }
 }
 
-function resizeF64(src: Float64Array, newCap: number): Float64Array {
+export function resizeF64(src: Float64Array, newCap: number): Float64Array {
   const dst = new Float64Array(newCap);
   dst.set(src);
   return dst;
 }
 
-function resizeI32(src: Int32Array, newCap: number): Int32Array {
+export function resizeI32(src: Int32Array, newCap: number): Int32Array {
   const dst = new Int32Array(newCap);
   dst.set(src);
   return dst;
