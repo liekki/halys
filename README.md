@@ -16,7 +16,8 @@ Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
 </p>
 
 - **Plan blueprints:** fit parts to any species' ships and see their energy, initiative, hull and dice.
-  Covers the base game and the Outcasts, Seekers and Rift Cannon expansions.
+  Covers the base game, the Outcasts, Seekers and Rift Cannon expansions, and the two extra discoveries from
+  Remnants for Worlds Afar.
 - **Fight a battle:** put two fleets against each other, or attack Ancients, Guardians and the GCDS.
 - **See the odds:** each side's chance to win, and which ships are likely to survive. The part picker
   shows how much your odds would change with each part fitted.
@@ -35,14 +36,14 @@ is to fire, the dice give the chance of moving to each next state, and the playe
 their hits go to.
 
 It is solved by backward induction: starting from the states where one fleet is destroyed, whose odds are
-known, and working back to the start of the battle, with each side always making its best choice. A round
-where everyone misses leads back to the same state, and that loop is solved with algebra rather than by
-repeating it. The odds are therefore exact, not simulated.
+known, and working back to the start of the battle. Players always make their best choice, while Ancients,
+Guardians and the GCDS pick targets by the rulebook. A round where everyone misses leads back to the same
+state, and that loop is solved with algebra rather than by repeating it. The odds are therefore exact, not
+simulated.
 
-Battles with too many states are estimated with Monte Carlo sampling instead: over 24 million, or 2 million
-with Rift Cannons and 4 million with ships that repair themselves (Morph Shield discovery). Those odds are marked
-≈, with the margin of error in the details. It all runs in your browser, and the maths is in
-[`docs/specs/`](docs/specs/).
+Battles with millions of states can be too big for this, and are estimated with Monte Carlo sampling instead.
+Those odds are marked ≈, with the margin of error in the details. It all runs in your browser, and the maths
+is in [`docs/specs/`](docs/specs/).
 
 ## Development
 
@@ -54,8 +55,7 @@ npm run dev        # http://localhost:5173
 npm run dev:phone  # over HTTPS on the local network, to try the scanner on a phone
 npm run lint
 npm test           # unit tests, including a Monte Carlo cross-check
-npm run build      # into dist/; fails if a models/ folder of old mod files is in it
-BENCH=1 npx vitest run tests/bench.test.ts --silent=false   # timings
+npm run build      # into dist/
 ```
 
 It's built with React, TypeScript, three.js and Vite.
