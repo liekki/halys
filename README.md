@@ -29,10 +29,18 @@ Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
 
 ## How the odds are worked out
 
-Each battle is solved exactly, as a game of chance in which both sides assign their hits optimally and
-fight to the death. The solver runs in your browser, in a web worker. Battles too big to solve
-exactly are estimated by sampling instead; those odds are marked ≈, with the margin of error in the
-details. The design and the maths are in [`docs/specs/`](docs/specs/).
+The battle is turned into a Markov decision process. A state is the damage on every ship and whose turn it
+is to fire, the dice give the chance of moving to each next state, and the players choose which ships
+their hits go to.
+
+It is solved by backward induction: starting from the states where one fleet is destroyed, whose odds are
+known, and working back to the start of the battle, with each side always making its best choice. A round
+where everyone misses leads back to the same state, and that loop is solved with algebra rather than by
+repeating it. The odds are therefore exact, not simulated.
+
+Battles with too many states are estimated with Monte Carlo sampling instead. Those odds are marked ≈, with
+the margin of error in the details. It all runs in your browser, and the maths is in
+[`docs/specs/`](docs/specs/).
 
 ## Development
 
