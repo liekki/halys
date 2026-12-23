@@ -9,7 +9,8 @@ import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint, type ShipType } from '../data/types';
 import { convert, countOf, discoveriesInUse, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, sameRef, sideOf, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
-import { Bolt, CameraIcon, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
+import { BuiltIn, platePlace } from './board/BuiltIn';
+import { CameraIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
 import { PartTile } from './board/PartTile';
 import { OUTSIDE_PARTS, pickerOrder } from './board/parts';
@@ -97,7 +98,6 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const bp = draft ? { ...saved, species: draft.species ?? saved.species, slots: draft.slots } : saved;
   const template = requireTemplate(bp);
   const cols = useMemo(() => layoutFor(template), [template]);
-  const shape = shapeOf(bp.species, bp.shipType);
   const label = labelOf(bp.species, bp.shipType);
   const stats = computeStats(bp);
 
@@ -107,23 +107,12 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
     return { top: c.y + Math.min(...dys), h: Math.max(...dys) - Math.min(...dys) + 1 };
   };
   const bottom = (c: (typeof cols)[number]) => span(c).top + span(c).h;
-  const inNotch = (c: (typeof cols)[number]) => !!shape.notch && c.x >= shape.notch[0] && c.x < shape.notch[0] + shape.notch[1];
-  const H = Math.max(...cols.map(bottom), ...cols.filter(inNotch).map((c) => bottom(c) + 0.41));
+  const { plate } = shapeOf(bp.species, bp.shipType);
+  const builtIn = { ...template.base, shield: template.extras.reduce((n, id) => n + PART_BY_ID[id].shield, 0) };
+  const place = platePlace(builtIn, cols, plate);
+  const H = Math.max(...cols.map(bottom), place ? place.y + place.h : 0);
   const U = useSlotSize(area, ncols, H);
   const W = ncols * U + 2;
-
-  // Built-in energy goes in the notch, else under a short column, else into the strip below.
-  const baseEnergy = template.base.energy ?? 0;
-  let energyAt: { x: number; y: number } | null = null;
-  if (baseEnergy) {
-    if (shape.notch) {
-      const [x, w] = shape.notch;
-      energyAt = { x: (x + w / 2) * U - 20, y: (Math.max(...cols.filter(inNotch).map(bottom)) + 0.07) * U };
-    } else {
-      const short = cols.find((c) => bottom(c) <= H - 0.35);
-      if (short) energyAt = { x: (short.x + 0.5) * U - 22, y: (bottom(short) + 0.12) * U };
-    }
-  }
 
   const pick = (id: string | null) => {
     if (sel === 'out') dispatch({ type: 'setOutside', ref: refG, parts: id ? [id] : [] });
@@ -148,10 +137,6 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
     if (sameRef(ref, refG)) return 'On this ship';
     return (ref.side === refG.side ? 'On ' : 'Enemy ') + SHIP_TYPE_NAMES[ref.key as ShipType];
   };
-
-  const strip = baseEnergy && !energyAt ? [{ k: 'e', el: <><b>{baseEnergy}</b><Bolt /></> }] : [];
-  if (template.base.computer) strip.push({ k: 'c', el: <span className="tcomp">+{template.base.computer}</span> });
-  if (template.base.hull) strip.push({ k: 'h', el: <><b>{template.base.hull}</b><HullIcon /></> });
 
   return (
     <div ref={setPanel} className="panel-inner">
@@ -219,12 +204,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
               </div>
             );
           })}
-          {energyAt && (
-            <span className="badge" style={{ left: energyAt.x, top: energyAt.y }} title="Built-in energy">
-              {baseEnergy}
-              <Bolt />
-            </span>
-          )}
+          <BuiltIn parts={builtIn} cols={cols} at={plate} U={U} />
           {!template.allowsDrives && bp.shipType === 'starbase' && (
             <span className="nodrive-mark" style={{ left: 1.5 * U - 12, top: 0.08 * U }} title="Can't take drives">
               <NoDrive />
@@ -253,16 +233,6 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
       {!draft && (
         <div className="bp-foot">
           <div className="strip">
-            {strip.map((s) => (
-              <span key={s.k} className="badge static" title="Built into the blueprint">
-                {s.el}
-              </span>
-            ))}
-            {template.extras.map((id, i) => (
-              <div key={id + i} className="mini fixed" style={{ '--u': '46px' } as React.CSSProperties} title="Printed on the blueprint">
-                <PartTile id={id} />
-              </div>
-            ))}
             <div
               className={'mini outside' + (bp.outside.length ? '' : ' empty') + (sel === 'out' ? ' sel' : '')}
               style={{ '--u': '46px' } as React.CSSProperties}

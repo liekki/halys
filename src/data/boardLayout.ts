@@ -11,14 +11,21 @@ export interface BoardColumn {
   nodes: (string | null)[];
 }
 
+/** Where the plate with what is built in goes: under the column at `x`, or under `w` columns from there, or above it. */
+export interface PlatePlace {
+  x: number;
+  w?: number;
+  above?: boolean;
+}
+
 export interface BoardShape {
   cols: BoardColumn[];
-  /** Columns [first x, width] with an indent under them in the outline. */
-  notch?: [number, number];
+  plate: PlatePlace;
 }
 
 export const BOARD: Record<ShipType, BoardShape> = {
   interceptor: {
+    plate: { x: 0, above: true },
     cols: [
       { x: 0, y: 0.8, nodes: ['nuclear_source'] },
       { x: 1, y: 0, nodes: ['ion_cannon', 'nuclear_drive'] },
@@ -26,7 +33,7 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
   cruiser: {
-    notch: [1, 1],
+    plate: { x: 1 },
     cols: [
       { x: 0, y: 0.41, nodes: ['electron_computer', 'nuclear_source'] },
       { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] },
@@ -34,7 +41,7 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
   dreadnought: {
-    notch: [1, 2],
+    plate: { x: 1, w: 2 },
     cols: [
       { x: 0, y: 0.41, nodes: ['electron_computer', 'nuclear_source'] },
       { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] },
@@ -43,6 +50,7 @@ export const BOARD: Record<ShipType, BoardShape> = {
     ],
   },
   starbase: {
+    plate: { x: 1 },
     cols: [
       { x: 0, y: 0, nodes: ['electron_computer', 'hull'] },
       { x: 1, y: 0.5, nodes: [null] },
@@ -51,6 +59,7 @@ export const BOARD: Record<ShipType, BoardShape> = {
   },
   // Exiles Orbital (Outcasts rules p. 1): a diagonal of three slots, hull at the bottom left.
   orbital: {
+    plate: { x: 0, above: true },
     cols: [
       { x: 0, y: 1, nodes: ['hull'] },
       { x: 1, y: 0.5, nodes: ['ion_turret_exile'] },
@@ -62,14 +71,15 @@ export const BOARD: Record<ShipType, BoardShape> = {
 /** Boards laid out otherwise than the standard one (photos of the boards). */
 const OWN: Record<string, Partial<Record<ShipType, BoardShape>>> = {
   planta: {
-    interceptor: { cols: [{ x: 0, y: 0.8, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon'] }, { x: 2, y: 0.8, nodes: ['nuclear_drive'] }] },
-    cruiser: { cols: [{ x: 0, y: 0.41, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 2, y: 0.41, nodes: [null, 'nuclear_drive'] }] },
+    interceptor: { plate: { x: 1 }, cols: [{ x: 0, y: 0.8, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon'] }, { x: 2, y: 0.8, nodes: ['nuclear_drive'] }] },
+    cruiser: { plate: { x: 0 }, cols: [{ x: 0, y: 0.41, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 2, y: 0.41, nodes: [null, 'nuclear_drive'] }] },
     dreadnought: {
+      plate: { x: 0 },
       cols: [{ x: 0, y: 0.41, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 2, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 3, y: 0.41, nodes: [null, 'nuclear_drive'] }],
     },
-    starbase: { cols: [{ x: 0, y: 0, nodes: ['electron_computer'] }, { x: 1, y: 0.5, nodes: ['ion_cannon'] }, { x: 2, y: 0, nodes: ['hull', 'hull'] }] },
+    starbase: { plate: { x: 0 }, cols: [{ x: 0, y: 0, nodes: ['electron_computer'] }, { x: 1, y: 0.5, nodes: ['ion_cannon'] }, { x: 2, y: 0, nodes: ['hull', 'hull'] }] },
   },
-  orion: { starbase: { cols: [{ x: 0, y: 0, nodes: ['electron_computer', 'hull'] }, { x: 1, y: 0.5, nodes: ['ion_cannon'] }, { x: 2, y: 0, nodes: ['gauss_shield', 'hull'] }] } },
+  orion: { starbase: { plate: { x: 1 }, cols: [{ x: 0, y: 0, nodes: ['electron_computer', 'hull'] }, { x: 1, y: 0.5, nodes: ['ion_cannon'] }, { x: 2, y: 0, nodes: ['gauss_shield', 'hull'] }] } },
 };
 export const shapeOf = (species: string, shipType: ShipType): BoardShape => OWN[species]?.[shipType] ?? BOARD[shipType];
 

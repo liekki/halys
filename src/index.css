@@ -117,7 +117,7 @@ button, input, select { font: inherit; color: inherit; }
 .panel-inner { position: relative; height: 100%; display: flex; flex-direction: column; gap: 8px; }
 /* The room left for the board, which is sized to fit it (useSlotSize). */
 .bp-area { flex: 1; min-height: 0; display: grid; place-items: center; }
-/* Under the board, one row: built-in extras and the outside slot, then the totals. */
+/* Under the board, one row: the outside slot, then the totals. */
 .bp-foot { flex: none; position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; height: 48px; padding-right: 34px; /* for the reset button */ }
 .bp-head { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; color: #fff; }
 .bp-cost { flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #b5603c, #6e2f17); border: 2px solid #e9d2c4; display: grid; place-items: center; font: 700 17px 'Saira Extra Condensed', system-ui; box-shadow: 0 0 0 2px #2a1208; }
@@ -188,14 +188,10 @@ button, input, select { font: inherit; color: inherit; }
   repeating-linear-gradient(0deg, #ffffff05 0 1px, transparent 1px 14px),
   repeating-linear-gradient(90deg, #ffffff05 0 1px, transparent 1px 14px),
   radial-gradient(ellipse at 50% 40%, #2a2e36, #16191f 65%, #0e1014); }
-.badge { position: absolute; display: flex; align-items: center; gap: 2px; padding: 1px 5px; border: 1.5px solid #e9f1fa; border-radius: 5px; background: #1c3b5e; color: #fff; font: 700 calc(var(--u) * .2)/1 'Saira Extra Condensed', system-ui; }
-.badge svg { width: calc(var(--u) * .14); height: auto; }
+.built-in { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; font: 700 1px 'Saira Extra Condensed', system-ui; }
 
-/* Built-in extras and the outside slot, under the board */
+/* The outside slot, under the board */
 .strip { display: flex; justify-content: center; align-items: center; gap: 8px; flex: none; }
-.strip .badge.static { position: static; --u: 100px; height: 30px; box-sizing: border-box; font-size: 20px; gap: 4px; }
-.strip .badge.static svg { width: 14px; }
-.strip .badge.static .tcomp { min-width: 20px; height: 20px; border-radius: 4px; background: #fff; color: #111; display: grid; place-items: center; font-size: 15px; }
 .mini { position: relative; box-sizing: border-box; border: 1.5px solid #e9f1fa; background: radial-gradient(ellipse at 50% 40%, #3a6d9c, #24507a 60%, #1c4268); overflow: hidden; padding: 0; color: #fff; }
 .strip .mini { width: var(--u); height: var(--u); flex: none; }
 .mini.outside { cursor: pointer; }
