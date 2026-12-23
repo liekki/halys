@@ -155,7 +155,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         scan.stage.at !== 'review' &&
         createPortal(
           scan.stage.at === 'camera' ? (
-            <CameraView board={boardShape} name={name} species={SPECIES.find((s) => s.id === scan.laid)?.name ?? scan.laid} motion={scan.stage.motion} look={scan.look} onPhoto={scan.photo} onClose={scan.close} />
+            <CameraView board={boardShape} name={name} species={SPECIES.find((s) => s.id === scan.laid)?.name ?? scan.laid} motion={scan.stage.motion} caught={scan.stage.caught ?? null} look={scan.look} onPhoto={scan.photo} onClose={scan.close} />
           ) : scan.stage.at === 'corners' ? (
             <CornerEditor
               board={boardShape}

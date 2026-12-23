@@ -42,8 +42,12 @@ export interface LiveInfo {
   settled: { slot: number; part: string | null }[];
 }
 
+/** ms the camera shows that it has everything, before the review opens. */
+export const CAUGHT = 450;
+
 export type Stage =
-  | { at: 'camera'; motion: Promise<boolean> }
+  /** `caught`: all slots, once settled. */
+  | { at: 'camera'; motion: Promise<boolean>; caught?: SlotReading[] }
   | { at: 'reading' }
   | { at: 'corners'; photo: Rgba; corners: Point[]; note: string; snap?: boolean }
   | { at: 'review'; photo: Rgba; corners: Point[]; draft: Draft };
@@ -173,9 +177,13 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
     const { photo, corners, placed, settled, named } = got;
     // Two long pulses: many phones' motors barely start within a short one.
     const info = liveInfo(settled, true, navigator.vibrate?.([90, 60, 90]) ?? null), none: Marks = { named, energy: null, shield: false, initiative: null }, since = performance.now();
-    turn.current++;
-    show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
+    const leaving = ++turn.current;
+    setStage((s) => (s?.at === 'camera' ? { ...s, caught: settled } : s));
     logTiming(info, since);
+    // The checks below begin meanwhile; what they find waits for the review to be there.
+    const shown = new Promise((r) => setTimeout(r, CAUGHT)).then(() => {
+      if (leaving === turn.current) show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
+    });
     // What takes longer than anyone should wait for is added to the review when it is there: the marks,
     // which can show it's another species' board, then the outline lined up and a closer look all round.
     const add = (more: Partial<Draft> & { marks: Marks }, to = corners) =>
@@ -186,10 +194,10 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
       });
     const c = getCrew(), { board, bigger } = plan.current!;
     void Promise.all([
-      c.ask('checker', 'marks', { photo, board, outlines: [corners, placed], shipType }).then((marks) => add({ marks })),
+      c.ask('checker', 'marks', { photo, board, outlines: [corners, placed], shipType }).then((marks) => shown.then(() => add({ marks }))),
       c.ask('aligner', 'finish', { photo, board, corners, held: placed, bigger, shipType }),
     ])
-      .then(([, m]) => add({ marks: m.marks, larger: m.larger }, m.corners))
+      .then(([, m]) => shown.then(() => add({ marks: m.marks, larger: m.larger }, m.corners)))
       .catch(() => {});
     return null;
   };

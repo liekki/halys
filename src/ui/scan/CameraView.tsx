@@ -5,7 +5,9 @@ import { SHIP_TYPE_NAMES } from '../../data/types';
 import { aBlueprintOf } from './names';
 import { DEFAULT_TILT, FOV, frameFromVideo, openCamera, photoFromFile, photoFromVideo, watchTilt } from '../../scan/camera';
 import { boardProjector, cornersOf, focal, squareAt, tiltOf, upFromTilt, type Board, type Point, type Rgba } from '../../scan/geometry';
+import type { SlotReading } from '../../scan/recognise';
 import type { Grab, Seen } from './liveScan';
+import { CAUGHT } from './useScan';
 
 interface Props {
   board: Board;
@@ -16,6 +18,8 @@ interface Props {
   motion: Promise<boolean>;
   /** Reads a frame of the live picture and gives what it has shown so far; null = stop. Without it, only photos are read. */
   look: ((grab: Grab) => Promise<Seen | null>) | null;
+  /** Every slot, once all are settled: the view shows that it has them, then is closed. */
+  caught: SlotReading[] | null;
   onPhoto: (photo: Rgba, corners: Point[] | null) => void;
   onClose: () => void;
 }
@@ -39,12 +43,42 @@ function label(ctx: CanvasRenderingContext2D, text: string, square: Point[], sur
   lines.forEach((l, i) => ctx.fillText(l, x, y + (i - (lines.length - 1) / 2) * size * 1.15));
 }
 
-export function CameraView({ board, name, species, motion, look, onPhoto, onClose }: Props) {
+/**
+ * All slots are in: green sweeps over them from left to right, and the outline swells and fades.
+ * `t` runs from 0 to 1. With reduced motion the slots only turn green.
+ */
+function flash(ctx: CanvasRenderingContext2D, board: Board, squares: Point[][], t: number) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const trace = (s: Point[]) => {
+    s.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
+    ctx.closePath();
+  };
+  squares.forEach((s, i) => {
+    const q = board.slots[i], since = t - ((q.x + q.y * 0.3) / (board.w + board.h * 0.3)) * 0.45;
+    const lit = still ? 0.3 : since <= 0 ? 0 : since < 0.12 ? (since / 0.12) * 0.7 : Math.max(0.25, 0.7 - (since - 0.12) * 1.6);
+    ctx.beginPath();
+    trace(s);
+    ctx.fillStyle = `rgba(88, 224, 138, ${lit})`;
+    ctx.fill();
+  });
+  const out = (t - 0.4) / 0.6;
+  if (still || out <= 0) return;
+  const all = squares.flat(), [cx, cy] = [0, 1].map((k) => (Math.min(...all.map((p) => p[k])) + Math.max(...all.map((p) => p[k]))) / 2), by = 1 + 0.12 * (1 - (1 - out) ** 3);
+  ctx.beginPath();
+  for (const s of squares) trace(s.map(([x, y]): Point => [cx + (x - cx) * by, cy + (y - cy) * by]));
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = `rgba(200, 255, 220, ${1 - out})`;
+  ctx.stroke();
+}
+
+export function CameraView({ board, name, species, motion, look, caught, onPhoto, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null), file = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLDivElement>(null), bottom = useRef<HTMLDivElement>(null);
   /** The outline's corners in the video, as last drawn. */
   const corners = useRef<Point[] | null>(null);
   const seen = useRef<Seen>({ settled: [], maybe: [], wrong: null });
+  /** When everything was in; the picture and the outline stand still from then on. */
+  const caughtAt = useRef(0);
   const [count, setCount] = useState(0);
   const [wrong, setWrong] = useState<Seen['wrong']>(null);
   const [error, setError] = useState('');
@@ -85,9 +119,16 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
   }, []);
 
   useEffect(() => {
+    if (!caught) return;
+    seen.current = { settled: caught, maybe: [], wrong: null };
+    caughtAt.current = performance.now();
+    video.current?.pause();
+  }, [caught]);
+
+  useEffect(() => {
     let up = upFromTilt(DEFAULT_TILT), frame = 0, unwatch = () => {}, on = true;
     void motion.then((ok) => {
-      if (ok && on) unwatch = watchTilt((u) => (up = u));
+      if (ok && on) unwatch = watchTilt((u) => caughtAt.current || (up = u));
     });
     const draw = () => {
       frame = requestAnimationFrame(draw);
@@ -117,6 +158,7 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
         }
         ctx.stroke();
       }
+      if (caughtAt.current) flash(ctx, board, board.slots.map((q) => squareAt(q.x, q.y).map(p)), Math.min(1, (performance.now() - caughtAt.current) / CAUGHT));
       for (const [list, sure] of [[seen.current.settled, true], [seen.current.maybe, false]] as const)
         for (const { slot, part } of list) {
           const q = board.slots.find((b) => b.slot === slot);
@@ -186,7 +228,7 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
       <video ref={video} playsInline muted />
       <canvas ref={canvas} hidden={!ready} />
       <div ref={top} className="scan-bar top">
-        <span>{error || (low ? 'Raise the phone' : wrong ? (
+        <span>{error || (caught ? 'All parts read' : low ? 'Raise the phone' : wrong ? (
             'species' in wrong ? `This is ${aBlueprintOf(wrong.species)}. Close, and choose that species first` : `This looks like ${wrong.ship === 'bigger' ? 'a bigger ship' : `the ${SHIP_TYPE_NAMES[wrong.ship]}`}. Point at the ${name}`
           ) : count ? `${species} ${name}: ${count} of ${board.slots.length} read. Tilt a little if there’s glare` : `${species}: fit the ${name} to the outline`)}</span>
         <button className="scan-btn" onClick={onClose}>
@@ -197,7 +239,7 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
         <button className="scan-btn" onClick={() => file.current?.click()}>
           Other photo
         </button>
-        <button className="shutter" disabled={!ready} onClick={take} aria-label="Take photo" />
+        <button className="shutter" disabled={!ready || !!caught} onClick={take} aria-label="Take photo" />
         <span />
       </div>
       <input ref={file} type="file" accept="image/*" hidden onChange={(e) => void pickFile(e.target.files?.[0])} />
