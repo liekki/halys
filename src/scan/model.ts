@@ -107,11 +107,24 @@ export function classify(im: Rgba, model: Model, among: (string | null)[]): { pa
 /** Below this chance the user is asked to check the slot. */
 const SURE = 0.8;
 
+/** Whether a reflection has whitened so much of the slot that a part could be hidden there. Empty slots are dark. */
+export function washedOut(im: Rgba): boolean {
+  let white = 0, all = 0;
+  for (let y = Math.floor(im.height * 0.22); y < im.height * 0.78; y += 2)
+    for (let x = Math.floor(im.width * 0.22); x < im.width * 0.78; x += 2) {
+      const i = (y * im.width + x) * 4;
+      all++;
+      white += +(Math.min(im.data[i], im.data[i + 1], im.data[i + 2]) > 215);
+    }
+  return white > all * 0.1;
+}
+
 /** Reads slots with the model; the same answers as `recognise` gives by comparing pictures. */
 export function readWithModel(crops: SlotCrop[], model: Model): SlotReading[] {
   return crops.map(({ slot, image, candidates }) => {
     const [first, second] = classify(image, model, candidates);
     // What to offer when the slot can't be empty after all (checkSpecies) is a part, if there is one.
-    return { slot, part: first?.part ?? null, sure: (first?.chance ?? 0) >= SURE, runnerUp: second?.part ?? null, fit: first?.chance ?? 0 };
+    const hidden = first?.part === null && washedOut(image);
+    return { slot, part: first?.part ?? null, sure: (first?.chance ?? 0) >= SURE && !hidden, hidden, runnerUp: second?.part ?? null, fit: first?.chance ?? 0 };
   });
 }

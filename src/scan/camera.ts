@@ -6,6 +6,7 @@ export const FOV = 67;
 /** Without a tilt sensor the outline is drawn for this angle. */
 export const DEFAULT_TILT = 30;
 const MAX_SIDE = 2560; // plenty for tile print, and kind to the phone's memory
+const LIVE_SIDE = 1280; // still above the readers' own size for a slot, and quick to copy
 
 type AskingEvent = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> };
 
@@ -40,8 +41,8 @@ export async function openCamera(): Promise<MediaStream> {
   }
 }
 
-function pixels(source: CanvasImageSource, width: number, height: number): { photo: Rgba; scale: number } {
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height)), c = document.createElement('canvas');
+function pixels(source: CanvasImageSource, width: number, height: number, most = MAX_SIDE, c = document.createElement('canvas')): { photo: Rgba; scale: number } {
+  const scale = Math.min(1, most / Math.max(width, height));
   c.width = Math.round(width * scale);
   c.height = Math.round(height * scale);
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
@@ -52,6 +53,8 @@ function pixels(source: CanvasImageSource, width: number, height: number): { pho
 
 /** The current video frame; `scale` is photo pixels per video pixel. */
 export const photoFromVideo = (v: HTMLVideoElement) => pixels(v, v.videoWidth, v.videoHeight);
+/** The same, smaller, for reading the live picture. `canvas` is reused from frame to frame. */
+export const frameFromVideo = (v: HTMLVideoElement, canvas: HTMLCanvasElement) => pixels(v, v.videoWidth, v.videoHeight, LIVE_SIDE, canvas);
 
 export async function photoFromFile(file: File): Promise<Rgba> {
   const img = await createImageBitmap(file, { imageOrientation: 'from-image' });

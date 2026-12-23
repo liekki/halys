@@ -1,6 +1,6 @@
 // Whether a photographed blueprint can be the chosen species'. Three things tell: the built-in energy
 // badge, the number of initiative arrows, and slots that look empty where the species has a printed part
-// (never empty, since the part shows when no tile covers it).
+// (never empty, since the part shows when no tile covers it), unless a reflection hides them.
 import { templateFor } from '../data/blueprints';
 import type { ShipType } from '../data/types';
 import type { Marks } from './marks';
@@ -12,7 +12,7 @@ import type { SlotReading } from './recognise';
  * part, to be checked.
  */
 export function checkSpecies(readings: SlotReading[], marks: Marks, species: string, shipType: ShipType, available: string[]): { readings: SlotReading[]; others: string[] } {
-  const chosen = templateFor(species, shipType)!, empty = readings.filter((r) => r.part === null).map((r) => r.slot);
+  const chosen = templateFor(species, shipType)!, empty = readings.filter((r) => r.part === null && !r.hidden).map((r) => r.slot);
   // The marks' places are known for the usual slots only, which Planta and the Orbital don't have.
   const usual = templateFor('terran', shipType)?.slots.length === chosen.slots.length;
   const fits = (id: string, slots: number[]) => {

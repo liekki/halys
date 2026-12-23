@@ -16,12 +16,14 @@ export interface ReadRequest {
   corners: Point[];
   /** Move the corners onto the printed frame first. Not when the user has just corrected them. */
   snap: boolean;
+  /** A frame of the live picture: only the slots are read, as fast as possible. */
+  live?: boolean;
   shipType: ShipType;
   board: Board;
   /** Per slot index. */
   candidates: (string | null)[][];
 }
-export type ReadResponse = { id: number; readings: SlotReading[]; marks: Marks; corners: Point[]; flat: Rgba; compared?: SlotReading[] } | { id: number; error: string };
+export type ReadResponse = { id: number; live: SlotReading[] } | { id: number; readings: SlotReading[]; marks: Marks; corners: Point[]; flat: Rgba; compared?: SlotReading[] } | { id: number; error: string };
 
 const FLAT = 110; // pixels per slot in the picture shown beside the result
 let refs: References | null = null, model: Model | null = null;
@@ -34,6 +36,7 @@ self.onmessage = (e: MessageEvent<ReadRequest>) => {
     if (e.data.tiles) refs ??= readTiles(e.data.tiles);
     const compare: Reader | null = refs && ((crops) => recognise(crops, refs!)), reader: Reader | null = model ? (crops) => readWithModel(crops, model!) : compare;
     if (!reader) throw new Error('The tile data can’t be read.');
+    if (e.data.live) return reply({ id, live: readSlots(photo, board, e.data.corners, candidates, reader, true, true).readings });
     const { readings, corners } = readSlots(photo, board, e.data.corners, candidates, reader, e.data.snap);
     const h = homography(cornersOf(board), corners)!;
     // In development both ways of reading are saved with a scan, to compare them on real photos.

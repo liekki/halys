@@ -24,6 +24,8 @@ export interface SlotReading {
   runnerUp: string | null;
   /** How well the best part fits, up to 1. */
   fit: number;
+  /** Looks empty, but a reflection could be hiding a part. */
+  hidden?: boolean;
 }
 
 // Set on artificial photos (tests/scanAccuracy.ts) and the first real ones. An empty slot fits every part
