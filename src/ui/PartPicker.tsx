@@ -1,6 +1,6 @@
-// Parts for one slot: a 4×2 page of tiles just above the slot, its pointer aimed at the slot's centre.
+// Parts for one slot: a page of tiles (4×2, or 3×3 on phones) just above the slot, its pointer aimed at the slot's centre.
 // Tapping outside it (other than on a slot) closes it.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { PartTile } from './board/PartTile';
 import { usePreviewOdds, type Preview } from './previewOdds';
 import type { BuiltBattle } from '../state/toBattle';
@@ -31,26 +31,41 @@ function Delta({ base, odds, side }: { base: Preview; odds: Preview; side: 'atta
   return <span className={'delta ' + (d > 0 ? 'up' : 'down')}>{(d > 0 ? '+' : '−') + shown}%</span>;
 }
 
-const PER_PAGE = 8;
+/** Phones: the same width as the picker's phone styles in index.css. */
+const phones = matchMedia('(max-width: 480px)');
+const watchPhones = (f: () => void) => {
+  phones.addEventListener('change', f);
+  return () => phones.removeEventListener('change', f);
+};
+
+/** Between tiles, as in index.css; and the least room left above the picker. */
+const GAP = 6, TOP = 8;
 
 export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, lacksEnergy, side }: Props) {
   const el = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const phone = useSyncExternalStore(watchPhones, () => phones.matches);
+  const cols = phone ? 3 : 4, rows = phone ? 3 : 2;
+  const perPage = cols * rows;
   const [page, setPage] = useState(0);
-  const pages = Math.max(1, Math.ceil(options.length / PER_PAGE));
+  const pages = Math.max(1, Math.ceil(options.length / perPage));
   const pg = Math.min(page, pages - 1);
-  const items = options.slice(pg * PER_PAGE, pg * PER_PAGE + PER_PAGE);
+  const items = options.slice(pg * perPage, (pg + 1) * perPage);
   // Solve the baseline and this page first, then the other pages.
   const order = [...items, ...options.filter((id) => !items.includes(id))].filter((id) => id !== current);
   const odds = usePreviewOdds([baseline, ...order.map(withPart)]);
   const oddsOf = (id: string) => odds[order.indexOf(id) + 1];
 
   useLayoutEffect(() => {
-    const pk = el.current;
-    if (!pk) return;
+    const pk = el.current, gr = grid.current;
+    if (!pk || !gr) return;
     const er = container.getBoundingClientRect(), sr = anchor.getBoundingClientRect();
-    pk.style.setProperty('--m', (er.width - 16 - 16 - 18) / 4 + 'px');
+    // As wide as fits, unless the rows would then reach past the top of the screen.
+    const wide = (gr.clientWidth - GAP * (cols - 1)) / cols;
+    const high = (sr.top - 10 - TOP - (pk.offsetHeight - gr.offsetHeight) - GAP * (rows - 1)) / rows;
+    pk.style.setProperty('--m', Math.max(40, Math.min(wide, high)) + 'px');
     pk.style.top = sr.top - er.top - pk.offsetHeight - 10 + 'px';
-    pk.style.setProperty('--px', Math.max(16, Math.min(er.width - 32, sr.left + sr.width / 2 - er.left - 8)) + 'px');
+    pk.style.setProperty('--px', Math.max(16, Math.min(pk.offsetWidth - 16, sr.left + sr.width / 2 - pk.getBoundingClientRect().left)) + 'px');
   });
 
   useEffect(() => {
@@ -68,7 +83,7 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
 
   return (
     <div ref={el} className="picker" role="dialog" aria-label="Choose a part">
-      <div className="grid">
+      <div ref={grid} className="grid" style={{ '--cols': cols } as React.CSSProperties}>
         {items.map((id) => {
           const short = id !== current && lacksEnergy(id);
           return (
@@ -83,7 +98,7 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
             </button>
           );
         })}
-        {Array.from({ length: PER_PAGE - items.length }, (_, i) => (
+        {Array.from({ length: perPage - items.length }, (_, i) => (
           <div key={'b' + i} className="mini blank" />
         ))}
       </div>
