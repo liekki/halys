@@ -61,6 +61,14 @@ export function computeStats(bp: Blueprint): BlueprintStats {
   return s;
 }
 
+export const isShortOfEnergy = (s: BlueprintStats) => s.energyUsed > s.energyProduced;
+
+/** Whether a part uses energy the ship wouldn't have with that part in the given slot. */
+export function lacksEnergyFor(bp: Blueprint, slot: number, id: string): boolean {
+  if (getPart(id).energy >= 0) return false;
+  return isShortOfEnergy(computeStats({ ...bp, slots: bp.slots.map((x, i) => (i === slot ? id : x)) }));
+}
+
 export function validate(bp: Blueprint): string[] {
   const template = requireTemplate(bp);
   const errors: string[] = [];
@@ -68,7 +76,7 @@ export function validate(bp: Blueprint): string[] {
   if (bp.slots.length !== template.slots.length) {
     errors.push(`${SHIP_TYPE_NAMES[bp.shipType]} has ${template.slots.length} slots, blueprint uses ${bp.slots.length}.`);
   }
-  if (stats.energyUsed > stats.energyProduced) {
+  if (isShortOfEnergy(stats)) {
     errors.push(`Energy: uses ${stats.energyUsed} but produces only ${stats.energyProduced}.`);
   }
   const parts = partsOf(bp, template);

@@ -1,6 +1,6 @@
 // The ship's totals under the board, in the board's iconography.
 import { useLayoutEffect, useRef } from 'react';
-import type { BlueprintStats } from '../../blueprint/stats';
+import { isShortOfEnergy, type BlueprintStats } from '../../blueprint/stats';
 import { DIE_COLOURS, DIE_DAMAGE } from '../../combat/types';
 import { Bolt, Chevron, DieFace, HullIcon, NoDrive } from './Icons';
 import { DIE_HEX, RIFT_HEX } from './parts';
@@ -52,7 +52,7 @@ export function Tally({ s, noDrive }: { s: BlueprintStats; noDrive: boolean }) {
         </span>
         {s.initiative}
       </span>
-      <span title="Energy used / available" className={s.energyUsed > s.energyProduced ? 'bad' : ''}>
+      <span title="Energy used / available" className={isShortOfEnergy(s) ? 'bad' : ''}>
         <Bolt />
         {s.energyUsed}/{s.energyProduced}
       </span>

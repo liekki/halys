@@ -16,6 +16,8 @@ interface Props {
   /** The battle with the slot as it is (baseline), and with a given part in it; whose odds to show. */
   baseline: BuiltBattle | string;
   withPart: (id: string) => BuiltBattle | string;
+  /** Whether the ship would lack the energy a given part uses. */
+  lacksEnergy: (id: string) => boolean;
   side: 'attacker' | 'defender';
 }
 
@@ -31,7 +33,7 @@ function Delta({ base, odds, side }: { base: Preview; odds: Preview; side: 'atta
 
 const PER_PAGE = 8;
 
-export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, side }: Props) {
+export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, lacksEnergy, side }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(options.length / PER_PAGE));
@@ -67,12 +69,20 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
   return (
     <div ref={el} className="picker" role="dialog" aria-label="Choose a part">
       <div className="grid">
-        {items.map((id) => (
-          <button key={id} className={'mini' + (id === current ? ' cur' : '')} onClick={() => onPick(id)} aria-label={id.replace(/_/g, ' ')}>
-            <PartTile id={id} />
-            {id !== current && <Delta base={odds[0]} odds={oddsOf(id)} side={side} />}
-          </button>
-        ))}
+        {items.map((id) => {
+          const short = id !== current && lacksEnergy(id);
+          return (
+            <button
+              key={id}
+              className={'mini' + (id === current ? ' cur' : '') + (short ? ' short' : '')}
+              onClick={() => onPick(id)}
+              aria-label={id.replace(/_/g, ' ') + (short ? ', not enough energy' : '')}
+            >
+              <PartTile id={id} />
+              {id !== current && <Delta base={odds[0]} odds={oddsOf(id)} side={side} />}
+            </button>
+          );
+        })}
         {Array.from({ length: PER_PAGE - items.length }, (_, i) => (
           <div key={'b' + i} className="mini blank" />
         ))}

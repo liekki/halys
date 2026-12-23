@@ -1,7 +1,7 @@
 // The selected group's blueprint, rebuilt after the player board: header with cost, name, class and
 // ship count; the board with its part tiles; built-in extras and outside parts; the ship's totals.
 import { useCallback, useLayoutEffect, useState, type Dispatch } from 'react';
-import { computeStats, partsOf, requireTemplate } from '../blueprint/stats';
+import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { SPECIES } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
@@ -231,6 +231,7 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
           onClose={close}
           baseline={toBattle(state)}
           withPart={(id) => toBattle(reduce(state, sel === 'out' ? { type: 'setOutside', ref: refG, parts: [id] } : { type: 'setPart', ref: refG, slot: sel, part: id }))}
+          lacksEnergy={(id) => typeof sel === 'number' && lacksEnergyFor(bp, sel, id)}
           side={refG.side}
         />
       )}

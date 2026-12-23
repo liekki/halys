@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStats, newBlueprint, toProfile, validate } from '../src/blueprint/stats';
+import { computeStats, lacksEnergyFor, newBlueprint, toProfile, validate } from '../src/blueprint/stats';
 import { TEMPLATES } from '../src/data/blueprints';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
@@ -20,6 +20,19 @@ describe('blueprints', () => {
     expect(s.energyProduced).toBe(3);
     expect(s.energyUsed).toBe(2);
     expect(s.hull).toBe(0);
+  });
+
+  it('flags parts whose energy the ship would lack after the swap', () => {
+    const bp = newBlueprint('terran', 'interceptor'); // makes 3, uses 2
+    const cannon = bp.slots.indexOf('ion_cannon'), source = bp.slots.indexOf('nuclear_source'), empty = bp.slots.indexOf(null);
+    // The replaced part's own energy is freed: 1 (drive) + 2 fits, 1 + 3 doesn't.
+    expect(lacksEnergyFor(bp, cannon, 'plasma_cannon')).toBe(false);
+    expect(lacksEnergyFor(bp, cannon, 'soliton_cannon')).toBe(true);
+    expect(lacksEnergyFor(bp, empty, 'ion_cannon')).toBe(false);
+    expect(lacksEnergyFor(bp, empty, 'plasma_cannon')).toBe(true);
+    // Replacing the source: only parts that use energy themselves are flagged.
+    expect(lacksEnergyFor(bp, source, 'ion_cannon')).toBe(true);
+    expect(lacksEnergyFor(bp, source, 'hull')).toBe(false);
   });
 
   it('rules p. 22 example: Fusion Drive Interceptor has initiative 4', () => {

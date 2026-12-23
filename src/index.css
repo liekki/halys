@@ -226,6 +226,8 @@ button, input, select { font: inherit; color: inherit; }
 .picker .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .picker .mini { --u: var(--m); width: 100%; aspect-ratio: 1; cursor: pointer; overflow: visible; }
 .picker .mini.cur { z-index: 1; overflow: visible; border-color: #ffd34d; border-radius: 1px; box-shadow: 0 0 3px #ffd34d, 0 0 12px 3px #ffd34d70, 0 0 24px 6px #ffd34d30; }
+/* The ship would lack the energy this part uses. */
+.picker .mini.short .cost b { color: #ff7a6b; } .picker .mini.short .cost svg path { fill: #ff7a6b; }
 .picker .mini.blank { border-style: dashed; border-color: #e9f1fa40; background: none; cursor: default; }
 .picker .bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 600 11px 'Oxanium', system-ui; color: #9fb0c8; }
 .picker .bar button { width: 27px; height: 27px; padding: 0; border: 1.5px solid #e9f1fa; background: #24507a; color: #fff; cursor: pointer; display: grid; place-items: center; font: 700 14px/1 'Oxanium', system-ui; }
