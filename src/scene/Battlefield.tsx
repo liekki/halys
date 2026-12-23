@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
-import { Fingerprint } from '../ui/board/Fingerprint';
 import { Plus } from '../ui/board/Icons';
 import type { Look } from './looks';
 import type { View } from './camera';
@@ -202,7 +201,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           const box = layout.groups.find((x) => x.key === k)?.box;
           if (!box || g.count === 0) return null;
           const look = g.ref.side === 'attacker' ? attacker.look : defender.look;
-          return <Label key={k} g={g} box={box} W={W} H={H - UNDER} color={look.glow} hot={k === hover && k !== selKey} />;
+          return <Label key={k} g={g} box={box} W={W} color={look.glow} hot={k === hover && k !== selKey} />;
         })}
       {layout && (
         <>
@@ -216,38 +215,28 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
 }
 
 /**
- * Name and stats, shown when hot (hovered, and its blueprint not open): beside the group, on the side away from its fleet's + button, so it
- * covers no ships. Without room there: centred under the group, or above it.
+ * The ship type, shown when hot (hovered, and its blueprint not open): level with the middle of the group and joined to it by a
+ * short line, on the side away from its fleet's + button. Where the window is too narrow it slides in over the group's end.
  */
-function Label({ g, box, W, H, color, hot }: { g: GroupInfo; box: { x0: number; x1: number; y0: number; y1: number }; W: number; H: number; color: string; hot: boolean }) {
+function Label({ g, box, W, color, hot }: { g: GroupInfo; box: { x0: number; x1: number; y0: number; y1: number }; W: number; color: string; hot: boolean }) {
   const el = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const e = el.current;
     if (!e) return;
-    const lw = e.offsetWidth, lh = e.offsetHeight;
-    // The name is centred over the stats and may stick out on both sides.
-    const over = Math.max(0, ((e.firstElementChild as HTMLElement).offsetWidth - lw) / 2);
-    const beside = g.ref.side === 'attacker' ? box.x1 + 10 + over : box.x0 - 10 - over - lw;
-    if (beside - over >= 6 && beside + lw + over <= W - 6) {
-      e.style.left = beside + 'px';
-      e.style.top = (box.y0 + box.y1) / 2 - lh / 2 + 'px';
-      return;
-    }
-    let top = box.y1 + LABEL_GAP;
-    if (top + lh > H - 6) top = box.y0 - lh - LABEL_GAP;
-    e.style.left = Math.max(6, Math.min(W - lw - 6, (box.x0 + box.x1) / 2 - lw / 2)) + 'px';
-    e.style.top = Math.max(6, top) + 'px';
+    const lw = e.offsetWidth;
+    const beside = g.ref.side === 'attacker' ? box.x1 + LABEL_GAP : box.x0 - LABEL_GAP - lw;
+    e.style.left = Math.max(6, Math.min(W - lw - 6, beside)) + 'px';
+    e.style.top = (box.y0 + box.y1) / 2 - e.offsetHeight / 2 + 'px';
   });
   return (
-    <div ref={el} className={'label' + (hot ? ' hot' : '')} style={{ '--c': color } as React.CSSProperties}>
-      <span className="label-name">{g.name}</span>
-      <Fingerprint p={g.profile} />
+    <div ref={el} className={`label ${g.ref.side}` + (hot ? ' hot' : '')} style={{ '--c': color } as React.CSSProperties}>
+      {g.name}
     </div>
   );
 }
 
-/** Space between a group's ships and a label below or above them. */
-const LABEL_GAP = 36;
+/** Space between a group's ships and its label's line: clears the hover outline. */
+const LABEL_GAP = 8;
 
 /** The fleet's + button, in a fixed corner behind it: lower left for the lower fleet, upper right for the upper. */
 function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {
