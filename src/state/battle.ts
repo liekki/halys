@@ -1,6 +1,6 @@
 // The battle being built: two sides, each a player board (species + one blueprint per ship type) or,
 // for the defender only, a set of neutral ships. All edits go through `reduce`.
-import { newBlueprint } from '../blueprint/stats';
+import { newBlueprint, validate } from '../blueprint/stats';
 import { SPECIES, TEMPLATES, templateFor } from '../data/blueprints';
 import { NEUTRALS } from '../data/neutrals';
 import type { Blueprint, Expansion, ShipType } from '../data/types';
@@ -140,11 +140,34 @@ export type Action =
   | { type: 'resetBlueprint'; ref: GroupRef }
   /** On a neutral defender, also makes it a player. */
   | { type: 'setSpecies'; side: SideId; species: string }
+  /** A scan showed that the fleet is another species: `ref` gets the scanned slots, the other ships as in `convert`. */
+  | { type: 'convertSpecies'; ref: GroupRef; species: string; slots: (string | null)[] }
   | { type: 'setDefenderKind'; kind: 'player' | 'neutral' }
   | { type: 'setSideOption'; side: SideId; option: 'antimatterSplitter'; value: boolean }
   | { type: 'setSideOption'; side: SideId; option: 'rerolls'; value: number }
   | { type: 'setExpansion'; id: keyof Expansions; on: boolean }
   | { type: 'reset' };
+
+/**
+ * A fleet turned into another species, keeping its ships' parts. Slots still as printed take the new
+ * board's print. A ship that worked and no longer would (short of energy, no drive) or whose board has
+ * other slots starts from the new board.
+ */
+export function convert(sd: PlayerSide, species: string): { side: PlayerSide; /** Ship types in use that the species lacks. */ gone: PlayerShip[]; /** Changed ships that start over. */ restarted: PlayerShip[] } {
+  const side = { ...playerSide(species, sd.counts), antimatterSplitter: sd.antimatterSplitter, rerolls: species === 'lyra' ? sd.rerolls : 0 };
+  // Keep the side from emptying when the new species lacks every ship type it had.
+  if (!Object.values(side.counts).some((n) => n > 0)) side.counts = { interceptor: 1 };
+  const restarted: PlayerShip[] = [];
+  for (const t of SHIP_ORDER) {
+    const old = sd.blueprints[t], fresh = side.blueprints[t];
+    if (!old || !fresh || isDefaultBlueprint(old)) continue;
+    const printed = templateFor(sd.species, t)!.slots;
+    const kept = { ...fresh, slots: old.slots.map((p, i) => (p === printed[i] ? fresh.slots[i] : p)), outside: old.outside };
+    if (old.slots.length === fresh.slots.length && (!validate(kept).length || validate(old).length)) side.blueprints[t] = kept;
+    else restarted.push(t);
+  }
+  return { side, gone: SHIP_ORDER.filter((t) => sd.counts[t] && !side.blueprints[t]), restarted };
+}
 
 function withSide(s: BattleState, side: SideId, f: (sd: PlayerSide | NeutralSide) => PlayerSide | NeutralSide): BattleState {
   if (side === 'attacker') {
@@ -231,6 +254,14 @@ export function reduce(s: BattleState, a: Action): BattleState {
         // Keep the side from emptying when the new species lacks every ship type it had.
         if (!Object.values(next.counts).some((n) => n > 0)) next.counts = { interceptor: 1 };
         return { ...next, antimatterSplitter: sd.antimatterSplitter, rerolls: a.species === 'lyra' ? sd.rerolls : 0 };
+      });
+    case 'convertSpecies':
+      if (!SPECIES.some((x) => x.id === a.species)) return s;
+      return withPlayer(s, a.ref.side, (sd) => {
+        const key = a.ref.key as PlayerShip, was = sd.blueprints[key];
+        const { side } = convert(sd, a.species), bp = side.blueprints[key];
+        if (!was || !bp || a.slots.length !== bp.slots.length) return sd;
+        return { ...side, blueprints: { ...side.blueprints, [key]: { ...bp, slots: a.slots.slice(), outside: was.outside } } };
       });
     case 'setDefenderKind':
       if (s.defender.kind === a.kind) return s;

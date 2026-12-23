@@ -367,6 +367,7 @@ button, input, select { font: inherit; color: inherit; }
 .scan-side p b { display: block; margin-bottom: 2px; font: 700 13px 'Oxanium', system-ui; color: #fff; }
 .scan-species b { display: block; margin-bottom: 5px; font: 700 13px/1.2 'Oxanium', system-ui; color: #ffb020; }
 .scan-species select { width: 100%; height: 34px; padding: 0 8px; border: 1.5px solid #e9f1fa80; border-radius: 0; background: #0e1522; color: #fff; font-size: 16px; /* smaller makes iPhones zoom in */ }
+.scan-species p { margin-top: 5px; } .scan-species em { display: block; font-style: normal; color: #ffb020; }
 .scan-links { display: flex; gap: 14px; } .scan-links .link { padding: 8px 0; }
 .scan-actions { display: flex; gap: 8px; } .scan-actions .scan-btn { flex: 1; padding: 0 6px; }
 @media (max-height: 720px) { .scan-review { padding: 4px 0; } .scan-flat { max-height: 84px; } .scan-links .link { padding: 3px 0; } .scan-actions .scan-btn { min-height: 34px; } }

@@ -27,8 +27,8 @@ export interface Jobs {
   keep: { ask: Placed; answer: { photo: Rgba; flat: Rgba } };
   /** The outline moved onto the printed frame. */
   align: { ask: Placed & { frame: Frame }; answer: Point[] };
-  /** Whether the outline lies on part of one of the `bigger` blueprints. */
-  larger: { ask: Placed & { frame: Frame; bigger: Board[] }; answer: boolean };
+  /** Whether any of the outlines lies on part of one of the `bigger` blueprints. */
+  larger: { ask: { frame: Frame; board: Board; outlines: Point[][]; bigger: Board[] }; answer: boolean };
   /** The marks beside the blueprint, seen by any of the outlines. */
   marks: { ask: { photo: Rgba; board: Board; outlines: Point[][]; shipType: ShipType }; answer: Marks };
   /** For a photo whose slots are known: the outline lined up, and all that shows. `held`: as it was held. */
@@ -91,8 +91,10 @@ function work(j: Job): Jobs[keyof Jobs]['answer'] {
       return { photo: last, flat: straighten(last, j.ask) };
     case 'align':
       return align(pixels(j.ask.frame), j.ask.board, j.ask.corners);
-    case 'larger':
-      return isLarger(pixels(j.ask.frame), j.ask, j.ask.bigger);
+    case 'larger': {
+      const { board, outlines, bigger } = j.ask, photo = pixels(j.ask.frame);
+      return outlines.some((corners) => isLarger(photo, { board, corners }, bigger));
+    }
     case 'marks':
       return marksOf(j.ask.photo, j.ask.board, j.ask.outlines, j.ask.shipType);
     case 'finish': {

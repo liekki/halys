@@ -27,11 +27,15 @@ export interface Finished {
 
 /** All slots are read every this many frames, in between only those not settled. */
 const ALL_EVERY = 3;
+/** Parts once seen to be on a bigger ship need this many checks in a row that say otherwise: a shaky frame can miss it. */
+const CLEAR = 3;
 const REST_ALIGN = 300; // ms between two goes at lining up the outline, to spare the battery
 
 export function liveScan(crew: Crew, board: Board, bigger: Board[], candidates: (string | null)[][], /** The slots that can be believed, or null when these can't finish a scan. */ believe: (r: SlotReading[]) => { sure: SlotReading[]; complete: boolean }) {
   const began = performance.now(), slots = board.slots.map((s) => s.slot), timing: FrameTiming[] = [];
   let all = votes(), n = 0, shift: Point[] | null = null, aligning = false, check: { key: string; larger: Promise<boolean> } | null = null;
+  const suspect = new Map<string, number>(); // parts -> clear checks still needed
+  const keyOf = (readings: SlotReading[]) => [...readings].sort((a, b) => a.slot - b.slot).map((r) => r.part).join();
   const handOver = (f: Frame) => ('bitmap' in f ? [f.bitmap] : []);
   const moved = (c: Point[]) => (shift ? c.map(([x, y], i): Point => [x + shift![i][0], y + shift![i][1]]) : c);
 
@@ -52,9 +56,9 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], candidates: 
   };
   /** Whether this is a bigger ship's blueprint, asked once for the same parts. */
   const largerFor = (readings: SlotReading[], grab: Grab) => {
-    const key = [...readings].sort((a, b) => a.slot - b.slot).map((r) => r.part).join();
+    const key = keyOf(readings);
     if (check?.key !== key) {
-      const larger = !bigger.length ? Promise.resolve(false) : grab().then((g) => !!g && crew.ask('checker', 'larger', { frame: g.frame, board, corners: moved(g.corners), bigger }, handOver(g.frame))).catch(() => false);
+      const larger = !bigger.length ? Promise.resolve(false) : grab().then((g) => !!g && crew.ask('checker', 'larger', { frame: g.frame, board, outlines: shift ? [moved(g.corners), g.corners] : [g.corners], bigger }, handOver(g.frame))).catch(() => false);
       check = { key, larger };
     }
     return check.larger;
@@ -80,9 +84,16 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], candidates: 
       if (believe(latest).complete) void largerFor(latest, grab);
       if (now.complete) {
         if (await largerFor(settled, grab)) {
+          suspect.set(keyOf(settled), CLEAR);
           all = votes();
           check = null;
           return { settled: [], maybe: [], larger: true };
+        }
+        const left = (suspect.get(keyOf(settled)) ?? 1) - 1;
+        if (left > 0) {
+          suspect.set(keyOf(settled), left);
+          check = null; // look again at the next frame
+          return { settled: now.sure, maybe: [], larger: true };
         }
         const corners = moved(g.corners), { photo, flat } = await crew.ask('reader', 'keep', { board, corners });
         return { photo, flat, corners, placed: g.corners, settled };

@@ -61,8 +61,8 @@ export function onFrame(photo: Rgba, h: Homography, board: Board): number {
 
 /** The badge scored 0.56 or more on real photos that have one, crooked tiles and all, and at most 0.49 on others. */
 const BADGE_FITS = 0.56;
-/** The right number of arrows scored 0.81 or more and led the others by 0.07; without arrows none got over 0.64. */
-const ARROWS_FIT = 0.77, ARROWS_LEAD = 0.05, NO_ARROWS = 0.66;
+/** With outlines held up to 0.1 slot off on 13 real photos, these never gave a wrong number and gave the right one in 64 of 78; without arrows none got over 0.64. */
+const ARROWS_FIT = 0.77, ARROWS_LEAD = 0.035, NO_ARROWS = 0.66;
 
 /**
  * `outlines`: ways the blueprint may lie, as tiles can pull a lined-up outline off. Marks count as seen
@@ -76,7 +76,10 @@ export function readMarks(photo: Rgba, outlines: Homography[], board: Board, shi
     if (best(spot, BADGE) >= BADGE_FITS) energy = true;
     else if (exact && flanks(photo, exact, board, spot) <= 0.25 && badgeShare(photo, exact, board, spot) < 0.3) energy = false;
   }
-  const ranked = Array.from({ length: MOST }, (_, i) => [best([right + 0.18, arrowsMiddle(i + 1)], arrows(i + 1)), i + 1]).sort((a, b) => b[0] - a[0]);
+  // The counts are compared within the outline that shows one best: another outline can favour another count.
+  const ranked = outlines
+    .map((h) => Array.from({ length: MOST }, (_, i) => [findMark(photo, h, [right + 0.18, arrowsMiddle(i + 1)], arrows(i + 1)).fit, i + 1]).sort((a, b) => b[0] - a[0]))
+    .sort((a, b) => b[0][0] - a[0][0])[0];
   const initiative = ranked[0][0] >= ARROWS_FIT && ranked[0][0] - ranked[1][0] >= ARROWS_LEAD ? ranked[0][1] : ranked[0][0] < NO_ARROWS && exact ? 0 : null;
   return { energy, initiative };
 }

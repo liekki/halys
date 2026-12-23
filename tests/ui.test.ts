@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { newBlueprint, toProfile } from '../src/blueprint/stats';
+import { newBlueprint, toProfile, validate } from '../src/blueprint/stats';
 import { TEMPLATES } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
 import { ROW_GAP, SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
-import { addable, defaultBattle, groupsOf, isDefaultBlueprint, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
+import { addable, convert, defaultBattle, groupsOf, isDefaultBlueprint, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 
@@ -286,6 +286,7 @@ describe('toBattle', () => {
 
 describe('accepting a scan', () => {
   const ref: GroupRef = { side: 'attacker', key: 'interceptor' };
+  const att = (key: string): GroupRef => ({ side: 'attacker', key });
   const slotsOf = (s: BattleState) => s.attacker.blueprints.interceptor!.slots;
 
   it('replaces every slot at once and nothing else', () => {
@@ -294,6 +295,31 @@ describe('accepting a scan', () => {
     expect(slotsOf(next)).toEqual(slots);
     expect(next.attacker.blueprints.cruiser).toBe(s.attacker.blueprints.cruiser);
     expect(next.attacker.counts).toEqual(s.attacker.counts);
+  });
+
+  it('as another species, turns the whole fleet into it and keeps the other ships’ parts', () => {
+    let s = reduce(defaultBattle(), { type: 'setSpecies', side: 'attacker', species: 'terran' });
+    s = reduce(s, { type: 'setPart', ref: att('cruiser'), slot: 0, part: 'plasma_cannon' });
+    s = reduce(s, { type: 'setPart', ref: att('cruiser'), slot: 3, part: 'fusion_source' });
+    const slots = slotsOf(s).map(() => 'hull');
+    const next = reduce(s, { type: 'convertSpecies', ref, species: 'orion', slots });
+    expect(next.attacker.species).toBe('orion');
+    expect(slotsOf(next)).toEqual(slots);
+    const printed = newBlueprint('orion', 'cruiser').slots;
+    expect(next.attacker.blueprints.cruiser!.slots).toEqual(['plasma_cannon', printed[1], printed[2], 'fusion_source', ...printed.slice(4)]);
+    expect(next.attacker.blueprints.dreadnought!.slots).toEqual(newBlueprint('orion', 'dreadnought').slots);
+    expect(next.attacker.counts).toEqual(s.attacker.counts);
+  });
+
+  it('as another species, never leaves another ship without energy, and tells which ships leave', () => {
+    let s = reduce(defaultBattle(), { type: 'addGroup', side: 'attacker', key: 'dreadnought' }); // Orion: 2 more energy on the Cruiser
+    s = reduce(s, { type: 'setPart', ref: att('cruiser'), slot: 0, part: 'plasma_cannon' });
+    s = reduce(s, { type: 'setPart', ref: att('cruiser'), slot: 1, part: 'plasma_cannon' });
+    expect(validate(s.attacker.blueprints.cruiser!)).toEqual([]);
+    expect(convert(s.attacker, 'terran')).toMatchObject({ gone: [], restarted: ['cruiser'] });
+    const next = reduce(s, { type: 'convertSpecies', ref, species: 'terran', slots: slotsOf(s) });
+    expect(next.attacker.blueprints.cruiser!.slots).toEqual(newBlueprint('terran', 'cruiser').slots);
+    expect(convert(s.attacker, 'rho_indi').gone).toEqual(['dreadnought']);
   });
 
   it('ignores a scan of a different blueprint', () => {

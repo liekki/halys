@@ -1,5 +1,5 @@
 // When the live picture's readings are trusted, and how they help the photo's.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { boardOf, cornersOf } from '../src/scan/geometry';
 import { extraSlots, onLarger } from '../src/scan/larger';
 import { layoutFor } from '../src/data/boardLayout';
@@ -7,6 +7,8 @@ import { templateFor } from '../src/data/blueprints';
 import { checkSpecies } from '../src/scan/species';
 import { washedOut } from '../src/scan/model';
 import { votes, withSettled } from '../src/scan/live';
+import type { Crew } from '../src/ui/scan/crew';
+import { liveScan } from '../src/ui/scan/liveScan';
 import type { SlotReading } from '../src/scan/recognise';
 
 const r = (slot: number, part: string | null, sure = true): SlotReading => ({ slot, part, sure, runnerUp: null, fit: sure ? 0.85 : 0.4 });
@@ -86,5 +88,25 @@ describe('an outline on part of a bigger ship', () => {
     expect(on(['hull', null])).toBe(true);
     expect(on([null, null])).toBe(false);
     expect(on(['hull', 'hull'], false)).toBe(false);
+  });
+});
+
+describe('a bigger ship under the outline', () => {
+  it('is not taken for the smaller one after a single check that misses it', async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const board = { slots: [{ slot: 0, x: 0, y: 0 }], w: 1, h: 1 }, larger = [true, false, true, false, false, false];
+    let asked = 0;
+    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], ms: 1 }), larger: () => larger[asked++], keep: () => ({ photo: 'p', flat: 'f' }), align: () => [] };
+    const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
+    const scan = liveScan(fake, board, [board], [[null, 'hull']], (r) => ({ sure: r, complete: r.length === 1 }));
+    let got: Awaited<ReturnType<typeof scan.look>> = null;
+    for (let i = 0; i < 40 && !(got && 'photo' in got); i++) {
+      now += 150;
+      got = await scan.look(async () => ({ frame: { data: new Uint8ClampedArray(4), width: 1, height: 1 }, corners: [[0, 0], [1, 0], [1, 1], [0, 1]] }) as never);
+    }
+    clock.mockRestore();
+    expect(got && 'photo' in got).toBe(true);
+    expect(asked).toBe(larger.length); // finished only after three clear checks in a row
   });
 });

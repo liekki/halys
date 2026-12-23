@@ -7,7 +7,7 @@ import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { SPECIES, templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
-import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { convert, countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, sideOf, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
 import { Bolt, CameraIcon, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
@@ -86,11 +86,15 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
     (r, marks) => checkSpecies(r, marks, saved.species, saved.shipType, speciesAvailable(battle).map((s) => s.id)),
   );
   const draft = scan.stage?.at === 'review' ? scan.stage.draft : null;
-  /** What accepting the draft does. A new species comes first, as it starts the side's blueprints over. */
-  const changes: Action[] = !draft
-    ? []
-    : [...(draft.species ? [{ type: 'setSpecies', side: refG.side, species: draft.species } as const] : []), { type: 'setSlots', ref: refG, slots: draft.slots }];
-  const state = changes.reduce(reduce, battle);
+  /** What accepting the draft does. */
+  const change: Action | null = !draft
+    ? null
+    : draft.species
+      ? { type: 'convertSpecies', ref: refG, species: draft.species, slots: draft.slots }
+      : { type: 'setSlots', ref: refG, slots: draft.slots };
+  const state = change ? reduce(battle, change) : battle;
+  const fleet = sideOf(battle, refG.side);
+  const converted = draft?.species && fleet.kind === 'player' ? convert(fleet, draft.species) : null;
   const bp = draft ? { ...saved, species: draft.species ?? saved.species, slots: draft.slots } : saved;
   const template = requireTemplate(bp);
   const shape = BOARD[bp.shipType];
@@ -159,10 +163,12 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         <ScanReview
           draft={draft}
           species={saved.species}
+          gone={converted?.gone ?? []}
+          restarted={converted?.restarted.filter((t) => t !== refG.key) ?? []}
           onSpecies={scan.setSpecies}
           onAccept={() => {
             if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(saved.species, bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft);
-            changes.forEach(dispatch);
+            if (change) dispatch(change);
             setSel(null);
             scan.close();
           }}
