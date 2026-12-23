@@ -4,24 +4,32 @@ import { apply, convex, cornersOf, cutOut, homography, type Board, type Point, t
 const PX = 40; // working pixels per slot
 const PAD = 0.4; // slots of surroundings kept, so the frame can be found outside the outline
 /** The board's outer line runs this far outside the slots (measured on the board scans). */
-const OUTER = 0.055;
+export const OUTER = 0.055;
 /** Working pixels to a line's surroundings: clear of the board's double line. */
 const SIDE = 5;
 const STARTS = 16;
+/** What the lines between slots and the outermost line count for, against 1 for the slots' own outer edges. */
+const BETWEEN = 0.3, OUTERMOST = 4;
 /** The frame has to stand out this much more than where the outline was, or the outline stays. */
 const GAIN = 1.08;
 
-/** Points along the printed lines, in board units: on level lines, then on upright ones. */
-function linePoints(b: Board): [Point[], Point[]] {
-  const out: [Point[], Point[]] = [[], []], N = 14;
+type LinePoint = [x: number, y: number, weight: number];
+
+/**
+ * Points along the printed lines, in board units: on level lines, then on upright ones. Tiles hide the
+ * lines between slots and have edges of their own near them, so the board's outermost line counts most.
+ */
+function linePoints(b: Board): [LinePoint[], LinePoint[]] {
+  const out: [LinePoint[], LinePoint[]] = [[], []], N = 14;
   const has = (x: number, y: number) => b.slots.some((s) => x > s.x && x < s.x + 1 && y > s.y && y < s.y + 1);
   for (const s of b.slots)
     for (let i = 0; i < N; i++) {
       const t = (i + 0.5) / N;
       for (const [x, y, dx, dy] of [[s.x + t, s.y, 0, -1], [s.x + t, s.y + 1, 0, 1], [s.x, s.y + t, -1, 0], [s.x + 1, s.y + t, 1, 0]] as const) {
         const line = out[dx ? 1 : 0];
-        line.push([x, y]);
-        if (!has(x + dx * 0.1, y + dy * 0.1)) line.push([x + dx * OUTER, y + dy * OUTER]);
+        const inner = has(x + dx * 0.1, y + dy * 0.1);
+        line.push([x, y, inner ? BETWEEN : 1]);
+        if (!inner) line.push([x + dx * OUTER, y + dy * OUTER, OUTERMOST]);
       }
     }
   return out;
@@ -61,15 +69,15 @@ export function align(photo: Rgba, board: Board, corners: Point[]): Point[] {
     }),
   );
   const [middle, fine] = [3, 1].map((r) => ridges.map((m) => boxBlur(m, W, H, r)));
-  const pts = linePoints(board), count = pts[0].length + pts[1].length, home = cornersOf(board);
+  const pts = linePoints(board), count = pts.flat().reduce((t, p) => t + p[2], 0), home = cornersOf(board);
   const score = (q: Point[], maps: Float32Array[]) => {
     const h = homography(home, q);
     if (!h || !convex(q)) return 0;
     let sum = 0;
     maps.forEach((map, k) => {
       for (const p of pts[k]) {
-        const [x, y] = apply(h, p), i = Math.round((x + PAD) * PX - 0.5), j = Math.round((y + PAD) * PX - 0.5);
-        if (i >= 0 && j >= 0 && i < W && j < H) sum += map[j * W + i];
+        const [x, y] = apply(h, [p[0], p[1]]), i = Math.round((x + PAD) * PX - 0.5), j = Math.round((y + PAD) * PX - 0.5);
+        if (i >= 0 && j >= 0 && i < W && j < H) sum += map[j * W + i] * p[2];
       }
     });
     return sum / count;

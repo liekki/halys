@@ -1,6 +1,6 @@
 // Which part lies in each slot: the slot's picture is compared with every part that could be there.
 import { distinct, features, similarity, type Features } from './features.ts';
-import { CROP, CROP_MARGIN, type Rgba } from './geometry.ts';
+import { CROP, SLOT_PX, type Rgba } from './geometry.ts';
 
 export interface References {
   /** Edges of the average tile. */
@@ -26,52 +26,66 @@ export interface SlotReading {
   fit: number;
 }
 
-// Set on artificial photos (tests/scanAccuracy.ts). An empty slot fits every part about equally badly.
+// Set on artificial photos (tests/scanAccuracy.ts) and the first real ones. An empty slot fits every part
+// about equally badly, but so does a tile lost in a reflection, so an empty slot is never sure.
 const EMPTY_FIT = 0.43, EMPTY_LEAD = 0.07;
-/** A slot with no bright print at all is surely empty; a reflection on it makes it unsure. */
-const PLAIN = 0.18;
-/** A sure reading fits well and clearly better than any other part. */
-const GOOD = 0.5, LEAD = 0.08;
+/** A sure reading fits well and beats the next part clearly: outright, or for lookalikes by its share (leadShare). */
+const GOOD = 0.5, LEAD = 0.12, SHARE = 0.2;
 
-const SIDE = CROP / (1 + 2 * CROP_MARGIN);
+/** How far a tile may lie from its slot, in pixels, and the first search's step. */
+const REACH = 24, STEP = 6;
 
-/** How far the brightest print stands out from the slot's background, 0–1. */
-export function contrast(im: Rgba): number {
-  const v: number[] = [], m = Math.round(CROP * 0.17);
-  for (let y = m; y < im.height - m; y++) for (let x = m; x < im.width - m; x++) {
-    const o = (y * im.width + x) * 4;
-    v.push(Math.max(im.data[o], im.data[o + 1], im.data[o + 2]));
-  }
-  v.sort((a, b) => a - b);
-  const top = v[Math.floor(v.length * 0.97)], mid = v[Math.floor(v.length * 0.4)];
-  return (top - mid) / (top + 20);
+export interface Score {
+  id: string;
+  score: number;
+  /** The reference picture that fitted. */
+  ref: Features;
 }
 
-/** Best fit of each candidate, over small misplacements of the tile: first coarsely, then around the best. */
-export function scores(im: Rgba, ids: string[], refs: References): { id: string; score: number }[] {
-  const best = new Map(ids.map((id) => [id, { score: -1, dx: 0, dy: 0, scale: 1, turn: 0 }]));
+/** Best fit of each candidate, wherever the tile lies near the slot: first coarsely, then closing in on the best. */
+export function scores(im: Rgba, ids: string[], refs: References): Score[] {
+  const best = new Map(ids.map((id) => [id, { score: -1, dx: 0, dy: 0, scale: 1, turn: 0, ref: refs.parts[id][0] }]));
   const tryAt = (dx: number, dy: number, scale: number, turn: number, only: string[]) => {
-    const f = distinct(features(im, { x: CROP / 2 + dx, y: CROP / 2 + dy, side: SIDE * scale, turn }), refs.mean);
+    const f = distinct(features(im, { x: CROP / 2 + dx, y: CROP / 2 + dy, side: SLOT_PX * scale, turn }), refs.mean);
     for (const id of only) {
       const b = best.get(id)!;
-      for (const r of refs.parts[id]) {
-        const score = similarity(f, r);
-        if (score > b.score) best.set(id, Object.assign(b, { score, dx, dy, scale, turn }));
+      for (const ref of refs.parts[id]) {
+        const score = similarity(f, ref);
+        if (score > b.score) best.set(id, Object.assign(b, { score, dx, dy, scale, turn, ref }));
       }
     }
   };
-  for (const scale of [0.94, 1.02]) for (let dy = -6; dy <= 6; dy += 3) for (let dx = -6; dx <= 6; dx += 3) tryAt(dx, dy, scale, 0, ids);
+  for (let dy = -REACH; dy <= REACH; dy += STEP) for (let dx = -REACH; dx <= REACH; dx += STEP) tryAt(dx, dy, 0.98, 0, ids);
   const ranked = () => [...best].map(([id, b]) => ({ id, ...b })).sort((a, b) => b.score - a.score);
-  for (const { id, dx, dy, scale } of ranked().slice(0, 4))
-    for (const turn of [-0.04, 0, 0.04]) for (let k = 0; k < 9; k++) tryAt(dx + ((k % 3) - 1) * 1.5, dy + (Math.floor(k / 3) - 1) * 1.5, scale, turn, [id]);
-  return ranked().map(({ id, score }) => ({ id, score }));
+  // The leaders share their finds: rivals are only comparable when each is seen at its best place.
+  for (const [n, step, grow, twist] of [[6, 3, 0.05, 0.06], [4, 1.5, 0.03, 0.03], [3, 0.8, 0.015, 0.015]]) {
+    const top = ranked().slice(0, n), only = top.map((t) => t.id), seen = new Set<string>();
+    for (const { dx, dy, scale, turn } of top.slice(0, 3)) {
+      const key = [dx, dy, scale, turn].join();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) tryAt(dx + x * step, dy + y * step, scale, turn, only);
+      for (const s of [-1, 1]) {
+        tryAt(dx, dy, scale + s * grow, turn, only);
+        tryAt(dx, dy, scale, turn + s * twist, only);
+        tryAt(dx, dy, scale, turn + 2 * s * twist, only);
+      }
+    }
+  }
+  return ranked().map(({ id, score, ref }) => ({ id, score, ref }));
 }
+
+/**
+ * The winner's lead as a share of how different the two parts look: about 1 when the picture is exactly
+ * the winner, 0 when it is halfway. Lookalikes (Nuclear and Tachyon Source) never lead by much outright.
+ */
+export const leadShare = (first: Score, second: Score) => (first.score - second.score) / Math.max(0.05, 1 - similarity(first.ref, second.ref));
 
 export function recognise(crops: SlotCrop[], refs: References): SlotReading[] {
   return crops.map(({ slot, image, candidates }) => {
     const ids = candidates.filter((c): c is string => c !== null && !!refs.parts[c]);
     const [first, second] = scores(image, ids, refs), fit = first?.score ?? 0, lead = fit - (second?.score ?? 0);
-    if (candidates.includes(null) && fit < EMPTY_FIT && lead < EMPTY_LEAD) return { slot, part: null, sure: contrast(image) < PLAIN, runnerUp: first?.id ?? null, fit };
-    return { slot, part: first?.id ?? null, sure: fit >= GOOD && lead >= LEAD, runnerUp: second?.id ?? null, fit };
+    if (candidates.includes(null) && fit < EMPTY_FIT && lead < EMPTY_LEAD) return { slot, part: null, sure: false, runnerUp: first?.id ?? null, fit };
+    return { slot, part: first?.id ?? null, sure: fit >= GOOD && !!second && (lead >= LEAD || leadShare(first, second) >= SHARE), runnerUp: second?.id ?? null, fit };
   });
 }

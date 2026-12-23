@@ -6,7 +6,7 @@ import { templateFor } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { boardOf, cornersOf, cutSlot, homography } from '../src/scan/geometry';
 import { readSlots } from '../src/scan/read';
-import { contrast, scores, type References } from '../src/scan/recognise';
+import { scores, type References } from '../src/scan/recognise';
 import { readTiles } from '../src/scan/references';
 import { pickerOrder } from '../src/ui/board/parts';
 import { random, takePhoto, type Tiles } from './scanPhotos';
@@ -32,7 +32,7 @@ export function measure(tiles: Tiles, photos: number, seed: number) {
     if (process.env.SCAN_DUMP)
       for (const s of board.slots) {
         const im = cutSlot(shot.photo, h, s.x, s.y), [a, b] = scores(im, candidates.filter((c) => c !== null), refs!);
-        appendFileSync(process.env.SCAN_DUMP, `${seed} ${parts[s.slot]} ${a.id} ${a.score.toFixed(3)} ${b.score.toFixed(3)} ${contrast(im).toFixed(3)}\n`);
+        appendFileSync(process.env.SCAN_DUMP, `${seed} ${parts[s.slot]} ${a.id} ${a.score.toFixed(3)} ${b.score.toFixed(3)}\n`);
       }
     for (const r of read) {
       const ok = r.part === parts[r.slot];

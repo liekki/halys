@@ -144,8 +144,9 @@ export function cutOut(photo: Rgba, h: Homography, x: number, y: number, w: numb
   return { data: out, width: outW, height: outH };
 }
 
-/** A slot's picture for the recogniser: the slot in the middle 80 of 96 pixels, a margin around it. */
-export const CROP = 96;
-export const CROP_MARGIN = 0.1;
+/** A slot's picture for the recogniser: 80 pixels for the slot, and a margin wide enough for a tile lying off its place. */
+export const SLOT_PX = 80;
+export const CROP_MARGIN = 0.35;
+export const CROP = SLOT_PX * (1 + 2 * CROP_MARGIN);
 export const cutSlot = (photo: Rgba, h: Homography, x: number, y: number) =>
   cutOut(photo, h, x - CROP_MARGIN, y - CROP_MARGIN, 1 + 2 * CROP_MARGIN, 1 + 2 * CROP_MARGIN, CROP, CROP);
