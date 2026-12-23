@@ -14,7 +14,7 @@ export const PREVIEW_FOCUS_STATE_LIMIT = 6_000_000;
 
 export interface StepOptions extends Pick<SolveOptions, 'stateLimit' | 'onProgress' | 'oddsOnly' | 'mcSamples' | 'mcSeed'> {
   focusLimit?: number;
-  /** Called with close odds, once or twice, when better ones are on their way. Without it, the first close ones are the answer. */
+  /** Called with close odds when better ones may be on their way. Without it, the close ones are the answer. */
   onEstimate?: (result: BattleResult) => void;
 }
 
@@ -24,23 +24,19 @@ export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResu
   const sampled = () => solveHybrid(battle, solve);
   if (hasRift(battle) || hasRepair(battle)) return exact() ?? sampled();
 
-  // An exact solve that would take long, and may well fail, waits until there are close odds to show.
-  const exactLast = exactIsSlow(battle);
-  const first = exactLast ? null : exact();
-  if (first) return first;
+  // An exact solve that would take long, and may well fail, is only tried when there are no closer odds than the first.
+  const slow = exactIsSlow(battle);
+  const quick = slow ? null : exact();
+  if (quick) return quick;
 
   const focused = (maxDamaged: 1 | 2) =>
     ifItFits(() => solveFocused(battle, maxDamaged, { ...solve, stateLimit: focusLimit }));
-  let best = focused(1);
-  if (!best) return (exactLast ? exact() : null) ?? sampled();
-  if (!best.approximate || !onEstimate) return best;
-  if (focusedSize(battle, 2).states <= focusLimit) {
-    onEstimate(best);
-    best = focused(2) ?? best;
-  }
-  if (!best.approximate || !exactLast) return best;
-  onEstimate(best);
-  return exact() ?? best;
+  const close = focused(1);
+  if (!close) return (slow ? exact() : null) ?? sampled();
+  const closerFits = focusedSize(battle, 2).states <= focusLimit;
+  if (!close.approximate || !onEstimate || !(closerFits || slow)) return close;
+  onEstimate(close);
+  return (closerFits ? focused(2) : exact()) ?? close;
 }
 
 /** Null when the battle has too many states, or its tables can't be allocated. */

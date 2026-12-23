@@ -172,15 +172,25 @@ describe('the steps to good odds', () => {
     expect(result.approximate).toEqual(close);
   });
 
-  it('shows close odds before an exact solve that takes long', () => {
+  it('tries an exact solve that takes long only when the closer odds are too big', () => {
     // Only missiles do odd damage, so an exact solve can't use its tables: it looks up states until there are too many.
     const armed = (initiative: number) => cruiser({ initiative, cannons: ship({ cannons: { orange: 1 } }).cannons, missiles: ship({ missiles: { yellow: 1 } }).missiles });
     const big: Battle = { attacker: side([armed(4), 4], [armed(3), 2]), defender: side([armed(2), 4], [armed(1), 2]) };
     expect(exactIsSlow(big)).toBe(true);
     expect(exactIsSlow(b)).toBe(false);
-    const { result, estimates } = run({ stateLimit: 1000, oddsOnly: true }, big);
-    expect(estimates).toEqual([close, closer]);
-    expect(result.approximate).toEqual(closer);
+    const go = (opts: Parameters<typeof solveInSteps>[1]) => {
+      const onProgress = vi.fn();
+      return { ...run({ stateLimit: 30_000, oddsOnly: true, onProgress, ...opts }, big), reports: onProgress.mock.calls.length };
+    };
+    const fits = go({});
+    expect(fits.estimates).toEqual([close]);
+    expect(fits.result.approximate).toEqual(closer);
+    const focusLimit = focusedSize(big, 2).states - 1;
+    const tooBig = go({ focusLimit });
+    expect(tooBig.estimates).toEqual([close]);
+    expect(tooBig.result.approximate).toEqual(close);
+    // The exact solve reports its progress before it runs into the limit, on top of what the close odds report.
+    expect(tooBig.reports).toBeGreaterThan(go({ focusLimit, onEstimate: undefined }).reports);
   });
 
   it('samples only what is too big for close odds', () => {
