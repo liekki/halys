@@ -1,13 +1,13 @@
 // The battle written out as a finite-state machine: every reachable state and every transition the rules
 // allow. See docs/specs/2026-12-22-fight-automaton-design.md.
 //
-// Made for drawing small battles, not for speed. Unlike the solver it keeps choices that are never worth
+// Checks the solver's odds in small battles; not made for speed. Unlike the solver it keeps choices that are never worth
 // making, so it works from the plain rules (assign.ts, dice.ts) and not from the solver's pruned trees.
-import { enumerateAssignments, keyOf, neutralBest, type GroupDamage, type Hit, type TargetGroup } from './assign';
-import { categoryProbabilities, compositions } from './dice';
-import { RIFT_FACES, riftDice, selfDamageOptions } from './rift';
-import { hasDice } from './state';
-import { DIE_COLOURS, DIE_DAMAGE, type ActivationOrder, type Battle, type GroupSlot, type Side } from './types';
+import { enumerateAssignments, keyOf, neutralBest, type GroupDamage, type Hit, type TargetGroup } from '../src/combat/assign';
+import { categoryProbabilities, compositions } from '../src/combat/dice';
+import { RIFT_FACES, riftDice, selfDamageOptions } from '../src/combat/rift';
+import { hasDice } from '../src/combat/state';
+import { DIE_COLOURS, DIE_DAMAGE, type ActivationOrder, type Battle, type GroupSlot, type Side } from '../src/combat/types';
 
 export type Ending = 'attacker' | 'defender' | 'draw';
 
@@ -52,7 +52,7 @@ export interface AutomatonLimits {
   transitions: number;
 }
 
-export const DRAW_LIMITS: AutomatonLimits = { states: 1500, transitions: 20_000 };
+export const LIMITS: AutomatonLimits = { states: 1500, transitions: 20_000 };
 
 type Fleets = [GroupDamage[], GroupDamage[]];
 type Kind = 'missiles' | 'cannons';
@@ -107,7 +107,7 @@ function rollDice(side: Side, index: number, kind: Kind, alive: number, shields:
   return acc;
 }
 
-export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultOrder(battle), limits = DRAW_LIMITS): Automaton | { tooLarge: 'states' | 'transitions' } {
+export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultOrder(battle), limits = LIMITS): Automaton | { tooLarge: 'states' | 'transitions' } {
   const sides = [battle.attacker, battle.defender] as const;
   const targets = sides.map((s) => s.groups.map((g): TargetGroup => ({ hull: g.profile.hull, shield: g.profile.shield, size: g.profile.size })));
   const armedWithRift = sides.map((s) => s.groups.map((g) => riftDice(g.profile) > 0));

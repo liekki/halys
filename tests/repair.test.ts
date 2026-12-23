@@ -1,13 +1,12 @@
 // The repair solver: exact agreement with the other solvers on battles without repair, then repair itself.
 import { describe, expect, it } from 'vitest';
-import { buildAutomaton } from '../src/combat/automaton';
 import { solveHybrid } from '../src/combat/hybrid';
 import { solveRepairBattle } from '../src/combat/repair';
 import { solveBattle } from '../src/combat/solver';
 import type { Battle, BattleResult, CombatProfile, Side } from '../src/combat/types';
+import { buildAutomaton } from './automaton';
 import { mulberry32, simulate } from './montecarlo';
 import { computeStats, newBlueprint, toProfile } from '../src/blueprint/stats';
-import { layoutAutomaton } from '../src/ui/automaton/layout';
 import { ship } from './testkit';
 
 const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
@@ -66,7 +65,7 @@ describe('agrees with the other solvers on battles without repair', () => {
 });
 
 /**
- * Chances of [attacker wins, defender wins] from the drawn machine alone, or null if they are slow to settle.
+ * Chances of [attacker wins, defender wins] from the state machine alone, or null if they are slow to settle.
  * A battle that never ends is the defender's, so its chance starts at 1 and is worked down.
  */
 function machineOdds(battle: Battle, r: BattleResult): [number, number] | null {
@@ -160,7 +159,7 @@ describe('Morph Shield on a ship', () => {
   });
 });
 
-describe('repair agrees with the drawn machine', () => {
+describe('repair agrees with the state machine', () => {
   for (const kind of ['plain', 'rift'] as const) {
     it(`${kind}: 60 random battles`, () => {
       const rng = mulberry32(23);
@@ -189,18 +188,6 @@ describe('repair agrees with the drawn machine', () => {
       ]),
     };
     expect(solveRepairBattle(battle).attackerWin).toBeCloseTo(0.0006707697526905695, 12);
-  });
-
-  it('is drawn without overlaps, with repairs pointing left', () => {
-    const battle: Battle = { attacker: side([[ship({ cannons: { orange: 1 }, initiative: 1 }), 2]]), defender: side([[repairing(ship({ hull: 3, cannons: { yellow: 1 } })), 1]]) };
-    const machine = buildAutomaton(battle, solveBattle(battle).order);
-    if ('tooLarge' in machine) throw new Error();
-    const { nodes } = layoutAutomaton(machine);
-    for (let i = 0; i < nodes.length; i++)
-      for (let j = i + 1; j < nodes.length; j++) expect(Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y)).toBeGreaterThan(nodes[i].r + nodes[j].r);
-    const between = machine.transitions.filter((t) => machine.states[t.from].damage !== machine.states[t.to].damage);
-    expect(between.every((t) => nodes[t.to].x !== nodes[t.from].x)).toBe(true);
-    expect(between.some((t) => nodes[t.to].x < nodes[t.from].x)).toBe(true);
   });
 });
 

@@ -5,7 +5,6 @@ import { SPECIES } from '../data/blueprints';
 import { countOf, loadBattle, openGroup, reduce, sameRef, STORAGE_KEY, type GroupRef, type NeutralSide, type PlayerShip, type PlayerSide, type SideId } from '../state/battle';
 import { groupInfos, toBattle } from '../state/toBattle';
 import { AddSheet } from './AddSheet';
-import { AutomatonView } from './automaton/AutomatonView';
 import { BlueprintPanel } from './BlueprintPanel';
 import { InstallSheet } from './InstallSheet';
 import { installOffer, showInstallDialog, useInstallDeclined, useInstallWay } from './install';
@@ -16,7 +15,7 @@ import { SideSheet } from './SideSheet';
 import { useUpdateReady } from './update';
 import { useSolver } from './useSolver';
 
-type SheetState = { kind: 'odds' } | { kind: 'automaton' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
+type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
 
 /** Pause before offering to install, so the battle is seen first. */
 const ASK_AFTER = 1000;
@@ -89,8 +88,7 @@ export default function App() {
         )}
         {side.kind === 'neutral' && <NeutralCard key={sel.side + sel.key} state={state} refG={sel} dispatch={dispatch} />}
       </section>
-      {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} ms={last.ms} built={last.built} looks={looks} onDraw={() => setSheet({ kind: 'automaton' })} onClose={() => setSheet(null)} />}
-      {sheet?.kind === 'automaton' && last && <AutomatonView built={last.built} order={last.result.order} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'odds' && last && <OddsSheet result={last.result} ms={last.ms} built={last.built} looks={looks} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'add' && (
         <AddSheet
           state={state}

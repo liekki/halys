@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildAutomaton, type Automaton } from '../src/combat/automaton';
+import { buildAutomaton, type Automaton } from './automaton';
 import { solveBattle } from '../src/combat/solver';
 import type { Battle, CombatProfile, Side } from '../src/combat/types';
 import { NEUTRALS } from '../src/data/neutrals';
-import { defaultBattle, playerSide } from '../src/state/battle';
+import { defaultBattle } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
-import { describeStates } from '../src/ui/automaton/describe';
-import { layoutAutomaton } from '../src/ui/automaton/layout';
 import { ion, ship } from './testkit';
 
 const side = (groups: [CombatProfile, number][], extra: Partial<Side> = {}): Side => ({
@@ -120,32 +118,10 @@ describe('the fight as a state machine', () => {
         else expect(s.rolls.reduce((sum, r) => sum + r.p, 0)).toBeCloseTo(1, 12);
       });
     });
-
-    it('is laid out without overlaps, every arrow between damage situations pointing right', () => {
-      const { nodes } = layoutAutomaton(a);
-      for (let i = 0; i < nodes.length; i++)
-        for (let j = i + 1; j < nodes.length; j++) expect(Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y)).toBeGreaterThan(nodes[i].r + nodes[j].r);
-      for (const t of a.transitions) if (a.states[t.from].damage !== a.states[t.to].damage) expect(nodes[t.to].x).toBeGreaterThan(nodes[t.from].x);
-    });
   });
 
   it('Rift weapons can end in a draw', () => {
     expect(build(CASES['Rift on both sides']).states.some((s) => s.ending === 'draw')).toBe(true);
-  });
-
-  it('says in words what each state means', () => {
-    const terran = toBattle({ ...defaultBattle(), attacker: playerSide('terran', { interceptor: 2, cruiser: 1 }), defender: { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] } });
-    if (typeof terran === 'string') throw new Error(terran);
-    const { battle, attackerLabels, defenderLabels } = terran;
-    const a = build(battle);
-    const notes = describeStates(a, battle, [attackerLabels, defenderLabels]);
-    const about = (damage: string, turn: number) => notes[a.states.findIndex((s) => s.damage === damage && s.turn === turn)];
-    expect(notes[0]).toEqual(['Lower fleet: undamaged', 'Upper fleet: undamaged', 'Next to fire: Interceptors (lower fleet)']);
-    expect(about('0/0|1', 1)).toEqual(['Lower fleet: 1 of 2 Interceptors destroyed', 'Upper fleet: 1 of 2 Ancients destroyed, 1 Ancient has 1 damage', 'Next to fire: Ancient (upper fleet)']);
-    expect(about('/1|1,1', 2)).toEqual(['Lower fleet: Interceptors destroyed, Cruiser has 1 damage', 'Upper fleet: 2 Ancients have 1 damage', 'Next to fire: Cruiser (lower fleet)']);
-    expect(notes.slice(-2)).toEqual([['The lower fleet wins.'], ['The upper fleet wins.']]);
-    const m = CASES.missiles;
-    expect(describeStates(build(m), m, [['Cruiser'], ['Starbase', 'Interceptor']])[0][2]).toBe('Next to fire missiles: Cruisers (lower fleet)');
   });
 
   it('without an order, goes by initiative with ties to the defender', () => {

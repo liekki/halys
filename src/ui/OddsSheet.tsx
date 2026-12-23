@@ -16,11 +16,10 @@ interface Props {
   ms: number;
   built: BuiltBattle;
   looks: Record<SideId, Look>;
-  onDraw: () => void;
   onClose: () => void;
 }
 
-export function OddsSheet({ result, ms, built, looks, onDraw, onClose }: Props) {
+export function OddsSheet({ result, ms, built, looks, onClose }: Props) {
   const [pictures] = useState(canDrawShips);
   // None so rare that they'd read 0.00%.
   const top = result.outcomes.filter((o) => o.probability >= 0.00005).slice(0, 12);
@@ -103,9 +102,6 @@ export function OddsSheet({ result, ms, built, looks, onDraw, onClose }: Props) 
           {`Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95% margin, ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? `, ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}, ${elapsed})`}
         </p>
       )}
-      <button className="link" onClick={onDraw}>
-        Draw as a state machine
-      </button>
       <footer className="sheet-foot">
         <a href="https://github.com/liekki/halys" target="_blank" rel="noreferrer">
           <GitHub />
