@@ -68,6 +68,10 @@ describe.each(Object.entries(VIEWS))('framing: %s', (_, view) => {
           expect((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0)).toBeGreaterThan(0); // on the inner side of every edge
         });
     expect(bd.y1).toBeLessThan(ba.y0);
+    // Clear space at the near and far sides, exhaust included.
+    const ys = corners.map((c) => c[1]), near = Math.max(...ys), far = Math.min(...ys);
+    expect(near - ba.y1).toBeGreaterThan(0.045 * (near - far));
+    expect(bd.y0 - far).toBeGreaterThan(0.045 * (near - far));
     // The hex's corners may run off the field, ships may not.
     expect(Math.min(ba.x0, bd.x0)).toBeGreaterThan(0);
     expect(Math.max(ba.x1, bd.x1)).toBeLessThan(view.W);
@@ -130,10 +134,10 @@ function meetingOffset([a, d]: [Counts, Counts], view: View) {
   return (bounds(A, camera, view).y0 + bounds(D, camera, view).y1) / 2 - sectorTile(view).project(0, 0)[1];
 }
 
-describe('the fleets face each other over the middle of the hex', () => {
+describe('the fleets face each other near the middle of the hex', () => {
   const view = VIEWS['phone, browser'];
   const even = { default: [{ interceptor: 2, cruiser: 1 }, { ancient: 2 }], 'one each': FLEETS['one each'], mixed: FLEETS.mixed, wide: FLEETS.wide } as Record<string, [Counts, Counts]>;
-  it.each(Object.entries(even))('%s', (_, fleets) => expect(Math.abs(meetingOffset(fleets, view))).toBeLessThan(6));
+  it.each(Object.entries(even))('%s', (_, fleets) => expect(Math.abs(meetingOffset(fleets, view))).toBeLessThan(12));
 
   it('gives way when one fleet is much deeper, so the ships stay large', () => {
     const { lopsided: [a, d] } = FLEETS;

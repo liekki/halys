@@ -25,12 +25,14 @@ const GAP = 0.4;
 const MAX_SCALE = 72;
 /** Most the hex is raised from the bottom of the clear part of the field, in CSS px. */
 const LIFT = 16;
-/** Most the hex may grow, and the ships shrink, to have the fleets meet over its centre. */
+/** How far the hex's centre goes from the middle of all the ships (0) to where the fleets meet (1): halfway, a deeper fleet doesn't crowd its edge. */
+const MEET = 0.5;
+/** Most the hex may grow, and the ships shrink, to have its centre there. */
 const SHRINK = 1.1;
 /** Space kept between the ships and the field's sides, in CSS px, where the hex runs past them. */
 const EDGE = 6;
 /** Share of the hex's radius kept clear between its outline and the ships. */
-const MARGIN = 0.025;
+const MARGIN = 0.12;
 
 export interface Tile {
   /** Camera distance from the hex's centre, in hex radii (centre to corner). */
@@ -123,9 +125,9 @@ export function frame(A: THREE.Object3D, D: THREE.Object3D, camera: THREE.Perspe
     };
     const zs = seen.map((p) => p[1]), zsA = zs.slice(0, ofA), zsD = zs.slice(ofA);
     const block = (Math.min(...zs) + Math.max(...zs)) / 2;
-    // The fleets meet over the hex's centre. When one is much deeper than the other that would leave the ships
-    // small, so then the centre goes only part of the way there from the middle of both.
-    const meet = zsA.length && zsD.length ? (Math.min(...zsA) + Math.max(...zsD)) / 2 : block;
+    // The fleets meet near the hex's centre. When one is much deeper than the other that would leave the ships
+    // small, so then the centre goes less of the way there from the middle of both.
+    const meet = zsA.length && zsD.length ? block + ((Math.min(...zsA) + Math.max(...zsD)) / 2 - block) * MEET : block;
     const most = around(block) * SHRINK;
     let part = 1;
     if (around(meet) > most) {

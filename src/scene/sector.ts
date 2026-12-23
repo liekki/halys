@@ -8,16 +8,21 @@ import { Planet } from './planet';
 const INNER = 0.965;
 /** What is left of the tile at its far edge: it fades into space there, away from the header above it. */
 const FAR = 0.12;
+/** What is left of it at its near edge: softer behind the closest ship's exhaust, but still a divider above the blueprint. */
+const NEAR = 0.38;
 /** Opacity of the tile's fill, near enough, and how much of the planet's light should come through it. */
 const COVER = 0.72, SEEN = 0.28;
 
-/** Where the fade starts and where the tile is whole, as heights on screen. */
-const fadeSpan = (project: Tile['project']) => [project(0, -Math.sqrt(3) / 2)[1], project(0, -0.05)[1]];
-const ease = (t: number) => FAR + (1 - FAR) * t * t * (3 - 2 * t);
+/** The fades at the far and the near edge: what is left at the edge, and the heights on screen of the edge and of where the tile is whole. */
+const fades = (project: Tile['project']) => [
+  { left: FAR, edge: project(0, -Math.sqrt(3) / 2)[1], whole: project(0, -0.05)[1] },
+  { left: NEAR, edge: project(0, Math.sqrt(3) / 2)[1], whole: project(0, 0.3)[1] },
+];
+const ease = (left: number, t: number) => left + (1 - left) * t * t * (3 - 2 * t);
 /** How much of the tile is left at v. */
 function fadeAt(project: Tile['project'], v: number) {
-  const [far, whole] = fadeSpan(project);
-  return ease(Math.min(1, Math.max(0, (project(0, v)[1] - far) / (whole - far))));
+  const y = project(0, v)[1];
+  return fades(project).reduce((k, { left, edge, whole }) => k * ease(left, Math.min(1, Math.max(0, (y - edge) / (whole - edge)))), 1);
 }
 
 export class Sector {
@@ -26,6 +31,8 @@ export class Sector {
   readonly shadows: THREE.Mesh<THREE.CircleGeometry, THREE.ShadowMaterial>;
   private texture: THREE.CanvasTexture | null = null;
   private key = '';
+  /** Where the shadows fade with the tile's near edge: heights of the edge and of where they are whole, in device px from the bottom. */
+  private readonly nearFade = { value: new THREE.Vector2(0, 1) };
   /** Under the tile. Chosen once, so it stays put while the fleets change. */
   readonly planet = new Planet();
 
@@ -43,6 +50,12 @@ export class Sector {
     );
     this.mesh.renderOrder = -1; // over the planet, and before the engine glows, which are transparent too
     this.shadows = new THREE.Mesh(new THREE.CircleGeometry(1, 6).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: 0x01040a, opacity: 0.55, depthWrite: false }));
+    this.shadows.material.onBeforeCompile = (s) => {
+      s.uniforms.nearFade = this.nearFade;
+      s.fragmentShader =
+        'uniform vec2 nearFade;\n' +
+        s.fragmentShader.replace('#include <fog_fragment>', `#include <fog_fragment>\ngl_FragColor.a *= mix(${NEAR}, 1.0, smoothstep(nearFade.x, nearFade.y, gl_FragCoord.y));`);
+    };
     this.shadows.receiveShadow = true;
     this.shadows.renderOrder = -0.5;
   }
@@ -71,7 +84,9 @@ export class Sector {
     c.height = Math.round(view.H * dpr);
     const g = c.getContext('2d')!;
     g.scale(dpr, dpr);
-    paint(g, sectorTile(view));
+    const tile = sectorTile(view), near = fades(tile.project)[1];
+    paint(g, tile);
+    this.nearFade.value.set((view.H - near.edge) * dpr, (view.H - near.whole) * dpr);
     this.texture?.dispose();
     this.texture = new THREE.CanvasTexture(c);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -137,11 +152,12 @@ function paint(g: CanvasRenderingContext2D, { project }: Tile) {
   g.lineWidth = 1.25;
   g.strokeStyle = '#e9f1fa26';
   g.stroke();
-  // The fade: whole from just beyond the middle, easing out to the far edge.
-  const [far, whole] = fadeSpan(project);
-  const fade = g.createLinearGradient(0, far, 0, whole);
-  for (let t = 0; t <= 1; t += 0.125) fade.addColorStop(t, `rgba(0,0,0,${ease(t)})`);
+  // Whole across the middle, easing out to the far and near edges.
   g.globalCompositeOperation = 'destination-in';
-  g.fillStyle = fade;
-  g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  for (const { left, edge, whole } of fades(project)) {
+    const fade = g.createLinearGradient(0, edge, 0, whole);
+    for (let t = 0; t <= 1; t += 0.125) fade.addColorStop(t, `rgba(0,0,0,${ease(left, t)})`);
+    g.fillStyle = fade;
+    g.fillRect(0, 0, g.canvas.width, g.canvas.height);
+  }
 }
