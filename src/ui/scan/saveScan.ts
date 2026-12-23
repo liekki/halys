@@ -6,6 +6,8 @@ import type { Draft } from './useScan';
 /** One live reading: when it began, how long it took (ms), and each slot's part and chance. */
 export interface FrameTiming {
   at: number;
+  /** Getting the camera's picture. */
+  grab: number;
   ms: number;
   read: string[];
 }

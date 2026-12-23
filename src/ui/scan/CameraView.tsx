@@ -3,8 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { PART_BY_ID } from '../../data/parts';
 import { DEFAULT_TILT, FOV, frameFromVideo, openCamera, photoFromFile, photoFromVideo, watchTilt } from '../../scan/camera';
 import { boardProjector, cornersOf, focal, squareAt, tiltOf, upFromTilt, type Board, type Point, type Rgba } from '../../scan/geometry';
-import type { SlotReading } from '../../scan/recognise';
-import type { Seen } from './useScan';
+import type { Grab, Seen } from './liveScan';
 
 interface Props {
   board: Board;
@@ -13,8 +12,8 @@ interface Props {
   species: string;
   /** Whether tilt may be read. */
   motion: Promise<boolean>;
-  /** Reads a frame of the live picture and gives what is settled so far; null = stop. Without it, only photos are read. */
-  look: ((photo: Rgba, corners: Point[]) => Promise<Seen | null>) | null;
+  /** Reads a frame of the live picture and gives what it has shown so far; null = stop. Without it, only photos are read. */
+  look: ((grab: Grab) => Promise<Seen | null>) | null;
   onPhoto: (photo: Rgba, corners: Point[] | null) => void;
   onClose: () => void;
 }
@@ -22,19 +21,19 @@ interface Props {
 const LOW = 45; // degrees; beyond this the far tiles are too squashed to rely on
 const LOWEST = 75; // the outline stops leaning here
 const WARN = 2500; // ms the wrong-ship message stays
-const REST = 60; // ms between live readings, so the phone stays responsive
+const REST = 16; // ms between live readings, so the phone stays responsive
 
-/** A settled slot's part, written in the middle of its outline. */
-function label(ctx: CanvasRenderingContext2D, text: string, square: Point[]) {
+/** A slot's part, written in the middle of its outline: filled green once settled. */
+function label(ctx: CanvasRenderingContext2D, text: string, square: Point[], sure: boolean) {
   const [x, y] = [0, 1].map((k) => square.reduce((t, p) => t + p[k], 0) / 4), w = Math.hypot(square[1][0] - square[0][0], square[1][1] - square[0][1]);
   const lines = text.split(' '), size = Math.max(9, Math.min(15, w * 0.17));
   ctx.font = `700 ${size}px Oxanium, system-ui`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const wide = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 10, high = lines.length * size * 1.15 + 6;
-  ctx.fillStyle = '#05070dd0';
+  ctx.fillStyle = sure ? '#58e08a' : '#05070da0';
   ctx.fillRect(x - wide / 2, y - high / 2, wide, high);
-  ctx.fillStyle = '#58e08a';
+  ctx.fillStyle = sure ? '#05070d' : '#e9f1fac0';
   lines.forEach((l, i) => ctx.fillText(l, x, y + (i - (lines.length - 1) / 2) * size * 1.15));
 }
 
@@ -43,7 +42,7 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
   const top = useRef<HTMLDivElement>(null), bottom = useRef<HTMLDivElement>(null);
   /** The outline's corners in the video, as last drawn. */
   const corners = useRef<Point[] | null>(null);
-  const settled = useRef<SlotReading[]>([]);
+  const seen = useRef<Seen>({ settled: [], maybe: [], larger: false });
   const [count, setCount] = useState(0);
   const [larger, setLarger] = useState(false);
   const [error, setError] = useState('');
@@ -116,10 +115,11 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
         }
         ctx.stroke();
       }
-      for (const { slot, part } of settled.current) {
-        const q = board.slots.find((b) => b.slot === slot);
-        if (q) label(ctx, part ? PART_BY_ID[part].name : 'Empty', squareAt(q.x, q.y).map(p));
-      }
+      for (const [list, sure] of [[seen.current.settled, true], [seen.current.maybe, false]] as const)
+        for (const { slot, part } of list) {
+          const q = board.slots.find((b) => b.slot === slot);
+          if (q) label(ctx, part ? PART_BY_ID[part].name : 'Empty', squareAt(q.x, q.y).map(p), sure);
+        }
       corners.current = cornersOf(board).map((pt) => {
         const [x, y] = p(pt);
         return [(x - ox) / s, (y - oy) / s];
@@ -133,20 +133,24 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
     };
   }, [board, motion]);
 
-  const lookAt = useEffectEvent((photo: Rgba, at: Point[]) => look?.(photo, at) ?? Promise.resolve(null));
+  const lookAt = useEffectEvent((grab: Grab) => look?.(grab) ?? Promise.resolve(null));
   const canLook = !!look;
   useEffect(() => {
     if (!ready || !canLook) return;
     let on = true, timer = 0, warned = -Infinity;
-    const small = document.createElement('canvas');
-    const next = async () => {
+    const grab: Grab = async () => {
       const v = video.current, at = corners.current;
-      if (v?.videoWidth && at) {
-        const { photo, scale } = frameFromVideo(v, small), found = await lookAt(photo, at.map(([x, y]) => [x * scale, y * scale]));
+      if (!on || !v?.videoWidth || !at) return null;
+      const { frame, scale } = await frameFromVideo(v);
+      return { frame, corners: at.map(([x, y]) => [x * scale, y * scale]) };
+    };
+    const next = async () => {
+      if (corners.current) {
+        const found = await lookAt(grab);
         if (!on || !found) return;
-        settled.current = found.settled;
+        seen.current = found;
         setCount(found.settled.length);
-        // Stays up while the outline is moved, until slots settle somewhere else.
+        // Stays up while the outline is moved.
         if (found.larger) warned = performance.now();
         setLarger(performance.now() - warned < WARN);
       }

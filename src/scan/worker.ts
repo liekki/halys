@@ -1,37 +1,40 @@
-// Reads a photo off the main thread: flattens the blueprint, cuts out its slots, recognises each.
+// The scanner's work off the main thread. Several of these run at once (src/ui/scan/crew.ts), so that
+// reading the live picture never waits for the slower jobs.
 import type { ShipType } from '../data/types';
 import { align } from './align';
 import { cornersOf, cutOut, homography, type Board, type Point, type Rgba } from './geometry';
 import { onLarger } from './larger';
-import { frameReader } from './live';
+import { readFrame } from './live';
 import { onFrame, readMarks, type Marks } from './marks';
-import { readModel, readWithModel, type Model } from './model';
+import { classify, readModel, readWithModel, type Model } from './model';
 import { readSlots, type Reader } from './read';
 import { recognise, type References, type SlotReading } from './recognise';
 import { readTiles, type TilesFile } from './references';
 
-export interface ReadRequest {
-  id: number;
-  /** What to read with; the model is used when there is one. */
-  tiles: TilesFile | null;
-  model: ArrayBuffer | null;
-  photo: Rgba;
-  corners: Point[];
-  /** Move the corners onto the printed frame first. Not when the user has just corrected them. */
-  snap: boolean;
-  /** A frame of the live picture: only the slots are read, as fast as possible. */
-  live?: { settled: number[] };
-  /** The slots are known from the live picture: only line up the outline and look at the marks. */
-  known?: SlotReading[];
-  shipType: ShipType;
+/** A picture to read, or a frame still to be scaled to `width` × `height`, which is done here as it takes long. */
+export type Frame = Rgba | { bitmap: ImageBitmap; width: number; height: number };
+
+interface Placed {
   board: Board;
-  /** Blueprints with more slots, which the outline could lie on by mistake. */
-  bigger: Board[];
-  /** Per slot index. */
-  candidates: (string | null)[][];
+  corners: Point[];
+}
+export interface Jobs {
+  /** What to read with; the model is used when there is one. Sent once, before anything else. */
+  setup: { ask: { tiles: TilesFile | null; model: ArrayBuffer | null }; answer: null };
+  /** Reads the `wanted` slots of a live frame, each by the outline that makes it surest. */
+  frame: { ask: { frame: Frame; board: Board; outlines: Point[][]; wanted: number[]; candidates: (string | null)[][] }; answer: { readings: SlotReading[]; ms: number } };
+  /** The last live frame, and its blueprint straightened. */
+  keep: { ask: Placed; answer: { photo: Rgba; flat: Rgba } };
+  /** The outline moved onto the printed frame. */
+  align: { ask: Placed & { frame: Frame }; answer: Point[] };
+  /** Whether the outline lies on part of one of the `bigger` blueprints. */
+  larger: { ask: Placed & { frame: Frame; bigger: Board[] }; answer: boolean };
+  /** For a photo whose slots are known: the outline lined up, and what that shows. */
+  marks: { ask: Placed & { photo: Rgba; bigger: Board[]; shipType: ShipType }; answer: Omit<PhotoReading, 'readings'> };
+  /** Everything about a photo. `snap`: move the corners onto the printed frame first; not when the user has just corrected them. */
+  photo: { ask: Placed & { photo: Rgba; snap: boolean; bigger: Board[]; shipType: ShipType; candidates: (string | null)[][] }; answer: PhotoReading };
 }
 export interface PhotoReading {
-  id: number;
   readings: SlotReading[];
   marks: Marks;
   corners: Point[];
@@ -39,34 +42,73 @@ export interface PhotoReading {
   /** The outline seems to lie on part of a bigger ship's blueprint. */
   larger: boolean;
 }
-export type ReadResponse = { id: number; live: SlotReading[]; ms: number } | PhotoReading | { id: number; error: string };
+export type Job = { [K in keyof Jobs]: { id: number; job: K; ask: Jobs[K]['ask'] } }[keyof Jobs];
+export type Answer = { id: number; answer: unknown } | { id: number; error: string };
 
 const FLAT = 110; // pixels per slot in the picture shown beside the result
-let refs: References | null = null, model: Model | null = null;
-const readFrame = frameReader();
+let refs: References | null = null, model: Model | null = null, last: Rgba | null = null, canvas: OffscreenCanvas | null = null;
 
-/** The outline lined up, unless it was closer to the printed frame before. */
-function nearest(photo: Rgba, board: Board, placed: Point[]): Point[] {
-  const moved = align(photo, board, placed), on = (c: Point[]) => onFrame(photo, homography(cornersOf(board), c)!, board);
-  return moved !== placed && on(moved) > on(placed) ? moved : placed;
+function pixels(f: Frame): Rgba {
+  if (!('bitmap' in f)) return f;
+  if (canvas?.width !== f.width || canvas.height !== f.height) canvas = new OffscreenCanvas(f.width, f.height);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(f.bitmap, 0, 0, f.width, f.height);
+  f.bitmap.close();
+  return { data: ctx.getImageData(0, 0, f.width, f.height).data, width: f.width, height: f.height };
+}
+const straighten = (photo: Rgba, { board, corners }: Placed) => {
+  const h = homography(cornersOf(board), corners);
+  if (!h) throw new Error('The corners don’t form a blueprint.');
+  return cutOut(photo, h, 0, 0, board.w, board.h, Math.round(board.w * FLAT), Math.round(board.h * FLAT));
+};
+const marksOf = (photo: Rgba, { board, corners }: Placed, shipType: ShipType) => readMarks(photo, homography(cornersOf(board), corners)!, board, shipType);
+
+function reader(): Reader {
+  if (model) return (crops) => readWithModel(crops, model!);
+  if (refs) return (crops) => recognise(crops, refs!);
+  throw new Error('The tile data can’t be read.');
+}
+/** Any part can lie on the bigger ship, so the model picks from all it knows. */
+const isLarger = (photo: Rgba, { board, corners }: Placed, bigger: Board[]) => !!model && onLarger(photo, board, corners, bigger, model.names.map((n) => (n === 'empty' ? null : n)), reader());
+
+function work(j: Job): Jobs[keyof Jobs]['answer'] {
+  switch (j.job) {
+    case 'setup':
+      if (j.ask.model) model = readModel(j.ask.model);
+      if (j.ask.tiles) refs = readTiles(j.ask.tiles);
+      // The first few runs of any code are slow: get them over with while the camera opens.
+      if (model) for (let i = 0; i < 6; i++) classify({ data: new Uint8ClampedArray(136 * 136 * 4), width: 136, height: 136 }, model, [null]);
+      return null;
+    case 'frame': {
+      const began = performance.now(), { board, outlines, wanted, candidates } = j.ask;
+      last = pixels(j.ask.frame);
+      return { readings: readFrame(last, board, outlines, wanted, candidates, reader()), ms: Math.round(performance.now() - began) };
+    }
+    case 'keep':
+      if (!last) throw new Error('No picture was kept.');
+      return { photo: last, flat: straighten(last, j.ask) };
+    case 'align':
+      return align(pixels(j.ask.frame), j.ask.board, j.ask.corners);
+    case 'larger':
+      return isLarger(pixels(j.ask.frame), j.ask, j.ask.bigger);
+    case 'marks': {
+      const { photo, board, corners: placed } = j.ask, moved = align(photo, board, placed);
+      const on = (c: Point[]) => onFrame(photo, homography(cornersOf(board), c)!, board);
+      const at = { board, corners: moved !== placed && on(moved) > on(placed) ? moved : placed };
+      return { corners: at.corners, larger: isLarger(photo, at, j.ask.bigger), marks: marksOf(photo, at, j.ask.shipType), flat: straighten(photo, at) };
+    }
+    case 'photo': {
+      const { photo, board, candidates, snap, bigger, shipType } = j.ask, { readings, corners } = readSlots(photo, board, j.ask.corners, candidates, reader(), snap), at = { board, corners };
+      return { readings, corners, larger: isLarger(photo, at, bigger), marks: marksOf(photo, at, shipType), flat: straighten(photo, at) };
+    }
+  }
 }
 
-self.onmessage = (e: MessageEvent<ReadRequest>) => {
-  const { id, photo, board, shipType, candidates } = e.data;
-  const reply = (r: ReadResponse) => self.postMessage(r);
-  const began = performance.now();
+self.onmessage = (e: MessageEvent<Job>) => {
+  const { id } = e.data;
   try {
-    if (e.data.model) model ??= readModel(e.data.model);
-    if (e.data.tiles) refs ??= readTiles(e.data.tiles);
-    const reader: Reader | null = model ? (crops) => readWithModel(crops, model!) : refs && ((crops) => recognise(crops, refs!));
-    if (!reader) throw new Error('The tile data can’t be read.');
-    if (e.data.live) return reply({ id, live: readFrame(photo, board, e.data.corners, candidates, reader, e.data.live.settled), ms: Math.round(performance.now() - began) });
-    const { readings, corners } = e.data.known ? { readings: e.data.known, corners: nearest(photo, board, e.data.corners) } : readSlots(photo, board, e.data.corners, candidates, reader, e.data.snap);
-    const h = homography(cornersOf(board), corners)!;
-    // Any part can lie on the bigger ship, so the model picks from all it knows.
-    const larger = !!model && onLarger(photo, board, corners, e.data.bigger, model.names.map((n) => (n === 'empty' ? null : n)), reader);
-    reply({ id, readings, larger, marks: readMarks(photo, h, board, shipType), corners, flat: cutOut(photo, h, 0, 0, board.w, board.h, Math.round(board.w * FLAT), Math.round(board.h * FLAT)) });
+    self.postMessage({ id, answer: work(e.data) } satisfies Answer);
   } catch (err) {
-    reply({ id, error: err instanceof Error ? err.message : String(err) });
+    self.postMessage({ id, error: err instanceof Error ? err.message : String(err) } satisfies Answer);
   }
 };

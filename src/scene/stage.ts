@@ -7,6 +7,7 @@ import { addRig, aimRig, fitBackdrop, glowTex, makePost, nebula, plumeGeo, plume
 import type { Look } from './looks';
 import { loadModel, PLUME } from './models';
 import { Sector } from './sector';
+import { covered } from './pause';
 import { hull, inside, silhouettePath, type Zone } from './outline';
 
 export interface FleetSpec {
@@ -80,12 +81,12 @@ export class Stage {
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.drift();
   }
 
-  /** Keeps the planet turning. It moves a few pixels a second, so a few frames a second do; none while the page is hidden. */
+  /** Keeps the planet turning. It moves a few pixels a second, so a few frames a second do; none while the page is hidden or the scanner's camera covers it. */
   private drift() {
     let last = 0;
     const step = (now: number) => {
       this.frame = requestAnimationFrame(step);
-      if (now - last < TICK || !this.fleets.length) return;
+      if (now - last < TICK || !this.fleets.length || covered.now) return;
       last = now;
       this.sector.planet.turn(now / 1000);
       this.post.composer.render();

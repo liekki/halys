@@ -6,6 +6,8 @@ import type { SlotReading } from './recognise';
 
 /** Frames remembered. Older ones may show another blueprint. */
 const KEPT = 12;
+/** Frames whose readings are shown before they are settled. */
+const RECENT = 4;
 /** A slot is settled once its latest this many sure readings, over at least this long (ms), name the same part. */
 const AGREE = 3, SPAN = 400;
 /** Two readings do when both are at least this sure. */
@@ -14,14 +16,14 @@ const VERY_SURE = 0.9, SPAN_TWO = 200;
 export interface Votes {
   add: (readings: SlotReading[], at: number) => void;
   settled: () => SlotReading[];
-  frames: () => number;
+  /** Each slot's last sure reading of the latest few frames, settled or not. */
+  latest: () => SlotReading[];
 }
 
 export function votes(): Votes {
-  let kept: { at: number; readings: SlotReading[] }[] = [], frames = 0;
+  let kept: { at: number; readings: SlotReading[] }[] = [];
   return {
     add: (readings, at) => {
-      frames++;
       kept = [...kept, { at, readings }].slice(-KEPT);
     },
     settled: () => {
@@ -34,28 +36,21 @@ export function votes(): Votes {
         return (run.length >= AGREE && span >= SPAN) || (two.length === 2 && span >= SPAN_TWO && two.every((x) => x.r.fit >= VERY_SURE)) ? [last.r] : [];
       });
     },
-    frames: () => frames,
+    latest: () => [...new Map(kept.slice(-RECENT).flatMap((f) => f.readings).filter((r) => r.sure).map((r) => [r.slot, r])).values()],
   };
 }
 
-/** Every this many frames all slots are read, and the outline lined up if any is unsure. That takes several times longer than a reading. */
-const FULL_EVERY = 3;
-
-/**
- * Reads frame after frame; the frames between full ones only read the slots not `settled` yet. How far a
- * full one had to move the outline onto the printed frame is kept for the next, as someone holding a
- * phone stays about as far off.
- */
-export function frameReader() {
-  let shift: Point[] | null = null, since = FULL_EVERY;
-  return (photo: Rgba, board: Board, placed: Point[], candidates: (string | null)[][], reader: Reader, settled: number[]): SlotReading[] => {
-    const wanted = board.slots.filter((s) => !settled.includes(s.slot)), full = ++since >= FULL_EVERY || !wanted.length;
-    if (!full) return readSlots(photo, { ...board, slots: wanted }, shift ? placed.map(([x, y], i): Point => [x + shift![i][0], y + shift![i][1]]) : placed, candidates, reader, false).readings;
-    since = 0;
-    const { readings, corners } = readSlots(photo, board, placed, candidates, reader, true, true);
-    shift = corners === placed ? null : corners.map(([x, y], i): Point => [x - placed[i][0], y - placed[i][1]]);
-    return readings;
-  };
+/** Reads the `wanted` slots by the first outline; those still unsure by the next, keeping the surer reading. */
+export function readFrame(photo: Rgba, board: Board, outlines: Point[][], wanted: number[], candidates: (string | null)[][], reader: Reader): SlotReading[] {
+  let best: SlotReading[] = [];
+  for (const corners of outlines) {
+    const left = board.slots.filter((s) => wanted.includes(s.slot) && !best.some((r) => r.slot === s.slot && r.sure));
+    if (!left.length) break;
+    const { readings } = readSlots(photo, { ...board, slots: left }, corners, candidates, reader, false);
+    const surer = (r: SlotReading) => !best.some((b) => b.slot === r.slot && !r.sure && b.fit >= r.fit);
+    best = [...best.filter((b) => !readings.some((r) => r.slot === b.slot && surer(r))), ...readings.filter(surer)];
+  }
+  return best;
 }
 
 /** What the photo says, helped by what the live picture had settled: that fills in unsure slots, and a disagreement is to be checked. */
