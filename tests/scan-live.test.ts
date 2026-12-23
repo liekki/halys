@@ -101,9 +101,9 @@ describe('a bigger ship under the outline', () => {
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     const board = { slots: [{ slot: 0, x: 0, y: 0 }], w: 1, h: 1 }, larger = [true, false, true, false, false, false];
     let asked = 0;
-    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], ms: 1 }), larger: () => larger[asked++], keep: () => 'p', align: () => [] };
+    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], ms: 1 }), ship: () => ({ wrong: larger[asked++], strip: { species: null, ship: null } }), keep: () => 'p', align: () => [] };
     const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
-    const scan = liveScan(fake, board, [board], [[null, 'hull']], (r) => ({ sure: r, complete: r.length === 1 }));
+    const scan = liveScan(fake, board, [board], 'interceptor', [[null, 'hull']], (r) => ({ sure: r, complete: r.length === 1 }));
     let got: Awaited<ReturnType<typeof scan.look>> = null;
     for (let i = 0; i < 40 && !(got && 'photo' in got); i++) {
       now += 150;

@@ -3,7 +3,7 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type Dispatch } from 'react';
 import { createPortal } from 'react-dom';
 import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
-import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
+import { labelOf, layoutFor, shapeOf } from '../data/boardLayout';
 import { SPECIES, templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint, type ShipType } from '../data/types';
@@ -97,7 +97,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const converted = draft?.species && fleet.kind === 'player' ? convert(fleet, draft.species) : null;
   const bp = draft ? { ...saved, species: draft.species ?? saved.species, slots: draft.slots } : saved;
   const template = requireTemplate(bp);
-  const shape = BOARD[bp.shipType];
+  const shape = shapeOf(bp.species, bp.shipType);
   const label = labelOf(bp.species, bp.shipType);
   const stats = computeStats(bp);
 

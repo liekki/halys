@@ -1,6 +1,8 @@
 // Full-screen camera with the blueprint's outline drawn over it, leaning as the phone does.
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { PART_BY_ID } from '../../data/parts';
+import { SHIP_TYPE_NAMES } from '../../data/types';
+import { aBlueprintOf } from './names';
 import { DEFAULT_TILT, FOV, frameFromVideo, openCamera, photoFromFile, photoFromVideo, watchTilt } from '../../scan/camera';
 import { boardProjector, cornersOf, focal, squareAt, tiltOf, upFromTilt, type Board, type Point, type Rgba } from '../../scan/geometry';
 import type { Grab, Seen } from './liveScan';
@@ -42,9 +44,9 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
   const top = useRef<HTMLDivElement>(null), bottom = useRef<HTMLDivElement>(null);
   /** The outline's corners in the video, as last drawn. */
   const corners = useRef<Point[] | null>(null);
-  const seen = useRef<Seen>({ settled: [], maybe: [], larger: false });
+  const seen = useRef<Seen>({ settled: [], maybe: [], wrong: null });
   const [count, setCount] = useState(0);
-  const [larger, setLarger] = useState(false);
+  const [wrong, setWrong] = useState<Seen['wrong']>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [low, setLow] = useState(false);
@@ -151,8 +153,10 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
         seen.current = found;
         setCount(found.settled.length);
         // Stays up while the outline is moved.
-        if (found.larger) warned = performance.now();
-        setLarger(performance.now() - warned < WARN);
+        if (found.wrong) {
+          warned = performance.now();
+          setWrong(found.wrong);
+        } else if (performance.now() - warned >= WARN) setWrong(null);
       }
       timer = window.setTimeout(() => void next(), REST);
     };
@@ -182,7 +186,9 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
       <video ref={video} playsInline muted />
       <canvas ref={canvas} hidden={!ready} />
       <div ref={top} className="scan-bar top">
-        <span>{error || (low ? 'Raise the phone' : larger ? `This looks like a bigger ship. Point at the ${name}` : count ? `${species} ${name}: ${count} of ${board.slots.length} read. Tilt a little if there’s glare` : `${species}: fit the ${name} to the outline`)}</span>
+        <span>{error || (low ? 'Raise the phone' : wrong ? (
+            'species' in wrong ? `This is ${aBlueprintOf(wrong.species)}. Close, and choose that species first` : `This looks like ${wrong.ship === 'bigger' ? 'a bigger ship' : `the ${SHIP_TYPE_NAMES[wrong.ship]}`}. Point at the ${name}`
+          ) : count ? `${species} ${name}: ${count} of ${board.slots.length} read. Tilt a little if there’s glare` : `${species}: fit the ${name} to the outline`)}</span>
         <button className="scan-btn" onClick={onClose}>
           Close
         </button>

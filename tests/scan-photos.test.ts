@@ -10,6 +10,7 @@ import { align } from '../src/scan/align';
 import { boardOf, cornersOf, homography, type Point } from '../src/scan/geometry';
 import { onLarger } from '../src/scan/larger';
 import { readModel, readWithModel } from '../src/scan/model';
+import { readStrip } from '../src/scan/strip';
 import { readMarks } from '../src/scan/marks';
 import { checkSpecies } from '../src/scan/species';
 import { RESOURCES } from './scanPhotos';
@@ -50,4 +51,25 @@ const onCruiser = async (path: string) => {
 describe.skipIf(!SIDEWAYS.every((f) => existsSync(f + '.json')) || !existsSync(MODEL))('an outline for an Interceptor', () => {
   it.each(SIDEWAYS)('is not filled by a Cruiser held sideways: %s', async (f) => expect(await onCruiser(f)).toBe(true));
   it.each(REAL)('is filled by an Interceptor: %s', async (f) => expect(await onCruiser(f)).toBe(false));
+});
+
+const SPECIES_MODEL = 'public/scan/species.model';
+describe.skipIf(!files.length || !existsSync(SPECIES_MODEL))('the strip above a blueprint', () => {
+  // Two photos show a Cruiser though an Interceptor was asked for.
+  const CRUISERS = ['14-33-28', '14-56-02'], told = { species: 0, ship: 0 };
+  const all = { ...BOARDS, '14-33-28': 'orion', '14-56-02': 'orion' } as Record<string, string>, scans = readdirSync(SCANS).filter((f) => f.endsWith('.json') && f.startsWith('2026-12-23') && all[f.slice(11, 19)]);
+  it.each(scans)('never tells wrong: %s', async (file) => {
+    const d = JSON.parse(readFileSync(join(SCANS, file), 'utf8')) as { shipType: ShipType; width: number; corners: Point[]; read: { placed?: Point[] } }, raw = readFileSync(SPECIES_MODEL), at = file.slice(11, 19);
+    const { data, info } = await sharp(join(SCANS, file.replace('.json', '.jpg'))).resize({ width: 1280, height: 1280, fit: 'inside' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const photo = { data: new Uint8ClampedArray(data), width: info.width, height: info.height }, board = boardOf(layoutFor(templateFor('terran', d.shipType)!)), held = (d.read.placed ?? d.corners).map(([x, y]): Point => [(x * info.width) / d.width, (y * info.width) / d.width]);
+    const got = readStrip(photo, [align(photo, board, held), held].map((c) => homography(cornersOf(board), c)!), readModel(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length) as ArrayBuffer));
+    expect([all[at], null]).toContain(got.species);
+    expect([CRUISERS.includes(at) ? 'cruiser' : d.shipType, null]).toContain(got.ship);
+    told.species += +!!got.species;
+    told.ship += +!!got.ship;
+  });
+  it('is told for most of them', () => {
+    expect(told.species).toBeGreaterThan(scans.length * 0.9);
+    expect(told.ship).toBeGreaterThan(scans.length * 0.9);
+  });
 });

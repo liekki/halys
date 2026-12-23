@@ -1,4 +1,4 @@
-"""Packs a trained model for the app: python ml/export.py <dir>/model.pt public/scan/parts.model
+"""Packs a trained model for the app: python ml/export.py <dir>/model.pt public/scan/parts.model (or species.model)
 
 Batch normalisation is folded into the weights, which are stored as bytes. See src/scan/model.ts."""
 import json, struct, sys
@@ -17,7 +17,6 @@ def block(w, b):
     blobs.extend([scale.astype('<f4').tobytes(), b.numpy().astype('<f4').tobytes(), np.round(w / scale[:, None]).astype('i1').tobytes()])
 
 
-side = 96
 for n, i in enumerate(convs):
     w, k = net[f'body.{i}.weight'], f'body.{i + 1}.'
     g = net[k + 'weight'] / (net[k + 'running_var'] + 1e-5).sqrt()
@@ -26,7 +25,7 @@ for n, i in enumerate(convs):
     layers.append([w.shape[1], w.shape[0], stride])
     block(w * g[:, None, None, None], net[k + 'bias'] - net[k + 'running_mean'] * g)
 block(net['head.weight'], net['head.bias'])
-head = json.dumps({'version': 1, 'names': names, 'size': side, 'layers': layers, 'features': net['head.weight'].shape[1]}).encode()
+head = json.dumps({'version': 1, 'names': names, 'size': m.get('size', 96), **({'view': m['view']} if 'view' in m else {}), 'layers': layers, 'features': net['head.weight'].shape[1]}).encode()
 with open(sys.argv[2], 'wb') as f:
     f.write(struct.pack('<I', len(head)) + head + b''.join(blobs))
 print(layers, f'{sum(map(len, blobs)) / 1024:.0f} KB')

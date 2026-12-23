@@ -59,6 +59,20 @@ export const BOARD: Record<ShipType, BoardShape> = {
   },
 };
 
+/** Boards laid out otherwise than the standard one (photos of the boards). */
+const OWN: Record<string, Partial<Record<ShipType, BoardShape>>> = {
+  planta: {
+    interceptor: { cols: [{ x: 0, y: 0.8, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon'] }, { x: 2, y: 0.8, nodes: ['nuclear_drive'] }] },
+    cruiser: { cols: [{ x: 0, y: 0.41, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 2, y: 0.41, nodes: [null, 'nuclear_drive'] }] },
+    dreadnought: {
+      cols: [{ x: 0, y: 0.41, nodes: ['nuclear_source'] }, { x: 1, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 2, y: 0, nodes: ['ion_cannon', 'hull'] }, { x: 3, y: 0.41, nodes: [null, 'nuclear_drive'] }],
+    },
+    starbase: { cols: [{ x: 0, y: 0, nodes: ['electron_computer'] }, { x: 1, y: 0.5, nodes: ['ion_cannon'] }, { x: 2, y: 0, nodes: ['hull', 'hull'] }] },
+  },
+  orion: { starbase: { cols: [{ x: 0, y: 0, nodes: ['electron_computer', 'hull'] }, { x: 1, y: 0.5, nodes: ['ion_cannon'] }, { x: 2, y: 0, nodes: ['gauss_shield', 'hull'] }] } },
+};
+export const shapeOf = (species: string, shipType: ShipType): BoardShape => OWN[species]?.[shipType] ?? BOARD[shipType];
+
 export interface ShipLabel {
   /** Class name printed on the board; absent for the Terrans, whose six factions each have their own. */
   cls?: string;
@@ -102,12 +116,11 @@ export interface LaidColumn {
 /**
  * Lays a template's slots onto the board: each board node takes the first unused template slot whose
  * printed part matches the node's; slots left over then fill the unmatched nodes in order (the Exiles'
- * extra Electron Computer sits where other boards have an empty slot). Nodes still unfilled (Planta's
- * removed slot) are left out, and a column left with no nodes disappears.
+ * extra Electron Computer sits where other boards have an empty slot).
  */
 export function layoutFor(template: BlueprintTemplate): LaidColumn[] {
-  const used = new Set<number>();
-  const cols = BOARD[template.shipType].cols.map((col) =>
+  const used = new Set<number>(), shape = shapeOf(template.species, template.shipType);
+  const cols = shape.cols.map((col) =>
     col.nodes.map((printed) => {
       const slot = template.slots.findIndex((p, i) => !used.has(i) && p === printed);
       if (slot >= 0) used.add(slot);
@@ -116,7 +129,7 @@ export function layoutFor(template: BlueprintTemplate): LaidColumn[] {
   );
   const left = template.slots.map((_, i) => i).filter((i) => !used.has(i));
   for (const col of cols) col.forEach((slot, dy) => slot < 0 && left.length && (col[dy] = left.shift()!));
-  return BOARD[template.shipType].cols
+  return shape.cols
     .map((col, c) => ({ x: col.x, y: col.y, nodes: cols[c].flatMap((slot, dy) => (slot < 0 ? [] : [{ dy, slot }])) }))
     .filter((col) => col.nodes.length);
 }

@@ -56,13 +56,16 @@ export function loadTiles(): Promise<TilesFile | null> {
   return tiles;
 }
 
-let model: Promise<ArrayBuffer | null> | undefined;
+const models = new Map<string, Promise<ArrayBuffer | null>>();
 
-/** The trained model's file (ml/export.py), fetched once; null when this build has none. */
-export function loadModel(): Promise<ArrayBuffer | null> {
-  model ??= fetch(`${import.meta.env.BASE_URL}scan/parts.model`)
+/** A trained model's file (ml/export.py), fetched once; null when this build has none. */
+export function loadModel(name: 'parts' | 'species'): Promise<ArrayBuffer | null> {
+  const had = models.get(name);
+  if (had) return had;
+  const model = fetch(`${import.meta.env.BASE_URL}scan/${name}.model`)
     // A development server answers a missing file with the app's page.
     .then((r) => (r.ok && !r.headers.get('content-type')?.includes('html') ? r.arrayBuffer() : null))
     .catch(() => null);
+  models.set(name, model);
   return model;
 }

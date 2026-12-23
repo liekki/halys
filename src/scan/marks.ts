@@ -6,6 +6,8 @@ import { arrows, arrowsMiddle, BADGE, findMark, SHIELD, type Drawing } from './f
 import { cutOut, type Board, type Homography, type Rgba } from './geometry';
 
 export interface Marks {
+  /** The species the strip above the blueprint names, when it could be read (strip.ts). It outweighs the rest. */
+  named?: string | null;
   /** Whether a built-in energy badge is printed; null = can't tell. */
   energy: boolean | null;
   /** Whether Rho Indi's built-in shield is printed in the badge's place. Its absence isn't told: a tile may cover it. */

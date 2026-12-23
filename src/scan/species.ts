@@ -1,4 +1,5 @@
-// Whether a photographed blueprint can be the chosen species'. Four things tell: the built-in energy
+// Whether a photographed blueprint can be the chosen species'. The strip above it tells
+// best (strip.ts). When it can't be read, four things may: the built-in energy
 // badge or shield, the number of initiative arrows, and slots that look empty where the species has a printed part
 // (never empty, since the part shows when no tile covers it), unless a reflection hides them.
 import { templateFor } from '../data/blueprints';
@@ -17,6 +18,7 @@ export function checkSpecies(readings: SlotReading[], marks: Marks, species: str
   const usual = templateFor('terran', shipType)?.slots.length === chosen.slots.length;
   const fits = (id: string, slots: number[]) => {
     const t = templateFor(id, shipType);
+    if (marks.named && t && templateFor(marks.named, shipType)?.slots.length === chosen.slots.length) return id === marks.named;
     if (!t || t.slots.length !== chosen.slots.length || slots.some((s) => t.slots[s] !== null)) return false;
     if (usual && marks.shield) return t.extras.includes('gauss_shield'); // sure enough by itself
     return !usual || ((marks.energy === null || marks.energy === !!t.base.energy) && (marks.initiative === null || marks.initiative === t.base.initiative));

@@ -10,7 +10,7 @@ export interface Crew {
   stop: () => void;
 }
 
-export function crew(data: { tiles: TilesFile | null; model: ArrayBuffer | null }): Crew {
+export function crew(data: { tiles: TilesFile | null; model: ArrayBuffer | null; species: ArrayBuffer | null }): Crew {
   const all = new Map<Who, { worker: Worker; waiting: Map<number, { done: (a: never) => void; failed: (e: Error) => void }> }>();
   let id = 0;
   const get = (who: Who) => {

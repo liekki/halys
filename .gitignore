@@ -43,3 +43,6 @@ public/scan/
 
 # photos of physical boards and tiles, for testing the scanner; keep them local only
 resources/scans/
+
+# Python bytecode from the training scripts
+__pycache__/

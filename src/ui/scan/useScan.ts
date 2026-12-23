@@ -25,7 +25,7 @@ export interface Draft {
   species: string | null;
   /** What the scanner read, before the user changed or checked anything. */
   read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; live: LiveInfo };
-  /** The outline seems to lie on part of a bigger ship's blueprint. */
+  /** The outline seems to lie on another ship's blueprint. */
   larger: boolean;
 }
 
@@ -54,7 +54,7 @@ function middleOf(photo: Rgba, b: Board): Point[] {
 
 /** `check` compares the readings with the chosen species' board (checkSpecies). */
 export function useScan(board: Board, bigger: Board[], shipType: ShipType, candidates: (string | null)[][], check: (r: SlotReading[], m: Marks) => { readings: SlotReading[]; others: string[] }) {
-  const [data, setData] = useState<{ tiles: TilesFile | null; model: ArrayBuffer | null }>({ tiles: null, model: null });
+  const [data, setData] = useState<{ tiles: TilesFile | null; model: ArrayBuffer | null; species: ArrayBuffer | null }>({ tiles: null, model: null, species: null });
   const [stage, setStage] = useState<Stage | null>(null);
   const crewRef = useRef<Crew | null>(null);
   const live = useRef<LiveScan | null>(null);
@@ -63,7 +63,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
 
   useEffect(() => {
     let on = true;
-    void Promise.all([loadTiles(), loadModel()]).then(([tiles, model]) => on && setData({ tiles, model }));
+    void Promise.all([loadTiles(), loadModel('parts'), loadModel('species')]).then(([tiles, model, species]) => on && setData({ tiles, model, species }));
     return () => {
       on = false;
       crewRef.current?.stop();
@@ -121,9 +121,9 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     const got = await scan.look(grab).catch(() => null);
     if (mine !== turn.current || !got) return null;
     if (!('photo' in got)) return got;
-    const { photo, corners, placed, settled } = got;
+    const { photo, corners, placed, settled, named } = got;
     // Two long pulses: many phones' motors barely start within a short one.
-    const info = liveInfo(settled, true, navigator.vibrate?.([90, 60, 90]) ?? null), none: Marks = { energy: null, shield: false, initiative: null }, since = performance.now();
+    const info = liveInfo(settled, true, navigator.vibrate?.([90, 60, 90]) ?? null), none: Marks = { named, energy: null, shield: false, initiative: null }, since = performance.now();
     turn.current++;
     show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
     logTiming(info, since);
@@ -132,7 +132,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     const add = (more: Partial<Draft> & { marks: Marks }, to = corners) =>
       setStage((s) => {
         if (s?.at !== 'review' || s.photo !== photo || s.corners !== corners) return s;
-        const { marks, ...rest } = more, { others } = check(settled, marks), same = others.join() === s.draft.others.join();
+        const { marks: seen, ...rest } = more, marks = { ...seen, named: seen.named ?? s.draft.read.marks.named }, { others } = check(settled, marks), same = others.join() === s.draft.others.join();
         return { ...s, corners: to, draft: { ...s.draft, ...rest, others, species: same ? s.draft.species : others.length === 1 ? others[0] : null, read: { ...s.draft.read, others, marks } } };
       });
     const c = getCrew();
@@ -159,7 +159,7 @@ export function useScan(board: Board, bigger: Board[], shipType: ShipType, candi
     start: () => {
       turn.current++;
       getCrew().ready();
-      live.current = liveScan(getCrew(), board, bigger, candidates, (r) => {
+      live.current = liveScan(getCrew(), board, bigger, shipType, candidates, (r) => {
         // A slot that can't be empty but looks it isn't believed, unless this is another species' board.
         const { readings, others } = check(r, { energy: null, shield: false, initiative: null }), sure = readings.filter((x) => x.sure);
         return { sure, complete: r.length === board.slots.length && (sure.length === r.length || others.length > 0) };

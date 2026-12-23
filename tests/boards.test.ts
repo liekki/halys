@@ -5,6 +5,7 @@ import { TEMPLATES, templateFor } from '../src/data/blueprints';
 import { labelOf, layoutFor } from '../src/data/boardLayout';
 import { defaultBattle, loadBattle, playerSide } from '../src/state/battle';
 import { PART_BY_ID } from '../src/data/parts';
+import type { ShipType } from '../src/data/types';
 
 const STD = {
   interceptor: ['ion_cannon', null, 'nuclear_source', 'nuclear_drive'],
@@ -69,6 +70,15 @@ describe('expansion boards', () => {
 
   test('every slot of every template lands on the board', () => {
     for (const t of TEMPLATES) expect(layoutFor(t).flatMap((c) => c.nodes).length, `${t.species} ${t.shipType}`).toBe(t.slots.length);
+  });
+
+  test('Planta and the Orion Starbase have their parts where their own boards print them', () => {
+    const at = (species: string, ship: ShipType) => layoutFor(templateFor(species, ship)!).map((c) => c.nodes.map((n) => templateFor(species, ship)!.slots[n.slot]));
+    expect(at('planta', 'interceptor')).toEqual([['nuclear_source'], ['ion_cannon'], ['nuclear_drive']]);
+    expect(at('planta', 'cruiser')).toEqual([['nuclear_source'], ['ion_cannon', 'hull'], [null, 'nuclear_drive']]);
+    expect(at('planta', 'dreadnought')).toEqual([['nuclear_source'], ['ion_cannon', 'hull'], ['ion_cannon', 'hull'], [null, 'nuclear_drive']]);
+    expect(at('planta', 'starbase')).toEqual([['electron_computer'], ['ion_cannon'], ['hull', 'hull']]);
+    expect(at('orion', 'starbase')).toEqual([['electron_computer', 'hull'], ['ion_cannon'], ['gauss_shield', 'hull']]);
   });
 
   test('no blueprint is unverified', () => {
