@@ -6,8 +6,8 @@ import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../bluep
 import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { SPECIES, templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
-import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
-import { convert, countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, sideOf, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { SHIP_TYPE_NAMES, type Blueprint, type ShipType } from '../data/types';
+import { convert, countOf, discoveriesInUse, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, sameRef, sideOf, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
 import { Bolt, CameraIcon, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
@@ -141,6 +141,13 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const second = draft && typeof sel === 'number' ? draft.runnerUp[sel] : null; // the scan's second guess goes first
   if (second && options.includes(second)) options = [second, ...options.filter((id) => id !== second)];
   const name = SHIP_TYPE_NAMES[bp.shipType];
+  const inUse = sel === null ? null : discoveriesInUse(state, { ref: refG, slot: sel });
+  const usedOn = (id: string) => {
+    const ref = id === current ? undefined : inUse?.get(id);
+    if (!ref) return null;
+    if (sameRef(ref, refG)) return 'On this ship';
+    return (ref.side === refG.side ? 'On ' : 'Enemy ') + SHIP_TYPE_NAMES[ref.key as ShipType];
+  };
 
   const strip = baseEnergy && !energyAt ? [{ k: 'e', el: <><b>{baseEnergy}</b><Bolt /></> }] : [];
   if (template.base.computer) strip.push({ k: 'c', el: <span className="tcomp">+{template.base.computer}</span> });
@@ -295,6 +302,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
           baseline={toBattle(state)}
           withPart={(id) => toBattle(reduce(state, sel === 'out' ? { type: 'setOutside', ref: refG, parts: [id] } : { type: 'setPart', ref: refG, slot: sel, part: id }))}
           lacksEnergy={(id) => typeof sel === 'number' && lacksEnergyFor(bp, sel, id)}
+          usedOn={usedOn}
           side={refG.side}
         />
       )}

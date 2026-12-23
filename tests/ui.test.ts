@@ -5,7 +5,7 @@ import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PART_BY_ID } from '../src/data/parts';
 import { ROW_GAP, SLOTS, layoutFleet, type FleetGroup } from '../src/scene/formation';
-import { addable, convert, defaultBattle, groupsOf, isDefaultBlueprint, loadBattle, reduce, type BattleState, type GroupRef } from '../src/state/battle';
+import { addable, convert, defaultBattle, discoveriesInUse, groupsOf, isDefaultBlueprint, loadBattle, playerSide, reduce, type BattleState, type GroupRef } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { familyOf, FAMILIES, kindOf, pickerOrder } from '../src/ui/board/parts';
 
@@ -99,6 +99,40 @@ describe('picker order', () => {
     expect(kindOf(PART_BY_ID.conifold_field)).toBe('rare');
     expect(kindOf(PART_BY_ID.shard_hull)).toBe('disc');
     expect(kindOf(PART_BY_ID.plasma_cannon)).toBe('base');
+  });
+});
+
+describe('discovery parts in use', () => {
+  const cruiser: GroupRef = { side: 'attacker', key: 'cruiser' };
+  const enemy: GroupRef = { side: 'defender', key: 'cruiser' };
+  const start: BattleState = { ...defaultBattle(), attacker: playerSide('terran', { interceptor: 1, cruiser: 2 }), defender: playerSide('orion', { cruiser: 1 }) };
+  const put = (s: BattleState, ref: GroupRef, slot: number, part: string) => reduce(s, { type: 'setPart', ref, slot, part });
+  const used = (s: BattleState, ref: GroupRef, slot: number | 'out') => Object.fromEntries(discoveriesInUse(s, { ref, slot }));
+
+  it('are found on every ship of either fleet, but not in the slot being filled', () => {
+    const s = put(start, cruiser, 0, 'morph_shield');
+    expect(used(s, cruiser, 0)).toEqual({});
+    expect(used(s, cruiser, 1)).toEqual({ morph_shield: cruiser });
+    expect(used(s, { side: 'attacker', key: 'interceptor' }, 0)).toEqual({ morph_shield: cruiser });
+    expect(used(s, enemy, 0)).toEqual({ morph_shield: cruiser });
+  });
+
+  it('leave out other parts, rare techs included', () => {
+    expect(used(put(put(start, cruiser, 0, 'conifold_field'), cruiser, 1, 'gauss_shield'), enemy, 0)).toEqual({});
+  });
+
+  it('leave out ships that are not in the battle', () => {
+    const s = put(start, enemy, 0, 'shard_hull');
+    expect(used(s, cruiser, 0)).toEqual({ shard_hull: enemy });
+    expect(used(reduce(s, { type: 'setDefenderKind', kind: 'neutral' }), cruiser, 0)).toEqual({});
+    const t = put(start, cruiser, 0, 'shard_hull');
+    expect(used(reduce(t, { type: 'setCount', ref: cruiser, count: 0 }), enemy, 0)).toEqual({});
+  });
+
+  it('count outside the grid too', () => {
+    const s = reduce(start, { type: 'setOutside', ref: cruiser, parts: ['muon_source'] });
+    expect(used(s, cruiser, 'out')).toEqual({});
+    expect(used(s, enemy, 'out')).toEqual({ muon_source: cruiser });
   });
 });
 

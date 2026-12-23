@@ -3,6 +3,7 @@
 import { newBlueprint, validate } from '../blueprint/stats';
 import { SPECIES, TEMPLATES, templateFor } from '../data/blueprints';
 import { NEUTRALS } from '../data/neutrals';
+import { PART_BY_ID } from '../data/parts';
 import type { Blueprint, Expansion, ShipType } from '../data/types';
 
 export type PlayerShip = ShipType;
@@ -118,6 +119,26 @@ export function addable(s: BattleState, side: SideId): string[] {
 
 export function speciesAvailable(s: BattleState) {
   return SPECIES.filter((sp) => sp.expansion === 'base' || s.expansions[sp.expansion]);
+}
+
+/**
+ * Where each discovery part is, of which the game has only one: by part id, the group that has it. Looks at the
+ * ships in the battle, except in the slot (or outside place) being filled.
+ */
+export function discoveriesInUse(s: BattleState, filling: { ref: GroupRef; slot: number | 'out' }): Map<string, GroupRef> {
+  const found = new Map<string, GroupRef>();
+  for (const side of ['attacker', 'defender'] as const) {
+    const sd = sideOf(s, side);
+    if (sd.kind !== 'player') continue;
+    for (const { ref, count } of groupsOf(s, side)) {
+      const bp = sd.blueprints[ref.key as PlayerShip];
+      const here = sameRef(ref, filling.ref);
+      if (!bp || (count === 0 && !here)) continue;
+      const parts = [...bp.slots.filter((_, i) => !(here && i === filling.slot)), ...(here && filling.slot === 'out' ? [] : bp.outside)];
+      for (const id of parts) if (id && PART_BY_ID[id]?.discovery && !found.has(id)) found.set(id, ref);
+    }
+  }
+  return found;
 }
 
 /** Whether a blueprint still has its species' printed layout and nothing outside the grid. */

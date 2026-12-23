@@ -19,6 +19,8 @@ interface Props {
   withPart: (id: string) => BuiltBattle | string;
   /** Whether the ship would lack the energy a given part uses. */
   lacksEnergy: (id: string) => boolean;
+  /** For a part the game has only one of: the ship that has it already, if any. */
+  usedOn: (id: string) => string | null;
   side: 'attacker' | 'defender';
 }
 
@@ -42,7 +44,7 @@ const watchPhones = (f: () => void) => {
 /** Between tiles, as in index.css; and the least room left above the picker, for its ×. */
 const GAP = 6, TOP = 16;
 
-export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, lacksEnergy, side }: Props) {
+export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, lacksEnergy, usedOn, side }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const phone = useSyncExternalStore(watchPhones, () => phones.matches);
@@ -53,7 +55,7 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
   const pg = Math.min(page, pages - 1);
   const items = options.slice(pg * perPage, (pg + 1) * perPage);
   // Solve the baseline and this page first, then the other pages.
-  const order = [...items, ...options.filter((id) => !items.includes(id))].filter((id) => id !== current);
+  const order = [...items, ...options.filter((id) => !items.includes(id))].filter((id) => id !== current && !usedOn(id));
   const odds = usePreviewOdds([baseline, ...order.map(withPart)]);
   const oddsOf = (id: string) => odds[order.indexOf(id) + 1];
 
@@ -89,16 +91,19 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
       </button>
       <div ref={grid} className="grid" style={{ '--cols': cols } as React.CSSProperties}>
         {items.map((id) => {
-          const short = id !== current && lacksEnergy(id);
+          const used = usedOn(id);
+          const short = !used && id !== current && lacksEnergy(id);
           return (
             <button
               key={id}
-              className={'mini' + (id === current ? ' cur' : '') + (short ? ' short' : '')}
+              className={'mini' + (id === current ? ' cur' : '') + (short ? ' short' : '') + (used ? ' used' : '')}
+              disabled={!!used}
               onClick={() => onPick(id)}
-              aria-label={id.replace(/_/g, ' ') + (short ? ', not enough energy' : '')}
+              aria-label={id.replace(/_/g, ' ') + (short ? ', not enough energy' : '') + (used ? `, in use: ${used}` : '')}
             >
               <PartTile id={id} />
-              {id !== current && <Delta base={odds[0]} odds={oddsOf(id)} side={side} />}
+              {used && <span className="used-on">{used}</span>}
+              {id !== current && !used && <Delta base={odds[0]} odds={oddsOf(id)} side={side} />}
             </button>
           );
         })}
