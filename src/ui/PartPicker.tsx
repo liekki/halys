@@ -1,6 +1,7 @@
 // Parts for one slot: a page of tiles (4×2, or 3×3 on phones) just above the slot, its pointer aimed at the slot's centre.
-// Tapping outside it (other than on a slot) closes it.
+// Its × closes it, as does tapping outside it (other than on a slot).
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Close } from './board/Icons';
 import { PartTile } from './board/PartTile';
 import { usePreviewOdds, type Preview } from './previewOdds';
 import type { BuiltBattle } from '../state/toBattle';
@@ -38,8 +39,8 @@ const watchPhones = (f: () => void) => {
   return () => phones.removeEventListener('change', f);
 };
 
-/** Between tiles, as in index.css; and the least room left above the picker. */
-const GAP = 6, TOP = 8;
+/** Between tiles, as in index.css; and the least room left above the picker, for its ×. */
+const GAP = 6, TOP = 16;
 
 export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, lacksEnergy, side }: Props) {
   const el = useRef<HTMLDivElement>(null);
@@ -83,6 +84,9 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
 
   return (
     <div ref={el} className="picker" role="dialog" aria-label="Choose a part">
+      <button className="close" onClick={onClose} aria-label="Close">
+        <Close />
+      </button>
       <div ref={grid} className="grid" style={{ '--cols': cols } as React.CSSProperties}>
         {items.map((id) => {
           const short = id !== current && lacksEnergy(id);

@@ -39,6 +39,12 @@ export const Reset = () => (
   </svg>
 );
 
+export const Close = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+    <path d="M5 5 L19 19 M19 5 L5 19" />
+  </svg>
+);
+
 export const NoDrive = () => (
   <svg viewBox="0 0 40 40">
     <polygon points="11,3 29,3 38,20 29,37 11,37 2,20" fill="none" stroke="#fff" strokeWidth="3" />
