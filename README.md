@@ -9,7 +9,8 @@
 been halted by a solar eclipse that Thales of Miletus had predicted.*
 
 Blueprint planner and combat odds for the board game *Eclipse: Second Dawn for the Galaxy*.
-Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
+Use it at **https://halys.app**, in a browser or installed on a phone or tablet. Once opened, it also works
+offline.
 
 <p align="center">
   <img src="images/plasma-turret.gif" width="360" alt="Two Orion Interceptors and a Cruiser against two advanced Ancients: adding a second Cruiser and swapping their Ion Cannons for Plasma Turrets raises the win chance from 36% to 95%">
@@ -74,6 +75,13 @@ It's built with React, TypeScript, three.js and Vite.
 
 Every push to `main` is linted, tested and deployed to https://halys.app (see
 [`deploy.yml`](.github/workflows/deploy.yml)).
+
+### Working offline
+
+`npm run build` also writes `dist/sw.js`, a service worker that stores the whole build on the device. To try it,
+run `npm run preview` after a build; the development server doesn't have it. A new deploy downloads in the
+background, and the "Update" button switches to it. The details are in the
+[design](docs/specs/2026-12-24-offline-support-design.md).
 
 ### Blueprint scanner
 

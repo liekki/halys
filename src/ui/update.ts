@@ -1,42 +1,62 @@
-// Noticing a new deploy while Halys stays open: phones resume a suspended app without loading it again.
-// Vite puts a content hash in asset names, so a served page naming assets this one didn't load is newer.
+// Working offline and noticing a new deploy. The service worker (src/sw.js) keeps Halys on the device, so
+// loading the page again gives the stored version: a new one downloads in the background and then waits
+// until "Update" is tapped or every Halys window has been closed.
 import { useSyncExternalStore } from 'react';
-
-const assetsIn = (html: string) => html.match(/\/assets\/[^"'\s>]+/g) ?? [];
-
-/** Whether the `served` page is another build than the `running` one. A page without assets isn't ours. */
-export function isNewer(running: string, served: string): boolean {
-  const loaded = new Set(assetsIn(running));
-  return assetsIn(served).some((a) => !loaded.has(a));
-}
 
 const MIN_GAP = 60 * 1000;
 const WHILE_OPEN = 30 * 60 * 1000;
 
 let ready = false;
+let registration: ServiceWorkerRegistration | undefined;
 const listeners = new Set<() => void>();
 
-/** Call before rendering, while the document is still as it was served. */
-export function listenForUpdate() {
-  const running = document.documentElement.outerHTML;
-  let last = -Infinity;
-  const check = async () => {
-    if (ready || document.visibilityState !== 'visible' || Date.now() - last < MIN_GAP) return;
-    last = Date.now();
-    try {
-      const r = await fetch('/', { cache: 'no-store' });
-      if (!r.ok || !isNewer(running, await r.text())) return;
-      ready = true;
-      listeners.forEach((f) => f());
-    } catch {
-      // Offline: the next check tries again.
-    }
+/** Calls `found` when a newer version is stored and waiting. The very first one isn't an update. */
+export function watchForUpdate(reg: ServiceWorkerRegistration, found: () => void) {
+  if (reg.waiting && reg.active) found();
+  const follow = () => {
+    const next = reg.installing;
+    next?.addEventListener('statechange', () => {
+      if (next.state === 'installed' && reg.active) found();
+    });
   };
-  document.addEventListener('visibilitychange', () => void check());
-  setInterval(() => void check(), WHILE_OPEN);
+  follow();
+  reg.addEventListener('updatefound', follow);
 }
 
-/** Whether loading the page again would give a newer version. */
+/** Makes the waiting version take over, then reloads. With none waiting, another tab has already done it. */
+export function switchVersion(reg: ServiceWorkerRegistration | undefined, workers: EventTarget, reload: () => void) {
+  if (!reg?.waiting) return reload();
+  workers.addEventListener('controllerchange', reload, { once: true });
+  reg.waiting.postMessage('update');
+}
+
+/** Stores Halys for offline use and looks for new versions while it stays open. */
+export async function listenForUpdate() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    registration = await navigator.serviceWorker.register('/sw.js');
+  } catch {
+    return; // Not allowed here: Halys then works online only.
+  }
+  const reg = registration;
+  watchForUpdate(reg, () => {
+    ready = true;
+    listeners.forEach((f) => f());
+  });
+  let last = Date.now(); // registering has just checked
+  const check = () => {
+    if (document.visibilityState !== 'visible' || Date.now() - last < MIN_GAP) return;
+    last = Date.now();
+    reg.update().catch(() => {}); // Offline: the next check tries again.
+  };
+  // Phones resume a suspended app without loading it again.
+  document.addEventListener('visibilitychange', check);
+  setInterval(check, WHILE_OPEN);
+}
+
+export const applyUpdate = () => switchVersion(registration, navigator.serviceWorker, () => location.reload());
+
+/** Whether a newer version is ready to switch to. */
 export function useUpdateReady(): boolean {
   return useSyncExternalStore((f) => {
     listeners.add(f);

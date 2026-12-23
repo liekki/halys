@@ -12,7 +12,7 @@ import { NeutralCard } from './NeutralCard';
 import { OddsBar } from './OddsBar';
 import { OddsSheet } from './OddsSheet';
 import { SideSheet } from './SideSheet';
-import { useUpdateReady } from './update';
+import { applyUpdate, useUpdateReady } from './update';
 import { useSolver } from './useSolver';
 
 type SheetState = { kind: 'odds' } | { kind: 'add'; side: SideId } | { kind: 'side'; side: SideId } | { kind: 'install' } | null;
@@ -80,7 +80,7 @@ export default function App() {
       >
         <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s })}
           onInstall={offer === 'button' ? () => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })) : null}
-          onUpdate={updateReady ? () => location.reload() : null} />
+          onUpdate={updateReady ? applyUpdate : null} />
       </Battlefield>
       <section id="editor">
         {side.kind === 'player' && (

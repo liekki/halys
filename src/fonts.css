@@ -1,0 +1,6 @@
+/* Only the styles in use, in Latin: every font file here is also stored for offline use. */
+@font-face { font-family: 'Oxanium'; font-weight: 600; font-display: swap; src: url('@fontsource/oxanium/files/oxanium-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Oxanium'; font-weight: 700; font-display: swap; src: url('@fontsource/oxanium/files/oxanium-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Rajdhani'; font-weight: 700; font-display: swap; src: url('@fontsource/rajdhani/files/rajdhani-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Saira Extra Condensed'; font-weight: 600; font-display: swap; src: url('@fontsource/saira-extra-condensed/files/saira-extra-condensed-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Saira Extra Condensed'; font-weight: 700; font-display: swap; src: url('@fontsource/saira-extra-condensed/files/saira-extra-condensed-latin-700-normal.woff2') format('woff2'); }
