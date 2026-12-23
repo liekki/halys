@@ -29,6 +29,8 @@ export interface Draft {
 export interface LiveInfo {
   /** Whether it finished by itself, without the shutter. */
   finished: boolean;
+  /** Whether the browser took the request to buzz; null = it can't, or wasn't asked. */
+  buzzed: boolean | null;
   frames: number;
   ms: number;
   settled: { slot: number; part: string | null }[];
@@ -66,10 +68,10 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
 
   const getWorker = () => (worker.current ??= new Worker(new URL('../../scan/worker.ts', import.meta.url), { type: 'module' }));
 
-  const read = (photo: Rgba, placed: Point[], first: boolean, snap: boolean, finished = false) => {
+  const read = (photo: Rgba, placed: Point[], first: boolean, snap: boolean, finished: { buzzed: boolean | null } | null = null) => {
     // Once the corners are corrected by hand, what was read with other corners no longer counts.
     const settled = first ? live.current.votes.settled() : [];
-    const info: LiveInfo = { finished, frames: live.current.votes.frames(), ms: Math.round(performance.now() - live.current.since), settled: settled.map(({ slot, part }) => ({ slot, part })) };
+    const info: LiveInfo = { finished: !!finished, buzzed: finished?.buzzed ?? null, frames: live.current.votes.frames(), ms: Math.round(performance.now() - live.current.since), settled: settled.map(({ slot, part }) => ({ slot, part })) };
     const id = ++lastId.current, failed = (why: string) => setStage({ at: 'corners', photo, corners: placed, note: `Couldn’t read the photo: ${why}` });
     setStage({ at: 'reading' });
     const w = getWorker();
@@ -117,8 +119,9 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
         // A slot that can't be empty but looks it isn't settled, unless this is another species' board.
         const { readings, others } = check(all.settled(), { energy: null, initiative: null }), settled = readings.filter((x) => x.sure);
         if (readings.length === board.slots.length && (settled.length === readings.length || others.length)) {
-          navigator.vibrate?.(40);
-          read(photo, placed, true, true, true);
+          // Two long pulses: many phones' motors barely start within a short one.
+          const buzzed = navigator.vibrate?.([90, 60, 90]) ?? null;
+          read(photo, placed, true, true, { buzzed });
         }
         resolve(settled);
       };
