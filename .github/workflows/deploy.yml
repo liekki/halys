@@ -1,5 +1,6 @@
-# Every push to main is linted, tested and then pushed on to the Dokku app `saros` on example.com.
+# Every push to main is linted, tested and then pushed on to the Dokku app `saros`.
 # DOKKU_SSH_KEY is a key added on the server with `dokku ssh-keys:add`.
+# DOKKU_HOST is the server's host:port, and DOKKU_KNOWN_HOSTS its known_hosts line.
 name: Deploy
 
 on:
@@ -36,9 +37,11 @@ jobs:
       - name: Push to Dokku
         env:
           DOKKU_SSH_KEY: ${{ secrets.DOKKU_SSH_KEY }}
+          DOKKU_HOST: ${{ secrets.DOKKU_HOST }}
+          DOKKU_KNOWN_HOSTS: ${{ secrets.DOKKU_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$DOKKU_SSH_KEY" > ~/.ssh/dokku && chmod 600 ~/.ssh/dokku
-          echo '[example.com]:2222 ssh-ed25519 HOST_KEY' >> ~/.ssh/known_hosts
+          printf '%s\n' "$DOKKU_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes"
-          git push ssh://dokku@example.com:2222/saros HEAD:refs/heads/main
+          git push "ssh://dokku@$DOKKU_HOST/saros" HEAD:refs/heads/main
