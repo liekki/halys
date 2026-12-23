@@ -6,6 +6,8 @@ import { boardProjector, cornersOf, focal, squareAt, tiltOf, upFromTilt, type Bo
 interface Props {
   board: Board;
   name: string;
+  /** Named on screen: the slots are read by this species' board, so the wrong one misreads them. */
+  species: string;
   /** Whether tilt may be read. */
   motion: Promise<boolean>;
   onPhoto: (photo: Rgba, corners: Point[] | null) => void;
@@ -15,7 +17,7 @@ interface Props {
 const LOW = 45; // degrees; beyond this the far tiles are too squashed to rely on
 const LOWEST = 75; // the outline stops leaning here
 
-export function CameraView({ board, name, motion, onPhoto, onClose }: Props) {
+export function CameraView({ board, name, species, motion, onPhoto, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null), file = useRef<HTMLInputElement>(null);
   const top = useRef<HTMLDivElement>(null), bottom = useRef<HTMLDivElement>(null);
   /** The outline's corners in the video, as last drawn. */
@@ -122,7 +124,7 @@ export function CameraView({ board, name, motion, onPhoto, onClose }: Props) {
       <video ref={video} playsInline muted />
       <canvas ref={canvas} hidden={!ready} />
       <div ref={top} className="scan-bar top">
-        <span>{error || (low ? 'Raise the phone' : `Fit the ${name} to the outline`)}</span>
+        <span>{error || (low ? 'Raise the phone' : `${species}: fit the ${name} to the outline`)}</span>
         <button className="scan-btn" onClick={onClose}>
           Close
         </button>
