@@ -10,10 +10,11 @@ interface Props {
   ms: number;
   built: BuiltBattle;
   colors: { attacker: string; defender: string };
+  onDraw: () => void;
   onClose: () => void;
 }
 
-export function OddsSheet({ result, ms, built, colors, onClose }: Props) {
+export function OddsSheet({ result, ms, built, colors, onDraw, onClose }: Props) {
   const top = result.outcomes.slice(0, 12);
   const approx = result.approximate;
   const elapsed = ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(1) + ' s';
@@ -76,6 +77,9 @@ export function OddsSheet({ result, ms, built, colors, onClose }: Props) {
           ? `Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95% margin, ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? `, ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}, ${elapsed})`
           : `Exact, under optimal play (${result.states.toLocaleString()} states, ${elapsed})`}
       </p>
+      <button className="link" onClick={onDraw}>
+        Draw as a state machine
+      </button>
     </Sheet>
   );
 }

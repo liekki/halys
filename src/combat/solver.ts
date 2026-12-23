@@ -927,6 +927,10 @@ class Solver {
       outcomes,
       states: this.statesSolved,
       firingOrder: this.engageOrder.map((g) => sideName(this.groups[g].side) + ': ' + this.groups[g].profile.label),
+      order: {
+        missiles: this.missileOrder.map((g) => ({ side: this.groups[g].side, index: this.groups[g].index })),
+        cannons: this.engageOrder.map((g) => ({ side: this.groups[g].side, index: this.groups[g].index })),
+      },
     };
   }
 

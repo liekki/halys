@@ -60,6 +60,17 @@ export interface ApproximateMeta {
   exactEndgameStates: number;
 }
 
+/** One group in the activation order: its side (0 = attacker) and its index in that side's group list. */
+export interface GroupSlot {
+  side: 0 | 1;
+  index: number;
+}
+
+export interface ActivationOrder {
+  missiles: GroupSlot[];
+  cannons: GroupSlot[];
+}
+
 export interface BattleResult {
   attackerWin: number;
   defenderWin: number;
@@ -67,6 +78,8 @@ export interface BattleResult {
   states: number;
   /** Order of activation used (labels), engagement rounds. */
   firingOrder: string[];
+  /** The same order as data, missiles included. Absent on estimates. */
+  order?: ActivationOrder;
   /** Present when the battle exceeded the exact state limit and used the hybrid MC fallback. */
   approximate?: ApproximateMeta;
 }

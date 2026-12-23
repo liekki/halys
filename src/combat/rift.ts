@@ -61,7 +61,7 @@ const UNHITTABLE = 1e9;
 const ALWAYS = UNHITTABLE - 1;
 
 /** The five distinct Rift die results: [probability, damage to target, damage to self]. */
-const RIFT_FACES: [number, number, number][] = [
+export const RIFT_FACES: [number, number, number][] = [
   [2 / 6, 0, 0],
   [1 / 6, 0, 1],
   [1 / 6, 1, 0],
@@ -1017,6 +1017,10 @@ class FastRiftSolver {
       outcomes,
       states: this.states,
       firingOrder: this.engageOrder.map((g) => sideName(this.groups[g].side) + ': ' + this.groups[g].profile.label),
+      order: {
+        missiles: this.missileOrder.map((g) => ({ side: this.groups[g].side, index: this.groups[g].index })),
+        cannons: this.engageOrder.map((g) => ({ side: this.groups[g].side, index: this.groups[g].index })),
+      },
     };
   }
 
