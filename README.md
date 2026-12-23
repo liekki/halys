@@ -63,10 +63,10 @@ board.
 Every push to `main` is linted, tested and deployed to https://halys.app by
 `.github/workflows/deploy.yml`.
 
-### Blueprint scanner (experimental)
+### Blueprint scanner
 
-The camera button on a blueprint fills it in from a photo, which is read on the phone and never
-uploaded. It has been measured on artificial photos (`tests/scan-*.test.ts`) and only a few real ones.
+The camera button on a blueprint fills it in by pointing the phone at a real one. The parts, the
+species and the ship are read on the phone by two small models, and no picture is uploaded.
 
 The button is hidden unless `npm run tiles` was run before the build. That needs the tile pictures in
 `resources/reference/`, which aren't in git, so the deployed site doesn't have it. Phones only allow

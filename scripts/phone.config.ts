@@ -1,7 +1,7 @@
 // npm run dev:phone: the dev server for trying the blueprint scanner on a real phone. It uses HTTPS, as
 // phones refuse the camera without it, with a certificate made here (the phone warns about it once).
 // Every accepted scan is saved to SCANS_DIR (default resources/scans/): NAME.jpg is the photo, NAME.json
-// what was read and what the user accepted. /photos takes many photos at once from the phone's gallery,
+// what was read and what the user accepted. /photos takes many photos (or screen recordings) at once from the phone's gallery,
 // into SCANS_DIR/photos/. Cancelled scans go to SCANS_DIR/cancelled/. How fast live scans went is added to SCANS_DIR/timing.log. None of this is in the built site.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -29,7 +29,7 @@ function certificate() {
 const PHOTOS_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Send photos</title>
 <style>body{margin:0;padding:32px 20px;background:#0b0f16;color:#fff;font:18px/1.45 system-ui}label{display:block;padding:22px;background:#e9f1fa;color:#0b0f16;font-weight:700;text-align:center}input{display:none}progress{width:100%;height:14px;margin-top:24px}#bad{color:#ffb020}</style>
 <h1>Send photos to the Mac</h1><p>Select as many as you like. Keep this page open until it says it's done.</p>
-<label>Choose photos<input type="file" accept="image/*" multiple></label><progress value="0" max="1" hidden></progress><p id="now"></p><p id="bad"></p>
+<label>Choose photos or videos<input type="file" accept="image/*,video/*" multiple></label><progress value="0" max="1" hidden></progress><p id="now"></p><p id="bad"></p>
 <script>
 const $=q=>document.querySelector(q),pick=$('input');
 pick.onchange=async()=>{const files=[...pick.files];if(!files.length)return;let done=0,had=0;const bad=[];$('progress').hidden=false;$('label').hidden=true;$('#bad').textContent='';
@@ -39,7 +39,7 @@ const queue=files.slice(),work=async()=>{for(let f;f=queue.shift();){let ok=fals
 await Promise.all([work(),work(),work()]);lock?.release();
 $('#now').textContent='Done: '+done+' of '+files.length+' sent'+(had?' ('+had+' were already there)':'')+'.';if(bad.length)$('#bad').textContent='Not sent: '+bad.join(', ');$('label').hidden=false;pick.value=''};
 </script>`;
-const MAX_PHOTO = 60e6;
+const MAX_PHOTO = 400e6; // room for a screen recording
 
 const takePhotos: Plugin = {
   name: 'take-photos',
@@ -55,7 +55,7 @@ const takePhotos: Plugin = {
         res.end();
       };
       const q = new URL(req.url ?? '', 'https://phone').searchParams, size = Number(req.headers['content-length']);
-      const given = /^(.*?)\.(jpe?g|png|heic|heif|webp|dng)$/i.exec(q.get('name') ?? '');
+      const given = /^(.*?)\.(jpe?g|png|heic|heif|webp|dng|mp4|webm|mov)$/i.exec(q.get('name') ?? '');
       if (req.method !== 'POST' || !given || !(size > 0 && size <= MAX_PHOTO)) return end(400);
       const dir = join(scans, 'photos'), stem = given[1].replace(/[^\w-]/g, '_').slice(0, 60), taken = (q.get('taken') ?? '').replace(/\D/g, '').slice(0, 15);
       const file = join(dir, `${stem}-${taken}.${given[2].toLowerCase()}`), part = `${file}.${++count}.part`;
