@@ -57,7 +57,7 @@ const SPECIES_MODEL = 'public/scan/species.model';
 describe.skipIf(!files.length || !existsSync(SPECIES_MODEL))('the strip above a blueprint', () => {
   // Two photos show a Cruiser though an Interceptor was asked for.
   const CRUISERS = ['14-33-28', '14-56-02'], told = { species: 0, ship: 0 };
-  const all = { ...BOARDS, '14-33-28': 'orion', '14-56-02': 'orion' } as Record<string, string>, scans = readdirSync(SCANS).filter((f) => f.endsWith('.json') && f.startsWith('2026-12-23') && all[f.slice(11, 19)]);
+  const all = { ...BOARDS, '14-33-28': 'orion', '14-56-02': 'orion' } as Record<string, string>, scans = files.length ? readdirSync(SCANS).filter((f) => f.endsWith('.json') && f.startsWith('2026-12-23') && all[f.slice(11, 19)]) : []; // skipped suites still run this far
   it.each(scans)('never tells wrong: %s', async (file) => {
     const d = JSON.parse(readFileSync(join(SCANS, file), 'utf8')) as { shipType: ShipType; width: number; corners: Point[]; read: { placed?: Point[] } }, raw = readFileSync(SPECIES_MODEL), at = file.slice(11, 19);
     const { data, info } = await sharp(join(SCANS, file.replace('.json', '.jpg'))).resize({ width: 1280, height: 1280, fit: 'inside' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
