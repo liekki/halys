@@ -18,8 +18,8 @@ Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
 - **Plan blueprints:** fit parts to any species' ships and see their energy, initiative, hull and dice.
   Covers the base game and the Outcasts, Seekers and Rift Cannon expansions.
 - **Fight a battle:** put two fleets against each other, or attack Ancients, Guardians and the GCDS.
-- **See the odds:** each side's chance to win and which ships are likely to be left. While you choose a
-  part, each option shows how it would change the odds.
+- **See the odds:** each side's chance to win, and which ships are likely to survive. The part picker
+  shows how much your odds would change with each part fitted.
 - **Scan a blueprint:** point the phone's camera at a real one, and a machine learning model running on the
   phone reads its parts, ship and species. No picture is uploaded.
 
