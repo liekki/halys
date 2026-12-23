@@ -319,7 +319,6 @@ function usable(sd: PlayerSide | NeutralSide): boolean {
   return true;
 }
 
-/** Reads a saved battle; anything missing, old or malformed gives the default battle. */
 /** The group whose blueprint is open: the one picked while it exists, else the first with ships. */
 export function openGroup(s: BattleState, picked: GroupRef | null): GroupRef {
   if (picked && countOf(s, picked) !== undefined) return picked;
@@ -327,6 +326,7 @@ export function openGroup(s: BattleState, picked: GroupRef | null): GroupRef {
   return (all.find((g) => g.count > 0) ?? all[0]).ref;
 }
 
+/** Reads a saved battle; anything missing, old or malformed gives the default battle. */
 export function loadBattle(raw: string | null): BattleState {
   if (!raw) return defaultBattle();
   try {
