@@ -1,4 +1,4 @@
-// Details behind the odds bar: the ships left after combat by who wins, initiative, and how the numbers were found.
+// Details behind the odds bar: the ships left after combat by who wins, initiative, and the margin if the odds are an estimate.
 import { useState } from 'react';
 import type { BattleResult } from '../combat/types';
 import type { Look } from '../scene/looks';
@@ -98,18 +98,18 @@ export function OddsSheet({ result, ms, built, looks, onDraw, onClose }: Props) 
           );
         })}
       </ol>
-      <p className="muted small">
-        {approx
-          ? `Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95% margin, ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? `, ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}, ${elapsed})`
-          : `Exact, under optimal play (${result.states.toLocaleString()} states, ${elapsed})`}
-      </p>
+      {approx && (
+        <p className="muted small">
+          {`Estimate: ±${(approx.margin95 * 100).toFixed(2)}% (95% margin, ${approx.samples.toLocaleString()} samples${approx.exactEndgameStates > 0 ? `, ${approx.exactEndgameStates.toLocaleString()} exact endgame states` : ''}, ${elapsed})`}
+        </p>
+      )}
       <button className="link" onClick={onDraw}>
         Draw as a state machine
       </button>
       <footer className="sheet-foot">
-        <a href="https://github.com/liekki/halys" target="_blank" rel="noreferrer" aria-label="liekki/halys on GitHub">
+        <a href="https://github.com/liekki/halys" target="_blank" rel="noreferrer">
           <GitHub />
-          liekki/halys
+          Halys on GitHub
         </a>
       </footer>
     </Sheet>
