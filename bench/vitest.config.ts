@@ -3,8 +3,8 @@ import process from 'node:process';
 import { defineConfig } from 'vitest/config';
 
 // Luminary's engine imports itself as 'src/...'; map that to the reference clone.
-// In a git worktree, SAROS_RESOURCES says where the resources folder is.
-const resources = process.env.SAROS_RESOURCES ?? fileURLToPath(new URL('../resources', import.meta.url));
+// In a git worktree, HALYS_RESOURCES says where the resources folder is.
+const resources = process.env.HALYS_RESOURCES ?? fileURLToPath(new URL('../resources', import.meta.url));
 const luminarySrc = resources + '/reference/luminary/src/';
 
 export default defineConfig({

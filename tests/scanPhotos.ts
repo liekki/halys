@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { apply, boardProjector, cornersOf, focal, homography, tiltOf, type Board, type Point, type Rgba, type Vec3 } from '../src/scan/geometry';
 
 /** Where the third-party pictures are; a git worktree has none of its own. */
-export const RESOURCES = process.env.SAROS_RESOURCES ?? 'resources';
+export const RESOURCES = process.env.HALYS_RESOURCES ?? 'resources';
 const SCANS = join(RESOURCES, 'reference/luminary/src/assets/ship-parts');
 const TTS = join(RESOURCES, 'reference/tts-eclipse/art');
 const RULES = join(RESOURCES, 'eclipse-2nd-dawn-rules-eng-2020-03-13-web200-searchable.pdf');
@@ -54,7 +54,7 @@ export async function rulebookTiles(): Promise<Tiles | null> {
     conifold_field: [22, 459], improved_hull: [200, 459], hull: [377, 459],
   };
   if (!existsSync(RULES)) return null;
-  const dir = mkdtempSync(join(tmpdir(), 'saros-rules-'));
+  const dir = mkdtempSync(join(tmpdir(), 'halys-rules-'));
   try {
     execFileSync('pdftoppm', ['-r', '200', '-f', '19', '-l', '19', '-png', '-singlefile', RULES, join(dir, 'p')]);
     return Object.fromEntries(
