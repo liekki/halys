@@ -19,7 +19,7 @@ function certificate() {
   if (!existsSync(cert)) {
     mkdirSync(dir, { recursive: true });
     const names = ['DNS:localhost', ...ips.map((ip) => `IP:${ip}`)].join();
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=Halys dev', '-addext', `subjectAltName=${names}`, '-keyout', key, '-out', cert], { stdio: 'pipe' });
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=Halys dev', '-addext', `subjectAltName=${names}`, '-addext', 'extendedKeyUsage=serverAuth', '-keyout', key, '-out', cert], { stdio: 'pipe' });
   }
   return { key: readFileSync(key), cert: readFileSync(cert) };
 }
@@ -27,6 +27,11 @@ function certificate() {
 const saveScans: Plugin = {
   name: 'save-scans',
   configureServer(server) {
+    // Shows whether a phone gets through, and why not: an http:// address and a refused certificate look alike there.
+    const seen = new Set<string>();
+    const log = (what: string) => !seen.has(what) && seen.add(what) && server.config.logger.info(what);
+    server.httpServer?.on('secureConnection', (s: { remoteAddress?: string }) => log(`connected: ${s.remoteAddress}`));
+    server.httpServer?.on('tlsClientError', (e: NodeJS.ErrnoException, s: { remoteAddress?: string }) => log(`refused: ${s.remoteAddress} ${e.code ?? e.message}`));
     server.middlewares.use('/__scan', (req, res) => {
       const end = (code: number, text: string) => {
         res.statusCode = code;
