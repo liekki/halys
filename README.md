@@ -77,18 +77,18 @@ Every push to `main` is linted, tested and deployed to https://halys.app by
 
 ### Blueprint scanner
 
-The camera button on a blueprint fills it in by pointing the phone at a real one. The parts, the
-species and the ship are read on the phone by two small models, and no picture is uploaded.
-
-The models are in `public/scan/`, made by the scripts in `ml/`. Phones only allow the camera over HTTPS.
+The scanner opens from the camera button on a blueprint and uses two small models: `parts.model` recognises
+the part in each slot, and `species.model` tells the species and ship from the strip printed above the
+blueprint. Both are in `public/scan/` and are trained by the scripts in `ml/`.
 
 `npm run tiles` adds tile measurements, which some of the scanner's tests need and which read the parts
 if there is no model. It needs the tile pictures in `resources/reference/`, which aren't in git. In a git
 worktree, pass the resources folder:
 `npm run tiles -- <path>/resources/reference` and `SAROS_RESOURCES=<path>/resources npm test`.
 
-`npm run dev:phone` serves the app over HTTPS on the local network, to try the scanner on a phone. Each
-accepted scan is saved to `resources/scans/` (or `SCANS_DIR`) with what was read and what was accepted.
+`npm run dev:phone` serves the app on the local network, to try the scanner on a phone. It uses HTTPS, as
+phones don't allow the camera without it. Each accepted scan is saved to `resources/scans/` (or
+`SCANS_DIR`) with what was read and what was accepted.
 
 ## License
 
