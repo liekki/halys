@@ -3,7 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { BuiltBattle } from '../state/toBattle';
 import { startSolver, type SolverWorker } from './solverWorker';
-import { peekSolved } from './useSolver';
+import { peekExact } from './useSolver';
 
 export type Odds = { attackerWin: number; defenderWin: number };
 /** Odds, 'error' (too large, or nothing to solve), or undefined while pending. */
@@ -34,9 +34,8 @@ export const keyOf = (b: BuiltBattle) => JSON.stringify(b.battle);
 function lookup(key: string): Odds | 'error' | undefined {
   const hit = cache.get(key);
   if (hit) return hit;
-  // Only exact odds: others may be worked out in another way than here, and that would look like the part's doing.
-  const main = peekSolved(key);
-  return main && !main.approximate ? { attackerWin: main.attackerWin, defenderWin: main.defenderWin } : undefined;
+  const main = peekExact(key);
+  return main && { attackerWin: main.attackerWin, defenderWin: main.defenderWin };
 }
 
 let nextId = 0;

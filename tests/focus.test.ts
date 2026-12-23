@@ -2,14 +2,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exactIsSlow, focusedSize, solveBattle, solveFocused } from '../src/combat/solver';
 import { buildFlatGroup, HitEngine, SideCodec } from '../src/combat/state';
+import { hasRepair } from '../src/combat/repair';
+import { hasRift, riftDice, SelfTable } from '../src/combat/rift';
 import { solveInSteps } from '../src/combat/steps';
-import { TooLargeError, type Battle, type BattleResult, type CombatProfile, type DiceCounts, type Side } from '../src/combat/types';
+import { TooLargeError, type Battle, type BattleResult, type CombatProfile, type DiceCounts, type Group, type Side } from '../src/combat/types';
 import { ship } from './testkit';
 
-type Kind = 'plain' | 'shields' | 'missiles' | 'splitter' | 'lyra' | 'neutral';
+type Kind = 'plain' | 'shields' | 'missiles' | 'splitter' | 'lyra' | 'neutral' | 'Rift' | 'repair' | 'Rift and repair' | 'Rift against neutrals';
 
-/** Random battles, the same every time, with between `min` and `max` states without a limit. */
-function randomBattles(kind: Kind, seed: number, n: number, min = 5_000, max = 250_000): Battle[] {
+/** Random battles, the same every time, of a size that can be solved exactly in little time. */
+function randomBattles(kind: Kind, seed: number, n: number): Battle[] {
+  const [min, max] = kind.includes('Rift') ? [1_000, 25_000] : [5_000, 250_000];
   let a = seed;
   const random = () => {
     a = (a + 0x6d2b79f5) | 0;
@@ -33,9 +36,17 @@ function randomBattles(kind: Kind, seed: number, n: number, min = 5_000, max = 2
       cannons: dice(int(1, maxDice)), missiles: kind === 'missiles' && int(0, 1) ? dice(int(1, 2)) : {},
     }),
   });
+  const expansion = (g: Group): Group => ({
+    ...g,
+    profile: {
+      ...g.profile,
+      ...(kind.includes('Rift') && int(0, 1) ? { rift: int(1, 2) } : {}),
+      ...(kind.includes('repair') && int(0, 1) ? { repair: 1 } : {}),
+    },
+  });
   const player = (): Side => ({
     isNeutral: false,
-    groups: [group(2, 4, [0, 2], 1), group(4, 3, [1, 4], 2), group(5, 2, [2, 6], 3)].filter((g) => g.count > 0),
+    groups: [group(2, 4, [0, 2], 1), group(4, 3, [1, 4], 2), group(5, 2, [2, 6], 3)].filter((g) => g.count > 0).map(expansion),
     antimatterSplitter: kind === 'splitter' && random() < 0.7,
     rerolls: kind === 'lyra' ? int(0, 1) : 0,
   });
@@ -48,15 +59,16 @@ function randomBattles(kind: Kind, seed: number, n: number, min = 5_000, max = 2
   });
   const out: Battle[] = [];
   while (out.length < n) {
-    const b: Battle = { attacker: player(), defender: kind === 'neutral' ? neutral() : player() };
+    const b: Battle = { attacker: player(), defender: kind.includes('neutral') ? neutral() : player() };
     if (!b.attacker.groups.length || !b.defender.groups.length) continue;
+    if (hasRift(b) !== kind.includes('Rift') || hasRepair(b) !== kind.includes('repair')) continue;
     const { states } = focusedSize(b, 99);
     if (states >= min && states <= max && !focusedSize(b, 1).complete) out.push(b);
   }
   return out;
 }
 
-const KINDS: Kind[] = ['plain', 'shields', 'missiles', 'splitter', 'lyra', 'neutral'];
+const KINDS: Kind[] = ['plain', 'shields', 'missiles', 'splitter', 'lyra', 'neutral', 'Rift', 'repair', 'Rift and repair', 'Rift against neutrals'];
 const median = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 function expectSurvivorsToMatch(r: BattleResult) {
@@ -73,22 +85,28 @@ describe('solving with a limit on damaged ships', () => {
   it.each(KINDS)('is close to exact: %s', (kind) => {
     const off1: number[] = [], off2: number[] = [];
     for (const b of randomBattles(kind, 20261224, 16)) {
-      const exact = solveBattle(b, { oddsOnly: true }).attackerWin;
-      off1.push(Math.abs(solveFocused(b, 1, { oddsOnly: true }).attackerWin - exact));
-      off2.push(Math.abs(solveFocused(b, 2, { oddsOnly: true }).attackerWin - exact));
+      const exact = solveBattle(b, { oddsOnly: true });
+      const off = (k: 1 | 2) => {
+        const r = solveFocused(b, k, { oddsOnly: true });
+        return Math.max(Math.abs(r.attackerWin - exact.attackerWin), Math.abs(r.defenderWin - exact.defenderWin));
+      };
+      off1.push(off(1));
+      off2.push(off(2));
     }
     expect(Math.max(...off1)).toBeLessThan(0.08);
     expect(Math.max(...off2)).toBeLessThan(0.01);
-    expect(median(off1)).toBeLessThan(0.001);
+    expect(median(off1)).toBeLessThan(kind.includes('Rift') ? 0.005 : 0.001);
     expect(median(off2)).toBeLessThan(0.0001);
   }, 30_000);
 
   it.each(KINDS)('never helps the side it limits: %s', (kind) => {
     for (const b of randomBattles(kind, 7, 8)) {
-      const odds = (onlySide?: 'attacker' | 'defender') =>
-        (onlySide ? solveFocused(b, 1, { oddsOnly: true, onlySide }) : solveBattle(b, { oddsOnly: true })).attackerWin;
-      expect(odds('attacker')).toBeLessThanOrEqual(odds() + 1e-9);
-      expect(odds('defender')).toBeGreaterThanOrEqual(odds() - 1e-9);
+      const exact = solveBattle(b, { oddsOnly: true });
+      const odds = (onlySide: 'attacker' | 'defender') => solveFocused(b, 1, { oddsOnly: true, onlySide })[`${onlySide}Win`];
+      // The limit also covers damage a fleet's own Rift weapons do to it, so it can hurt the side shot at instead.
+      const hurtsItself = (side: Side) => side.groups.some((g) => riftDice(g.profile) > 0);
+      if (!hurtsItself(b.defender)) expect(odds('attacker')).toBeLessThanOrEqual(exact.attackerWin + 1e-9);
+      if (!hurtsItself(b.attacker)) expect(odds('defender')).toBeLessThanOrEqual(exact.defenderWin + 1e-9);
     }
   }, 30_000);
 
@@ -104,6 +122,24 @@ describe('solving with a limit on damaged ships', () => {
     expect(focused.outcomes.length).toBe(exact.outcomes.length);
     focused.outcomes.forEach((o, i) => expect(o.probability).toBeCloseTo(exact.outcomes[i].probability, 12));
     expect(solveFocused(b, 1).approximate).toEqual({ method: 'focused', maxDamaged: 1 });
+  });
+
+  it.each([['Rift', { rift: 1 }], ['repair', { repair: 1 }], ['both', { rift: 1, repair: 1 }]])('is exact when nothing is left out: %s', (_, extra) => {
+    const b: Battle = { attacker: side([cruiser(extra), 2]), defender: side([cruiser({ initiative: 1 }), 2]) };
+    const exact = solveBattle(b), focused = solveFocused(b, 2);
+    expect(focused).toEqual(exact);
+    expect(solveFocused(b, 1).approximate).toEqual({ method: 'focused', maxDamaged: 1 });
+  });
+
+  it('can always put Rift self-damage on ships within the limit', () => {
+    const codec = new SideCodec([buildFlatGroup(0, 0, { ...ship({ hull: 2 }), rift: 1 }, 3, [1], 0, 1)]);
+    const table = new SelfTable(codec, 4);
+    const after = (self: number) => {
+      const to = table.single[codec.fresh * table.stride + self];
+      expect(to).toBeGreaterThanOrEqual(0);
+      return codec.decode(to)[0];
+    };
+    expect([1, 2, 3, 4].map(after)).toEqual([[1, 0, 0], [2, 0, 0], [0, 0], [1, 0]]);
   });
 
   it('leaves fleets shot at by neutral ships unlimited', () => {
@@ -160,7 +196,9 @@ describe('the steps to good odds', () => {
     const tooBig = run({ stateLimit: 100, focusLimit: focusedSize(b, 2).states - 1 });
     expect(tooBig.result.approximate).toEqual(close);
     expect(tooBig.estimates).toEqual([]);
-    expect(run({ stateLimit: 100, onEstimate: undefined }).result.approximate).toEqual(close);
+    const preview = run({ stateLimit: 100, preview: true });
+    expect(preview.result.approximate).toEqual(close);
+    expect(preview.estimates).toEqual([]);
   });
 
   it('stays at close odds when there is no memory for the closer ones', () => {
@@ -190,7 +228,7 @@ describe('the steps to good odds', () => {
     expect(tooBig.estimates).toEqual([close]);
     expect(tooBig.result.approximate).toEqual(close);
     // The exact solve reports its progress before it runs into the limit, on top of what the close odds report.
-    expect(tooBig.reports).toBeGreaterThan(go({ focusLimit, onEstimate: undefined }).reports);
+    expect(tooBig.reports).toBeGreaterThan(go({ focusLimit, preview: true }).reports);
   });
 
   it('samples only what is too big for close odds', () => {
@@ -199,10 +237,25 @@ describe('the steps to good odds', () => {
     expect(estimates).toEqual([]);
   });
 
-  it.each([['Rift', { rift: 1 }], ['repair', { repair: 1 }]])('samples big battles with %s', (_, extra) => {
-    const battle = { ...b, attacker: side([cruiser(extra), 4]) };
-    const { result, estimates } = run({ stateLimit: 100 }, battle);
-    expect(result.approximate?.method).toBe('sampled');
-    expect(estimates).toEqual([]);
+  it.each([['Rift', { rift: 1 }], ['repair', { repair: 1 }], ['both', { rift: 1, repair: 1 }]])('takes the same steps with %s', (_, extra) => {
+    const battle: Battle = { attacker: side([cruiser(extra), 3]), defender: side([cruiser({ initiative: 1 }), 3]) };
+    const { result, estimates, all } = run({ stateLimit: 100 }, battle);
+    expect(estimates).toEqual([close]);
+    expect(result.approximate).toEqual(closer);
+    all.concat(result).forEach(expectSurvivorsToMatch);
+    expect(run({ stateLimit: 100, focusLimit: 10 }, battle).result.approximate?.method).toBe('sampled');
   });
+
+  it('shows close odds while a slow battle with Rift weapons is solved exactly', () => {
+    const small = ship({ label: 'I', size: 2, hull: 1, initiative: 4, cannons: { yellow: 1 } });
+    const battle: Battle = {
+      attacker: side([cruiser({ rift: 1, cannons: ship({}).cannons }), 3], [small, 4]),
+      defender: side([cruiser({ initiative: 1, hull: 2 }), 3], [{ ...small, initiative: 3 }, 3]),
+    };
+    expect(exactIsSlow(battle)).toBe(true);
+    const { result, estimates } = run({ oddsOnly: true }, battle);
+    expect(estimates).toEqual([close]);
+    expect(result.approximate).toBeUndefined();
+    expect(run({ oddsOnly: true, preview: true }, battle).result.approximate).toEqual(close);
+  }, 30_000);
 });

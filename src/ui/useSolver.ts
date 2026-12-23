@@ -13,10 +13,18 @@ export type SolveStatus =
   | { kind: 'error'; message: string };
 
 const CACHE_LIMIT = 32;
-const cache = new Map<string, { result: BattleResult; ms: number }>();
+/** `atOnce`: no estimate came first. */
+type Solved = { result: BattleResult; ms: number; atOnce: boolean };
+const cache = new Map<string, Solved>();
 
-/** A finished main solve, if cached (for the part picker's previews). */
-export const peekSolved = (key: string) => cache.get(key)?.result;
+/**
+ * Exact odds from the main solve, if cached (for the part picker's previews). Not those that took an estimate first: a
+ * preview stops at such an estimate, and comparing the two would make their difference look like the part's doing.
+ */
+export function peekExact(key: string): BattleResult | undefined {
+  const hit = cache.get(key);
+  return hit?.atOnce && !hit.result.approximate ? hit.result : undefined;
+}
 
 function cacheGet(key: string) {
   const hit = cache.get(key);
@@ -27,7 +35,7 @@ function cacheGet(key: string) {
   return hit;
 }
 
-function cacheSet(key: string, entry: { result: BattleResult; ms: number }) {
+function cacheSet(key: string, entry: Solved) {
   cache.delete(key);
   cache.set(key, entry);
   if (cache.size > CACHE_LIMIT) {
@@ -75,7 +83,7 @@ export function useSolver(built: BuiltBattle | string): { status: SolveStatus; l
       setSolve({ key, status: { kind: 'running', states: 0 } });
       let close: { result: BattleResult; ms: number } | null = null;
       const finish = (solved: { result: BattleResult; ms: number }) => {
-        cacheSet(key, solved);
+        cacheSet(key, { ...solved, atOnce: !close });
         setSolve({ key, status: { kind: 'done', ...solved } });
         setLast({ ...solved, built });
       };

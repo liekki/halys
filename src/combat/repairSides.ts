@@ -1,6 +1,6 @@
 // One side's positions, sorted into classes that differ only in damage that can be repaired. A block of the
 // repair solver is a class of each side.
-import { buildFlatGroup, SideCodec, type SideIdx } from './state';
+import { buildFlatGroup, SideCodec, type FlatGroup, type SideIdx } from './state';
 import type { CombatProfile, Side } from './types';
 
 export interface SideParts {
@@ -14,15 +14,28 @@ export interface SideParts {
   healed: Int32Array;
 }
 
+/** One side's groups. At most `maxDamaged` ships of each are damaged. */
+export function repairGroups(
+  side: Side,
+  s: SideIdx,
+  damagesTo: (s: SideIdx, p: CombatProfile) => number[],
+  repairOf: (p: CombatProfile) => number,
+  maxDamaged = Infinity,
+  withDominance = true,
+): FlatGroup[] {
+  return side.groups.flatMap((g, i) =>
+    g.count > 0 ? [buildFlatGroup(s, i, g.profile, g.count, damagesTo(s, g.profile), repairOf(g.profile), maxDamaged, withDominance)] : [],
+  );
+}
+
 export function partSide(
   side: Side,
   s: SideIdx,
   damagesTo: (s: SideIdx, p: CombatProfile) => number[],
   repairOf: (p: CombatProfile) => number,
+  maxDamaged = Infinity,
 ): SideParts {
-  const groups = side.groups.flatMap((g, i) =>
-    g.count > 0 ? [buildFlatGroup(s, i, g.profile, g.count, damagesTo(s, g.profile), repairOf(g.profile))] : [],
-  );
+  const groups = repairGroups(side, s, damagesTo, repairOf, maxDamaged);
   const codec = new SideCodec(groups);
   const healedRank = groups.map((g) => {
     const repair = repairOf(g.profile);

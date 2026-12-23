@@ -18,6 +18,7 @@
 
 import { enumerateAssignments, neutralBest, type GroupDamage, type Hit, type TargetGroup } from './assign';
 import { categoryProbabilities, compositions } from './dice';
+import { damagedLimits, limitedMultisetCount, type FocusRule } from './focus';
 import {
   binomialHitProbs,
   buildFlatGroup,
@@ -889,6 +890,8 @@ const canTakeHits = (codec: SideCodec, dmg: number) => codec.groups.every((g) =>
 // ---------- Core Rift Solver ----------
 
 class FastRiftSolver {
+  /** Whether there is a limit on damaged ships. */
+  private limited: boolean;
   private groups: FlatGroup[];
   private codecs: [SideCodec, SideCodec];
   private selfTables: [SelfTable, SelfTable];
@@ -931,7 +934,9 @@ class FastRiftSolver {
     limit: number,
     oddsOnly = false,
     onProgress?: (states: number) => void,
+    limited = false,
   ) {
+    this.limited = limited;
     this.groups = groups;
     this.codecs = codecs;
     this.selfTables = selfTables;
@@ -1049,8 +1054,10 @@ class FastRiftSolver {
 
     // Dynamically choose which side (if any) uses push-based multi-damage 1-hit incremental DP,
     // and whether opposing-side single-damage groups also qualify for compact 1-hit DP.
-    const cand0 = this.buildSideOneHitPlans(0);
-    const cand1 = this.buildSideOneHitPlans(1);
+    // They apply hits one by one, but a limit on damaged ships is for the whole roll, so then they can't be used.
+    const none = { plans: [], score: 0 };
+    const cand0 = this.limited ? none : this.buildSideOneHitPlans(0);
+    const cand1 = this.limited ? none : this.buildSideOneHitPlans(1);
     let ohSide: SideIdx | -1 = -1;
     let ohPlans: (RiftOneHitPlan | null)[] | null = null;
     let foePlans: (FoeOneHitPlan | null)[] | null = null;
@@ -3882,14 +3889,6 @@ function mergeOrders(groups: FlatGroup[], a: number[], d: number[]): number[] {
   return out;
 }
 
-function multisetCount(count: number, numDamages: number): number {
-  const n = count + numDamages;
-  const k = Math.min(count, numDamages);
-  let res = 1;
-  for (let i = 1; i <= k; i++) res = (res * (n - k + i)) / i;
-  return Math.round(res);
-}
-
 /** Collect damage values a specific group on `side` can receive (enemy weapons + 1 if Rift self-damage). */
 export function groupDamages(enemyDmg: number[], profile: CombatProfile): number[] {
   if (riftDice(profile) === 0) return enemyDmg;
@@ -4020,7 +4019,7 @@ export function buildRiftEndgameTable(
   };
 }
 
-export interface RiftSolveOptions {
+export interface RiftSolveOptions extends FocusRule {
   stateLimit?: number;
   onProgress?: (states: number) => void;
   /** Skip the forward survivor-distribution pass and return `outcomes: []`. */
@@ -4032,6 +4031,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
     throw new Error('Rerolls (Enlightened of Lyra) are not supported in battles with Rift weapons yet');
 
   const limit = opts.stateLimit ?? RIFT_STATE_LIMIT;
+  const limits = damagedLimits(battle, opts);
   const dmgTo0 = sideHitDamages(battle.defender, 'all');
   const dmgTo1 = sideHitDamages(battle.attacker, 'all');
   const cannonTo0 = sideHitDamages(battle.defender, 'cannons');
@@ -4050,7 +4050,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
       const dAll = reachableDamages(g.profile.hull, groupDamages(dmgTo0, g.profile)).length;
       const dCan = reachableDamages(g.profile.hull, groupDamages(cannonTo0, g.profile)).length;
       if (dAll !== dCan) canGenAll = false;
-      const m = multisetCount(g.count, dAll);
+      const m = limitedMultisetCount(g.count, dAll, limits[0]);
       s0Total *= m;
       if (hasCannon(g.profile)) ne++;
       else s0NoCan *= m;
@@ -4060,7 +4060,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
       const dAll = reachableDamages(g.profile.hull, groupDamages(dmgTo1, g.profile)).length;
       const dCan = reachableDamages(g.profile.hull, groupDamages(cannonTo1, g.profile)).length;
       if (dAll !== dCan) canGenAll = false;
-      const m = multisetCount(g.count, dAll);
+      const m = limitedMultisetCount(g.count, dAll, limits[1]);
       s1Total *= m;
       if (hasCannon(g.profile)) ne++;
       else s1NoCan *= m;
@@ -4072,11 +4072,16 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
   }
 
   const groups: FlatGroup[] = [];
+  /** The same without the limit on damaged ships. */
+  const wide: FlatGroup[] = [];
   ([battle.attacker, battle.defender] as const).forEach((side, s) => {
     const enemyDmg = s === 0 ? dmgTo0 : dmgTo1;
     side.groups.forEach((g, orig) => {
       if (g.count <= 0) return;
-      groups.push(buildFlatGroup(s as SideIdx, orig, g.profile, g.count, groupDamages(enemyDmg, g.profile)));
+      const damages = groupDamages(enemyDmg, g.profile);
+      const group = buildFlatGroup(s as SideIdx, orig, g.profile, g.count, damages, 0, limits[s]);
+      groups.push(group);
+      wide.push(g.count <= limits[s] ? group : buildFlatGroup(s as SideIdx, orig, g.profile, g.count, damages, 0, Infinity, false));
     });
   });
 
@@ -4099,6 +4104,10 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
     new SideCodec(groups.filter((g) => g.side === 0)),
     new SideCodec(groups.filter((g) => g.side === 1)),
   ];
+  const wideCodec = (s: SideIdx) => {
+    const mine = wide.filter((g) => g.side === s);
+    return mine.every((g, i) => g === codecs[s].groups[i]) ? codecs[s] : new SideCodec(mine);
+  };
   const maxSelf = (s: SideIdx) =>
     codecs[s].groups.reduce((m, g) => Math.max(m, g.count * riftDice(g.profile)), 0);
   const selfTables: [SelfTable, SelfTable] = [
@@ -4106,8 +4115,8 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
     new SelfTable(codecs[1], maxSelf(1)),
   ];
   const engines: [HitEngine, HitEngine] = [
-    new HitEngine(codecs[1], battle.attacker.isNeutral, hasRift(battle)),
-    new HitEngine(codecs[0], battle.defender.isNeutral, hasRift(battle)),
+    new HitEngine(codecs[1], battle.attacker.isNeutral, hasRift(battle), wideCodec(1)),
+    new HitEngine(codecs[0], battle.defender.isNeutral, hasRift(battle), wideCodec(0)),
   ];
   const shared = new RiftTreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
 
@@ -4141,6 +4150,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
           limit - totalStates,
           !!opts.oddsOnly,
           opts.onProgress,
+          wide.some((g, i) => g !== groups[i]),
         ).run();
         totalStates += r.states;
         orderCache.set(key, r);

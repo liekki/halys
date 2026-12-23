@@ -46,7 +46,8 @@ import {
 } from './state';
 import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type CombatProfile, type Side, type SurvivorOutcome } from './types';
 import { solveHybrid } from './hybrid';
-import { hasRift, solveRiftBattle } from './rift';
+import { hasRift, riftDice, solveRiftBattle } from './rift';
+import { damagedLimits, limitedMultisetCount, type FocusRule } from './focus';
 import { hasRepair, solveRepairBattle } from './repair';
 
 export const DEFAULT_STATE_LIMIT = 24_000_000;
@@ -322,62 +323,59 @@ function solveBattleExact(battle: Battle, opts: SolveOptions = {}): BattleResult
   return solveOrders(battle, groups, codecs, engines, cannonGeneratesAll, opts);
 }
 
-export interface FocusOptions extends SolveOptions {
-  /** Limit only this side's shots. Its odds then come out no better than with optimal play. */
-  onlySide?: 'attacker' | 'defender';
+export type FocusOptions = SolveOptions & Pick<FocusRule, 'onlySide'>;
+
+/** The damage values a ship can have. Rift weapons can also hurt the ships that fire them, by 1 at a time. */
+function shipDamages(p: CombatProfile, enemyHits: number[]): number {
+  const hits = riftDice(p) > 0 && !enemyHits.includes(1) ? [1, ...enemyHits] : enemyHits;
+  return hits.length === 0 ? 1 : reachableDamages(p.hull, hits, p.hull > 0 ? p.repair : 0).length;
 }
 
-/** How many damaged ships each group of a side may have. Neutral ships aim by the rulebook, so what they shoot at isn't limited. */
-const damagedLimits = (battle: Battle, maxDamaged: number, onlySide?: FocusOptions['onlySide']): [number, number] => [
-  battle.defender.isNeutral || onlySide === 'attacker' ? Infinity : maxDamaged,
-  battle.attacker.isNeutral || onlySide === 'defender' ? Infinity : maxDamaged,
-];
-
-/** Multisets of up to `count` ships from `numDamages` damage values (0 among them), at most `maxDamaged` of them damaged. */
-function limitedMultisetCount(count: number, numDamages: number, maxDamaged: number): number {
-  let total = 0;
-  let ways = 1; // multisets of `damaged` ships from the values above 0
-  for (let damaged = 0; damaged <= Math.min(count, maxDamaged); damaged++) {
-    total += ways * (count - damaged + 1);
-    ways = (ways * (numDamages - 1 + damaged)) / (damaged + 1);
-  }
-  return Math.round(total);
-}
-
-/** The size of a battle for `solveFocused`: its states over all firing orders, and whether the limit leaves any out. */
+/**
+ * The size of a battle for `solveFocused`: its states over all firing orders, counted as the solver it goes to counts
+ * them, and whether the limit leaves any out.
+ */
 export function focusedSize(battle: Battle, maxDamaged: number, onlySide?: FocusOptions['onlySide']): { states: number; orders: number; complete: boolean } {
-  const limits = damagedLimits(battle, maxDamaged, onlySide);
+  const limits = damagedLimits(battle, { maxDamaged, onlySide });
   const groups: { side: SideIdx; profile: CombatProfile }[] = [];
   let states = ((battle.attacker.rerolls ?? 0) + 1) * ((battle.defender.rerolls ?? 0) + 1);
   let complete = true;
   for (const s of [0, 1] as const) {
     const [side, enemy] = s === 0 ? [battle.attacker, battle.defender] : [battle.defender, battle.attacker];
-    const damages = sideHitDamages(enemy, 'all');
+    const enemyHits = sideHitDamages(enemy, 'all');
     let wide = 1;
     for (const g of side.groups) {
       if (g.count <= 0) continue;
       groups.push({ side: s, profile: g.profile });
-      const values = damages.length === 0 ? 1 : reachableDamages(g.profile.hull, damages).length;
-      const all = damages.length === 0 ? 2 : multisetCount(g.count, values);
-      const kept = damages.length === 0 ? 2 : limitedMultisetCount(g.count, values, limits[s]);
+      const unhurt = enemyHits.length === 0 && riftDice(g.profile) === 0;
+      const all = unhurt ? 2 : multisetCount(g.count, shipDamages(g.profile, enemyHits));
+      const kept = unhurt ? 2 : limitedMultisetCount(g.count, shipDamages(g.profile, enemyHits), limits[s]);
       wide *= all;
       states *= kept;
       if (kept < all) complete = false;
     }
     if (wide > FLAT_TABLE_MAX_SIDE) states = Infinity; // hits are applied in tables of the unlimited side
   }
-  states *= groups.filter((g) => hasDice(g.profile.cannons)).length;
+  // The Rift solver counts positions, the others positions at each activation.
+  if (hasRepair(battle) || !hasRift(battle)) states *= groups.filter((g) => isArmed(g.profile, 'cannons')).length;
   const { aOrders, dOrders } = ordersToTry(battle, groups);
   const orders = new Set(dOrders.flatMap((d) => aOrders.map((a) => orderKey(groups, firingOrder(groups, a, d)))));
   return { states: states * orders.size, orders: orders.size, complete };
 }
 
+const isArmed = (p: CombatProfile, kind: 'missiles' | 'cannons') => hasDice(p[kind]) || (kind === 'cannons' && riftDice(p) > 0);
+
+/** Battles with Rift weapons have more to work out per state: from about here on they take over a second. */
+const RIFT_SLOW_STATES = 100_000;
+
 /**
- * Whether an exact solve would have to look states up one by one, because its tables would be too big. That can take
- * half a minute, often only to find that the battle has too many states.
+ * Whether an exact solve would take long, often only to find that the battle has too many states. Battles with Rift
+ * weapons are slow by nature. Others are when their tables would be too big, so that states are looked up one by one.
  */
 export function exactIsSlow(battle: Battle): boolean {
   const { states, orders } = focusedSize(battle, Infinity);
+  if (hasRift(battle)) return states > RIFT_SLOW_STATES;
+  if (hasRepair(battle)) return false;
   const missileOnly = ([battle.attacker, battle.defender] as const).some((side, s) => {
     const damages = sideHitDamages(side, 'all'), byCannon = sideHitDamages(side, 'cannons');
     const enemy = s === 0 ? battle.defender : battle.attacker;
@@ -393,11 +391,16 @@ export function exactIsSlow(battle: Battle): boolean {
  * group. That is close to optimal play and has far fewer states. See docs/specs/2026-12-24-focus-fire-design.md.
  */
 export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, ...opts }: FocusOptions = {}): BattleResult {
-  const limit = opts.stateLimit ?? DEFAULT_STATE_LIMIT;
   const { states, complete } = focusedSize(battle, maxDamaged, onlySide);
+  const finish = (r: BattleResult): BattleResult => (complete ? r : { ...r, approximate: { method: 'focused', maxDamaged } });
+  if (states === Infinity) throw new TooLargeError(opts.stateLimit ?? DEFAULT_STATE_LIMIT);
+  if (hasRepair(battle)) return finish(solveRepairBattle(battle, { ...opts, maxDamaged, onlySide }));
+  if (hasRift(battle)) return finish(solveRiftBattle(battle, { ...opts, maxDamaged, onlySide }));
+
+  const limit = opts.stateLimit ?? DEFAULT_STATE_LIMIT;
   if (states > limit) throw new TooLargeError(limit);
 
-  const limits = damagedLimits(battle, maxDamaged, onlySide);
+  const limits = damagedLimits(battle, { maxDamaged, onlySide });
   const groups: FlatGroup[] = [];
   const codecs: SideCodec[] = [];
   const wide: SideCodec[] = [];
@@ -424,12 +427,11 @@ export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, ...o
     new HitEngine(codecs[1], battle.attacker.isNeutral, false, wide[1]),
     new HitEngine(codecs[0], battle.defender.isNeutral, false, wide[0]),
   ];
-  const result = solveOrders(battle, groups, codecs as [SideCodec, SideCodec], engines, cannonGeneratesAll, {
+  return finish(solveOrders(battle, groups, codecs as [SideCodec, SideCodec], engines, cannonGeneratesAll, {
     ...opts,
     stateLimit: limit,
     denseSlots: limit,
-  });
-  return complete ? result : { ...result, approximate: { method: 'focused', maxDamaged } };
+  }));
 }
 
 /** The orders each side may choose from for its tied groups; only the listed ones when there are too many. */
@@ -445,7 +447,7 @@ function ordersToTry(battle: Battle, groups: { side: SideIdx; profile: CombatPro
 
 /** Firing orders with the same key play out the same. */
 function orderKey(groups: { profile: CombatProfile }[], order: number[]): string {
-  const armed = (kind: 'missiles' | 'cannons') => order.filter((g) => hasDice(groups[g].profile[kind])).join(',');
+  const armed = (kind: 'missiles' | 'cannons') => order.filter((g) => isArmed(groups[g].profile, kind)).join(',');
   return armed('missiles') + '|' + armed('cannons');
 }
 

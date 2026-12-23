@@ -12,9 +12,10 @@
 // round. It is solved by an elimination without subtractions (Grassmann, Taksar and Heyman), which keeps full
 // precision however rarely a round changes anything, and which finds battles that never end: those
 // count as a win for the defender.
-import { partSide, type SideParts } from './repairSides';
+import { damagedLimits, limitedMultisetCount, type FocusRule } from './focus';
+import { partSide, repairGroups, type SideParts } from './repairSides';
 import { hasCannon, hasRift, RiftTreeStore, riftDice, SelfTable, type RiftEndgameTable } from './rift';
-import { firingOrder, multisetCount, tieOrders, TreeStore, type EndgameTable } from './solver';
+import { firingOrder, tieOrders, TreeStore, type EndgameTable } from './solver';
 import { hasDice, HitEngine, reachableDamages, SideCodec, sideHitDamages, type FastTree, type FlatGroup, type RerollChance, type SideIdx } from './state';
 import { TooLargeError, type Battle, type BattleResult, type CombatProfile, type Side, type SurvivorOutcome } from './types';
 
@@ -38,7 +39,7 @@ const repairOf = (p: CombatProfile) => (p.hull > 0 ? (p.repair ?? 0) : 0);
 export const hasRepair = (battle: Battle) =>
   [battle.attacker, battle.defender].some((s) => s.groups.some((g) => g.count > 0 && repairOf(g.profile) > 0));
 
-export interface RepairSolveOptions {
+export interface RepairSolveOptions extends FocusRule {
   stateLimit?: number;
   onProgress?: (states: number) => void;
   oddsOnly?: boolean;
@@ -110,7 +111,8 @@ interface Setup {
   selfTables: [SelfTable, SelfTable] | null;
 }
 
-function setUp(battle: Battle, limit: number): Setup {
+function setUp(battle: Battle, limit: number, focus: FocusRule = {}): Setup {
+  const limits = damagedLimits(battle, focus);
   const sides: [Side, Side] = [battle.attacker, battle.defender];
   const rift = hasRift(battle);
   const rerolls = sides.map((s) => s.rerolls ?? 0);
@@ -127,7 +129,7 @@ function setUp(battle: Battle, limit: number): Setup {
     for (const g of side.groups) {
       if (g.count <= 0) continue;
       const damages = damagesTo(s as SideIdx, g.profile);
-      positions *= damages.length === 0 ? 2 : multisetCount(g.count, reachableDamages(g.profile.hull, damages, repairOf(g.profile)).length);
+      positions *= damages.length === 0 ? 2 : limitedMultisetCount(g.count, reachableDamages(g.profile.hull, damages, repairOf(g.profile)).length, limits[s]);
       if (hasCannon(g.profile)) firing++;
     }
     if (positions > 500_000) throw new TooLargeError(limit); // the codecs' flat tables end here
@@ -136,10 +138,16 @@ function setUp(battle: Battle, limit: number): Setup {
   size *= Math.max(1, firing);
   if (size > limit) throw new TooLargeError(limit);
 
-  const parts = sides.map((side, s) => partSide(side, s as SideIdx, damagesTo, repairOf)) as [SideParts, SideParts];
+  const parts = sides.map((side, s) => partSide(side, s as SideIdx, damagesTo, repairOf, limits[s])) as [SideParts, SideParts];
   const codecs: [SideCodec, SideCodec] = [parts[0].codec, parts[1].codec];
   const groups = [...codecs[0].groups, ...codecs[1].groups];
-  const engines: [HitEngine, HitEngine] = [new HitEngine(codecs[1], sides[0].isNeutral, rift), new HitEngine(codecs[0], sides[1].isNeutral, rift)];
+  /** A side without the limit on damaged ships. */
+  const wide = (s: SideIdx) =>
+    sides[s].groups.every((g) => g.count <= limits[s]) ? codecs[s] : new SideCodec(repairGroups(sides[s], s, damagesTo, repairOf, Infinity, false));
+  const engines: [HitEngine, HitEngine] = [
+    new HitEngine(codecs[1], sides[0].isNeutral, rift, wide(1)),
+    new HitEngine(codecs[0], sides[1].isNeutral, rift, wide(0)),
+  ];
   const maxSelf = (c: SideCodec) => c.groups.reduce((m, g) => Math.max(m, g.count * riftDice(g.profile)), 0);
   return {
     size,
@@ -995,7 +1003,7 @@ class RepairSolver {
 
 export function solveRepairBattle(battle: Battle, opts: RepairSolveOptions = {}): BattleResult {
   const limit = opts.stateLimit ?? REPAIR_STATE_LIMIT;
-  const setup = setUp(battle, limit);
+  const setup = setUp(battle, limit, opts);
   const { groups, sides } = setup;
   const orders = ([0, 1] as const).map((s) => tieOrders(groups, s, sides[s].isNeutral));
   if (orders[0].length * orders[1].length > 24) orders.forEach((o) => o.splice(1));

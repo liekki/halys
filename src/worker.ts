@@ -1,5 +1,5 @@
 // Runs the solver off the main thread.
-import { PREVIEW_FOCUS_STATE_LIMIT, solveInSteps } from './combat/steps';
+import { solveInSteps } from './combat/steps';
 import { TooLargeError, type Battle, type BattleResult } from './combat/types';
 import { sayReady } from './workerLife';
 
@@ -17,9 +17,9 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
   const t0 = performance.now();
   try {
     const result = solveInSteps(battle, {
-      ...(preview
-        ? { oddsOnly: true, focusLimit: PREVIEW_FOCUS_STATE_LIMIT }
-        : { onEstimate: (close) => postMessage({ id, type: 'estimate', result: close, ms: performance.now() - t0 } satisfies WorkerResponse) }),
+      preview,
+      oddsOnly: preview,
+      onEstimate: (close) => postMessage({ id, type: 'estimate', result: close, ms: performance.now() - t0 } satisfies WorkerResponse),
       onProgress: (states) => postMessage({ id, type: 'progress', states } satisfies WorkerResponse),
     });
     postMessage({ id, type: 'done', result, ms: performance.now() - t0 } satisfies WorkerResponse);
