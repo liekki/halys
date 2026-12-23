@@ -1,0 +1,70 @@
+// The app as a player meets it, but without WebGL (see playwright.config.ts): the fleets are a list.
+import { expect, test, type Page } from '@playwright/test';
+
+const SAVE = 'eclipse-calc/v2';
+
+test.beforeEach(async ({ page, baseURL }) => {
+  // Fonts and analytics come from other hosts, which the tests must neither wait for nor report to.
+  await page.route((url) => url.origin !== baseURL, (route) => route.abort());
+});
+
+/** The header once it shows odds for the battle as it is now. */
+const odds = (page: Page) => page.locator('.odds-bar:not(.solving) .odds-open[aria-label^="Win odds"]');
+const slot = (page: Page, name: string) => page.getByRole('button', { name: `Slot: ${name}`, exact: true });
+
+test('editing a part changes the odds, and a reload keeps the battle', async ({ page }) => {
+  await page.goto('/');
+  await expect(odds(page)).toBeVisible();
+  const before = await odds(page).getAttribute('aria-label');
+  const empty = await slot(page, 'empty').count();
+
+  await slot(page, 'Ion Cannon').first().click();
+  await page.getByRole('button', { name: 'EMPTY SLOT' }).click();
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  await expect(odds(page)).not.toHaveAttribute('aria-label', before!);
+  const after = await odds(page).getAttribute('aria-label');
+
+  await page.reload();
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  await expect(odds(page)).toHaveAttribute('aria-label', after!);
+});
+
+test('a battle that cannot be opened leads to a way out, and is kept', async ({ page }) => {
+  // Reading the save fails while `broken` is set, so that this doesn't depend on which saves loadBattle can handle.
+  await page.addInitScript((key) => {
+    const read = Storage.prototype.getItem;
+    localStorage.setItem(key, 'bad save');
+    Object.assign(window, { broken: true });
+    Storage.prototype.getItem = function (k) {
+      if (k === key && 'broken' in window && window.broken) throw new Error('This battle cannot be opened');
+      return read.call(this, k);
+    };
+  }, SAVE);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'couldn’t open this battle' })).toBeVisible();
+
+  await page.evaluate(() => Object.assign(window, { broken: false }));
+  await page.getByRole('button', { name: 'Start a new battle' }).click();
+  await expect(odds(page)).toBeVisible();
+  expect(await page.evaluate((key) => localStorage.getItem(key + '/set-aside'), SAVE)).toBe('bad save');
+});
+
+test('works without the 3D scene', async ({ page }) => {
+  await page.route('**/assets/scene-*.js', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.locator('.flat-group')).toHaveCount(3);
+  await expect(odds(page)).toBeVisible();
+  await page.locator('.flat-group').nth(1).click();
+  await expect(page.locator('.bp-name')).toHaveText('CRUISER');
+  await page.getByRole('button', { name: 'Add ships' }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Add ships' }).locator('.choice').first()).toBeVisible();
+});
+
+test('says so when the solver cannot be loaded', async ({ page }) => {
+  await page.route('**/assets/worker-*.js', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.locator('.odds-msg')).toContainText('Solver didn’t load');
+  // The previews of other parts fail quietly, too.
+  await slot(page, 'Ion Cannon').first().click();
+  await expect(page.getByRole('dialog', { name: 'Choose a part' })).toBeVisible();
+});

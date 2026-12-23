@@ -57,6 +57,7 @@ npm run dev:phone  # over HTTPS on the local network, to try the scanner on a ph
 npm run lint
 npm test           # unit tests, including a Monte Carlo cross-check
 npm run build      # into dist/
+npm run test:browser  # builds, then tests the app in a browser; first `npx playwright install chromium`
 ```
 
 It's built with React, TypeScript, three.js and Vite.

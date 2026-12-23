@@ -46,3 +46,6 @@ resources/scans/
 
 # Python bytecode from the training scripts
 __pycache__/
+
+# Playwright: traces of failed browser tests
+test-results/

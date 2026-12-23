@@ -1,4 +1,4 @@
-# Lint, tests and build: for every pull request, and before each deploy (deploy.yml calls this).
+# Lint, tests, build and browser tests: for every pull request, and before each deploy (deploy.yml calls this).
 # It uses no secrets and must not be given any, as pull requests run their own code here.
 name: Checks
 
@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run build
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npx playwright test
 
   test:
     runs-on: ubuntu-latest
