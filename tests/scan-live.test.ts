@@ -1,11 +1,15 @@
 // When the live picture's readings are trusted, and how they help the photo's.
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { boardOf, cornersOf } from '../src/scan/geometry';
+import { extraSlots, onLarger } from '../src/scan/larger';
+import { layoutFor } from '../src/data/boardLayout';
+import { templateFor } from '../src/data/blueprints';
 import { checkSpecies } from '../src/scan/species';
 import { washedOut } from '../src/scan/model';
 import { votes, withSettled } from '../src/scan/live';
 import type { SlotReading } from '../src/scan/recognise';
 
-const r = (slot: number, part: string | null, sure = true): SlotReading => ({ slot, part, sure, runnerUp: null, fit: sure ? 0.9 : 0.4 });
+const r = (slot: number, part: string | null, sure = true): SlotReading => ({ slot, part, sure, runnerUp: null, fit: sure ? 0.85 : 0.4 });
 const after = (frames: SlotReading[][], every = 300) => {
   const v = votes();
   frames.forEach((f, i) => v.add(f, i * every));
@@ -18,6 +22,12 @@ describe('settling', () => {
     expect(after([[r(0, 'hull')], [r(0, 'hull')], [r(0, 'hull')]])).toEqual([[0, 'hull']]);
     expect(after([[r(0, 'hull')], [r(0, 'hull', false)], [r(0, 'hull')]])).toEqual([]);
   });
+  it('needs only two when both are very sure', () => {
+    const very = [{ ...r(0, 'hull'), fit: 0.95 }];
+    expect(after([very])).toEqual([]);
+    expect(after([very, very])).toEqual([[0, 'hull']]);
+    expect(after([very, very], 50)).toEqual([]);
+  });
   it('needs them spread over time, as frames taken at once share their mistakes', () => {
     expect(after([[r(0, 'hull')], [r(0, 'hull')], [r(0, 'hull')]], 50)).toEqual([]);
   });
@@ -27,10 +37,11 @@ describe('settling', () => {
   it('settles an empty slot as fast as a part', () => {
     expect(after([[r(0, null)], [r(0, null)], [r(0, null)]])).toEqual([[0, null]]);
   });
-  it('waits while frames disagree, until the old ones are forgotten', () => {
+  it('goes by the latest sure frames, so what was seen while aiming holds nothing back', () => {
     const hull = Array.from({ length: 3 }, () => [r(0, 'hull')]), ion = (n: number) => Array.from({ length: n }, () => [r(0, 'ion_cannon')]);
-    expect(after([...hull, ...ion(3)])).toEqual([]);
-    expect(after([...hull, ...ion(12)])).toEqual([[0, 'ion_cannon']]);
+    expect(after([...hull, ...ion(2)])).toEqual([]);
+    expect(after([...hull, ...ion(3)])).toEqual([[0, 'ion_cannon']]);
+    expect(after([...ion(1), ...hull.slice(1), ...ion(1), ...hull.slice(1)])).toEqual([]);
   });
 });
 
@@ -58,4 +69,22 @@ it('takes a hidden slot for no sign of another species', () => {
   const check = (hidden: boolean) => checkSpecies(seen(hidden), { energy: null, initiative: null }, 'orion', 'interceptor', ['orion', 'terran']);
   expect(check(false).others).toEqual(['terran']);
   expect(check(true)).toMatchObject({ others: [], readings: [{}, { part: 'gauss_shield', sure: false }, {}, {}] });
+});
+
+describe('an outline on part of a bigger ship', () => {
+  const board = (s: 'interceptor' | 'cruiser' | 'dreadnought') => boardOf(layoutFor(templateFor('terran', s)!));
+  const photo = { width: 8, height: 8, data: new Uint8ClampedArray(256) }, small = board('interceptor');
+  let n = 0;
+  const on = (seen: (string | null)[], sure = true) => onLarger(photo, small, cornersOf(small), [board('cruiser')], [null, 'hull'], (crops) => crops.map((c) => r(c.slot, seen[n++ % 2], sure)));
+  it('knows where the bigger ship has more slots', () => {
+    expect(extraSlots(small, board('cruiser')).every((w) => w.length === 2)).toBe(true);
+    expect(extraSlots(board('dreadnought'), small)).toEqual([]);
+  });
+  beforeEach(() => void (n = 0));
+  it('needs parts there, of which one may be the empty slot', () => {
+    expect(on(['hull', 'hull'])).toBe(true);
+    expect(on(['hull', null])).toBe(true);
+    expect(on([null, null])).toBe(false);
+    expect(on(['hull', 'hull'], false)).toBe(false);
+  });
 });

@@ -4,10 +4,10 @@ import { useCallback, useLayoutEffect, useMemo, useState, type Dispatch } from '
 import { createPortal } from 'react-dom';
 import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
-import { SPECIES } from '../data/blueprints';
+import { SPECIES, templateFor } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
-import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
 import { Bolt, CameraIcon, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
@@ -73,8 +73,14 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const cols = useMemo(() => layoutFor(savedTemplate), [savedTemplate]);
   const boardShape = useMemo(() => boardOf(cols), [cols]);
   const parts = pickerOrder(savedTemplate, null, battle.expansions);
+  // An Orbital's blueprint isn't printed among the ships'.
+  const biggerShapes = useMemo(
+    () => (saved.shipType === 'orbital' ? [] : SHIP_ORDER.flatMap((s) => templateFor(saved.species, s) ?? []).filter((t) => t.slots.length > savedTemplate.slots.length).map((t) => boardOf(layoutFor(t)))),
+    [saved.species, saved.shipType, savedTemplate],
+  );
   const scan = useScan(
     boardShape,
+    biggerShapes,
     saved.shipType,
     savedTemplate.slots.map((printed) => [...new Set([...parts, printed, null])]),
     (r, marks) => checkSpecies(r, marks, saved.species, saved.shipType, speciesAvailable(battle).map((s) => s.id)),

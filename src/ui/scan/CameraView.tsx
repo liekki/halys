@@ -4,6 +4,7 @@ import { PART_BY_ID } from '../../data/parts';
 import { DEFAULT_TILT, FOV, frameFromVideo, openCamera, photoFromFile, photoFromVideo, watchTilt } from '../../scan/camera';
 import { boardProjector, cornersOf, focal, squareAt, tiltOf, upFromTilt, type Board, type Point, type Rgba } from '../../scan/geometry';
 import type { SlotReading } from '../../scan/recognise';
+import type { Seen } from './useScan';
 
 interface Props {
   board: Board;
@@ -12,14 +13,15 @@ interface Props {
   species: string;
   /** Whether tilt may be read. */
   motion: Promise<boolean>;
-  /** Reads a frame of the live picture and gives the slots settled so far; null = stop. Without it, only photos are read. */
-  look: ((photo: Rgba, corners: Point[]) => Promise<SlotReading[] | null>) | null;
+  /** Reads a frame of the live picture and gives what is settled so far; null = stop. Without it, only photos are read. */
+  look: ((photo: Rgba, corners: Point[]) => Promise<Seen | null>) | null;
   onPhoto: (photo: Rgba, corners: Point[] | null) => void;
   onClose: () => void;
 }
 
 const LOW = 45; // degrees; beyond this the far tiles are too squashed to rely on
 const LOWEST = 75; // the outline stops leaning here
+const WARN = 2500; // ms the wrong-ship message stays
 const REST = 60; // ms between live readings, so the phone stays responsive
 
 /** A settled slot's part, written in the middle of its outline. */
@@ -43,6 +45,7 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
   const corners = useRef<Point[] | null>(null);
   const settled = useRef<SlotReading[]>([]);
   const [count, setCount] = useState(0);
+  const [larger, setLarger] = useState(false);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
   const [low, setLow] = useState(false);
@@ -134,15 +137,18 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
   const canLook = !!look;
   useEffect(() => {
     if (!ready || !canLook) return;
-    let on = true, timer = 0;
+    let on = true, timer = 0, warned = -Infinity;
     const small = document.createElement('canvas');
     const next = async () => {
       const v = video.current, at = corners.current;
       if (v?.videoWidth && at) {
         const { photo, scale } = frameFromVideo(v, small), found = await lookAt(photo, at.map(([x, y]) => [x * scale, y * scale]));
         if (!on || !found) return;
-        settled.current = found;
-        setCount(found.length);
+        settled.current = found.settled;
+        setCount(found.settled.length);
+        // Stays up while the outline is moved, until slots settle somewhere else.
+        if (found.larger) warned = performance.now();
+        setLarger(performance.now() - warned < WARN);
       }
       timer = window.setTimeout(() => void next(), REST);
     };
@@ -172,7 +178,7 @@ export function CameraView({ board, name, species, motion, look, onPhoto, onClos
       <video ref={video} playsInline muted />
       <canvas ref={canvas} hidden={!ready} />
       <div ref={top} className="scan-bar top">
-        <span>{error || (low ? 'Raise the phone' : count ? `${species} ${name}: ${count} of ${board.slots.length} read. Tilt a little if there’s glare` : `${species}: fit the ${name} to the outline`)}</span>
+        <span>{error || (low ? 'Raise the phone' : larger ? `This looks like a bigger ship. Point at the ${name}` : count ? `${species} ${name}: ${count} of ${board.slots.length} read. Tilt a little if there’s glare` : `${species}: fit the ${name} to the outline`)}</span>
         <button className="scan-btn" onClick={onClose}>
           Close
         </button>

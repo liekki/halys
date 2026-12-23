@@ -2,9 +2,9 @@
 // phones refuse the camera without it, with a certificate made here (the phone warns about it once).
 // Every accepted scan is saved to SCANS_DIR (default resources/scans/): NAME.jpg is the photo, NAME.json
 // what was read and what the user accepted. /photos takes many photos at once from the phone's gallery,
-// into SCANS_DIR/photos/. None of this is in the built site.
+// into SCANS_DIR/photos/. How fast live scans went is added to SCANS_DIR/timing.log. None of this is in the built site.
 import { execFileSync } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream';
@@ -77,6 +77,21 @@ const takePhotos: Plugin = {
   },
 };
 
+const saveTimings: Plugin = {
+  name: 'save-timings',
+  configureServer(server) {
+    server.middlewares.use('/__timing', (req, res) => {
+      let text = '';
+      req.on('data', (c: Buffer) => (text = (text + c.toString('utf8')).slice(0, 1e5)));
+      req.on('end', () => {
+        mkdirSync(scans, { recursive: true });
+        appendFileSync(join(scans, 'timing.log'), `${new Date().toISOString()} ${text.replace(/\s+/g, ' ')}\n`);
+        res.end();
+      });
+    });
+  },
+};
+
 const saveScans: Plugin = {
   name: 'save-scans',
   configureServer(server) {
@@ -117,4 +132,4 @@ const saveScans: Plugin = {
   },
 };
 
-export default mergeConfig(base, { root, plugins: [saveScans, takePhotos], server: { host: true, port: 5443, strictPort: true, https: certificate() } });
+export default mergeConfig(base, { root, plugins: [saveScans, saveTimings, takePhotos], server: { host: true, port: 5443, strictPort: true, https: certificate() } });

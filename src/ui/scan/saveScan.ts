@@ -3,6 +3,16 @@
 import type { Point, Rgba } from '../../scan/geometry';
 import type { Draft } from './useScan';
 
+/** One live reading: when it began, how long it took (ms), and each slot's part and chance. */
+export interface FrameTiming {
+  at: number;
+  ms: number;
+  read: string[];
+}
+
+/** Sends how fast a scan went, without any picture, to be tuned on. It isn't worth an error message. */
+export const saveTiming = (what: object) => void fetch('/__timing', { method: 'POST', body: JSON.stringify(what) }).catch(() => {});
+
 /** `chosen` is the species picked in the app; the user may have corrected it to `species` in the review. */
 export async function saveScan(chosen: string, species: string, shipType: string, photo: Rgba, corners: Point[], draft: Draft) {
   const c = document.createElement('canvas');

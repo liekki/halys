@@ -35,7 +35,7 @@ export function ScanReview({ draft, species, onSpecies, onAccept, onCancel, onAd
           </label>
         ) : (
           <p role="status">
-            <b>{n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check` : 'Compare with the photo'}</b>
+            <b>{draft.larger ? 'This looks like part of a bigger ship’s blueprint' : n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check` : 'Compare with the photo'}</b>
             Scanning is experimental. Tap a part to change it.
           </p>
         )}

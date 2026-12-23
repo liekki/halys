@@ -1,6 +1,7 @@
 // A scan from camera to accepted blueprint: which screen is showing, and the draft being reviewed.
 // Nothing here touches the battle; the panel applies the draft when the user accepts it.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { saveTiming, type FrameTiming } from './saveScan';
 import { askForMotion } from '../../scan/camera';
 import { votes, withSettled } from '../../scan/live';
 import { cornersOf, type Board, type Point, type Rgba } from '../../scan/geometry';
@@ -8,7 +9,7 @@ import { loadModel, loadTiles, type TilesFile } from '../../scan/references';
 import type { ShipType } from '../../data/types';
 import type { Marks } from '../../scan/marks';
 import type { SlotReading } from '../../scan/recognise';
-import type { ReadRequest, ReadResponse } from '../../scan/worker';
+import type { PhotoReading, ReadRequest, ReadResponse } from '../../scan/worker';
 
 export interface Draft {
   slots: (string | null)[];
@@ -20,9 +21,17 @@ export interface Draft {
   /** The species the user picked from those. */
   species: string | null;
   /** What the scanner read, before the user changed or checked anything. */
-  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; matching?: (string | null)[]; matchingUnsure?: number[]; live: LiveInfo };
+  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; live: LiveInfo };
   /** The photographed blueprint, straightened. */
   flat: Rgba;
+  /** The outline seems to lie on part of a bigger ship's blueprint. */
+  larger: boolean;
+}
+
+/** What the live picture has given so far. */
+export interface Seen {
+  settled: SlotReading[];
+  larger: boolean;
 }
 
 /** What the live picture had come to when the photo was taken; saved with test scans. */
@@ -49,12 +58,12 @@ function middleOf(photo: Rgba, b: Board): Point[] {
 }
 
 /** `check` compares the readings with the chosen species' board (checkSpecies). */
-export function useScan(board: Board, shipType: ShipType, candidates: (string | null)[][], check: (r: SlotReading[], m: Marks) => { readings: SlotReading[]; others: string[] }) {
+export function useScan(board: Board, bigger: Board[], shipType: ShipType, candidates: (string | null)[][], check: (r: SlotReading[], m: Marks) => { readings: SlotReading[]; others: string[] }) {
   const [data, setData] = useState<{ tiles: TilesFile | null; model: ArrayBuffer | null }>({ tiles: null, model: null });
   const [stage, setStage] = useState<Stage | null>(null);
   const worker = useRef<Worker | null>(null);
   const lastId = useRef(0);
-  const live = useRef({ votes: votes(), since: 0 });
+  const live = useRef({ votes: votes(), since: 0, timing: [] as FrameTiming[] });
 
   useEffect(() => {
     let on = true;
@@ -68,10 +77,26 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
 
   const getWorker = () => (worker.current ??= new Worker(new URL('../../scan/worker.ts', import.meta.url), { type: 'module' }));
 
-  const read = (photo: Rgba, placed: Point[], first: boolean, snap: boolean, finished: { buzzed: boolean | null } | null = null) => {
+  /** What the live picture had come to by now. */
+  const liveInfo = (settled: SlotReading[], finished: boolean): LiveInfo => ({ finished, buzzed: null, frames: live.current.votes.frames(), ms: Math.round(performance.now() - live.current.since), settled: settled.map(({ slot, part }) => ({ slot, part })) });
+
+  /** Shows what was read, or asks for better corners. */
+  const show = (r: PhotoReading, photo: Rgba, placed: Point[], first: boolean, settled: SlotReading[], info: LiveInfo) => {
+    const { corners, marks, larger } = r, { readings, others } = check(withSettled(r.readings, settled), marks);
+    const unsure = readings.filter((x) => !x.sure).map((x) => x.slot);
+    // Mostly guesses usually means the outline was off: fix that before checking parts.
+    if (first && unsure.length > readings.length / 2 && !others.length) return setStage({ at: 'corners', photo, corners, note: 'Hard to read. Drag the corners so the lines sit on the slot edges.' });
+    const slots: (string | null)[] = [], runnerUp: (string | null)[] = [];
+    for (const x of readings) {
+      slots[x.slot] = x.part;
+      runnerUp[x.slot] = x.runnerUp;
+    }
+    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info }, flat: r.flat } });
+  };
+
+  const read = (photo: Rgba, placed: Point[], first: boolean, snap: boolean) => {
     // Once the corners are corrected by hand, what was read with other corners no longer counts.
-    const settled = first ? live.current.votes.settled() : [];
-    const info: LiveInfo = { finished: !!finished, buzzed: finished?.buzzed ?? null, frames: live.current.votes.frames(), ms: Math.round(performance.now() - live.current.since), settled: settled.map(({ slot, part }) => ({ slot, part })) };
+    const settled = first ? live.current.votes.settled() : [], info = liveInfo(settled, false), asked = performance.now();
     const id = ++lastId.current, failed = (why: string) => setStage({ at: 'corners', photo, corners: placed, note: `Couldn’t read the photo: ${why}` });
     setStage({ at: 'reading' });
     const w = getWorker();
@@ -82,50 +107,53 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
     };
     w.onmessage = (e: MessageEvent<ReadResponse>) => {
       const r = e.data;
-      if (r.id !== lastId.current) return;
+      if (r.id !== lastId.current || 'live' in r) return;
       if ('error' in r) return failed(r.error);
-      if ('live' in r) return;
-      const { corners, marks } = r, { readings, others } = check(withSettled(r.readings, settled), marks);
-      const unsure = readings.filter((x) => !x.sure).map((x) => x.slot);
-      // Mostly guesses usually means the outline was off: fix that before checking parts.
-      if (first && unsure.length > readings.length / 2 && !others.length) return setStage({ at: 'corners', photo, corners, note: 'Hard to read. Drag the corners so the lines sit on the slot edges.' });
-      const slots: (string | null)[] = [], runnerUp: (string | null)[] = [];
-      for (const x of readings) {
-        slots[x.slot] = x.part;
-        runnerUp[x.slot] = x.runnerUp;
-      }
-      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', matching: r.compared && slots.map((_, i) => r.compared!.find((x) => x.slot === i)!.part), matchingUnsure: r.compared?.filter((x) => !x.sure).map((x) => x.slot), live: info }, flat: r.flat } });
+      if (import.meta.env.DEV && first) saveTiming({ shipType, ...info, review: Math.round(performance.now() - asked), each: live.current.timing });
+      show(r, photo, placed, first, settled, info);
     };
-    w.postMessage({ id, ...data, photo, corners: placed, snap, board, shipType, candidates } satisfies ReadRequest);
+    w.postMessage({ id, ...data, photo, corners: placed, snap, board, bigger, shipType, candidates } satisfies ReadRequest);
   };
 
   /**
-   * Reads one frame of the live picture and gives the slots settled so far, or null when the reading
-   * failed for good. Once all are settled it goes on to the review by itself.
+   * Reads one frame of the live picture and gives what is settled so far, or null when the reading
+   * failed for good. Once all slots are settled, and not on a bigger ship, it goes to the review by itself.
    */
-  const look = (photo: Rgba, placed: Point[]): Promise<SlotReading[] | null> => {
-    const id = ++lastId.current, w = getWorker();
+  const look = (photo: Rgba, placed: Point[]): Promise<Seen | null> => {
+    const id = ++lastId.current, w = getWorker(), asked = performance.now();
+    const request = { id, ...data, photo, corners: placed, snap: true, board, bigger, shipType, candidates } satisfies ReadRequest;
     return new Promise((resolve) => {
+      let known: { settled: SlotReading[]; info: LiveInfo; asked: number } | null = null;
       w.onerror = () => {
         w.terminate();
         worker.current = null;
         resolve(null);
       };
       w.onmessage = (e: MessageEvent<ReadResponse>) => {
-        const r = e.data;
+        const r = e.data, all = live.current.votes;
         if (r.id !== lastId.current) return;
-        const all = live.current.votes;
-        if ('live' in r) all.add(r.live, performance.now());
-        // A slot that can't be empty but looks it isn't settled, unless this is another species' board.
-        const { readings, others } = check(all.settled(), { energy: null, initiative: null }), settled = readings.filter((x) => x.sure);
-        if (readings.length === board.slots.length && (settled.length === readings.length || others.length)) {
+        if ('live' in r) {
+          all.add(r.live, performance.now());
+          if (import.meta.env.DEV) live.current.timing.push({ at: Math.round(asked - live.current.since), ms: r.ms, read: r.live.map((x) => `${x.slot} ${x.part ?? 'empty'} ${x.fit.toFixed(2)}${x.hidden ? ' hidden' : ''}`) });
+        } else if (known && !('error' in r)) {
+          if (r.larger) {
+            live.current.votes = votes();
+            return resolve({ settled: [], larger: true });
+          }
           // Two long pulses: many phones' motors barely start within a short one.
-          const buzzed = navigator.vibrate?.([90, 60, 90]) ?? null;
-          read(photo, placed, true, true, { buzzed });
+          known.info.buzzed = navigator.vibrate?.([90, 60, 90]) ?? null;
+          if (import.meta.env.DEV) saveTiming({ shipType, ...known.info, review: Math.round(performance.now() - known.asked), each: live.current.timing });
+          return show(r, photo, placed, true, known.settled, known.info);
         }
-        resolve(settled);
+        // A slot that can't be empty but looks it isn't settled, unless this is another species' board.
+        const settled = all.settled(), { readings, others } = check(settled, { energy: null, initiative: null }), sure = readings.filter((x) => x.sure);
+        if (!known && readings.length === board.slots.length && (sure.length === readings.length || others.length)) {
+          known = { settled, info: liveInfo(settled, true), asked: performance.now() };
+          return w.postMessage({ ...request, known: settled } satisfies ReadRequest);
+        }
+        resolve({ settled: sure, larger: false });
       };
-      w.postMessage({ id, ...data, photo, corners: placed, snap: true, live: true, board, shipType, candidates } satisfies ReadRequest);
+      w.postMessage({ ...request, live: { settled: live.current.votes.settled().map((x) => x.slot) } } satisfies ReadRequest);
     });
   };
 
@@ -141,7 +169,7 @@ export function useScan(board: Board, shipType: ShipType, candidates: (string | 
     stage,
     /** Call straight from the tap: iPhones only then allow asking for tilt. */
     start: () => {
-      live.current = { votes: votes(), since: performance.now() };
+      live.current = { votes: votes(), since: performance.now(), timing: [] };
       setStage({ at: 'camera', motion: askForMotion() });
     },
     /** Only the model is quick enough to read the live picture. */
