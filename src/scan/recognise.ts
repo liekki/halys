@@ -22,6 +22,8 @@ export interface SlotReading {
   /** False: show the user this slot needs checking. */
   sure: boolean;
   runnerUp: string | null;
+  /** How well the best part fits, up to 1. */
+  fit: number;
 }
 
 // Set on artificial photos (tests/scanAccuracy.ts). An empty slot fits every part about equally badly.
@@ -69,7 +71,7 @@ export function recognise(crops: SlotCrop[], refs: References): SlotReading[] {
   return crops.map(({ slot, image, candidates }) => {
     const ids = candidates.filter((c): c is string => c !== null && !!refs.parts[c]);
     const [first, second] = scores(image, ids, refs), fit = first?.score ?? 0, lead = fit - (second?.score ?? 0);
-    if (candidates.includes(null) && fit < EMPTY_FIT && lead < EMPTY_LEAD) return { slot, part: null, sure: contrast(image) < PLAIN, runnerUp: first?.id ?? null };
-    return { slot, part: first?.id ?? null, sure: fit >= GOOD && lead >= LEAD, runnerUp: second?.id ?? null };
+    if (candidates.includes(null) && fit < EMPTY_FIT && lead < EMPTY_LEAD) return { slot, part: null, sure: contrast(image) < PLAIN, runnerUp: first?.id ?? null, fit };
+    return { slot, part: first?.id ?? null, sure: fit >= GOOD && lead >= LEAD, runnerUp: second?.id ?? null, fit };
   });
 }

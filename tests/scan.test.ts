@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { checkSpecies } from '../src/scan/species';
 import { TEMPLATES } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { apply, boardOf, boardProjector, convex, cornersOf, focal, homography, tiltOf, upFromAngles, upFromTilt } from '../src/scan/geometry';
@@ -43,5 +44,34 @@ describe('scan geometry', () => {
   it('rejects corners dragged across each other', () => {
     expect(convex([[0, 0], [1, 0], [1, 1], [0, 1]])).toBe(true);
     expect(convex([[1, 0], [0, 0], [1, 1], [0, 1]])).toBe(false);
+  });
+});
+
+describe('the species of a photographed board', () => {
+  const read = (parts: (string | null)[]) => parts.map((part, slot) => ({ slot, part, sure: true, runnerUp: part ? null : 'hull', fit: 0.5 }));
+  const all = ['terran', 'eridani', 'planta', 'orion', 'exiles'];
+
+  const none = { energy: null, initiative: null };
+
+  it('is another than Orion when their Gauss Shield slot is empty', () => {
+    const r = checkSpecies(read(['ion_cannon', null, 'nuclear_source', 'nuclear_drive']), none, 'orion', 'interceptor', all);
+    expect(r.others).toEqual(['terran', 'eridani']);
+    expect(r.readings[1]).toMatchObject({ part: null, sure: false });
+  });
+  it('is not questioned when the empty slot is printed empty, or no slot is empty', () => {
+    expect(checkSpecies(read(['ion_cannon', null, 'nuclear_source', 'nuclear_drive']), none, 'terran', 'interceptor', all).others).toEqual([]);
+    expect(checkSpecies(read(['ion_cannon', 'hull', 'nuclear_source', 'nuclear_drive']), none, 'orion', 'interceptor', all).others).toEqual([]);
+  });
+  it('shows in the energy badge and the initiative arrows, even with a tile in the slot', () => {
+    const full = read(['ion_cannon', 'hull', 'nuclear_source', 'nuclear_drive']);
+    expect(checkSpecies(full, { energy: false, initiative: 2 }, 'orion', 'interceptor', all).others).toEqual(['terran', 'exiles']);
+    expect(checkSpecies(full, { energy: true, initiative: 2 }, 'terran', 'interceptor', all).others).toEqual(['eridani']);
+    expect(checkSpecies(full, { energy: true, initiative: 3 }, 'terran', 'interceptor', all).others).toEqual(['orion']);
+    expect(checkSpecies(full, { energy: true, initiative: 3 }, 'orion', 'interceptor', all).others).toEqual([]);
+  });
+  it('is not questioned when no species has that slot empty: it was only hard to read', () => {
+    const r = checkSpecies(read([null, null, null, null]), none, 'orion', 'interceptor', all);
+    expect(r.others).toEqual([]);
+    expect(r.readings.every((x) => x.part === 'hull' && !x.sure)).toBe(true);
   });
 });

@@ -7,7 +7,7 @@ import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { SPECIES } from '../data/blueprints';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
-import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, type Action, type BattleState, type GroupRef } from '../state/battle';
+import { countOf, isDefaultBlueprint, MAX_COUNT, minCount, reduce, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
 import { Bolt, CameraIcon, HullIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
@@ -15,6 +15,7 @@ import { PartTile } from './board/PartTile';
 import { OUTSIDE_PARTS, pickerOrder } from './board/parts';
 import { Tally } from './board/Tally';
 import { boardOf } from '../scan/geometry';
+import { checkSpecies } from '../scan/species';
 import { PartPicker } from './PartPicker';
 import { CameraView } from './scan/CameraView';
 import { CornerEditor } from './scan/CornerEditor';
@@ -68,18 +69,24 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setSel(null), []);
 
-  const template = requireTemplate(saved);
-  const cols = useMemo(() => layoutFor(template), [template]);
+  const savedTemplate = requireTemplate(saved);
+  const cols = useMemo(() => layoutFor(savedTemplate), [savedTemplate]);
   const boardShape = useMemo(() => boardOf(cols), [cols]);
-  const parts = pickerOrder(template, null, battle.expansions);
+  const parts = pickerOrder(savedTemplate, null, battle.expansions);
   const scan = useScan(
     boardShape,
-    // A printed part shows whenever no tile covers it, so only a slot printed empty can be empty.
-    template.slots.map((printed) => [...new Set([...parts, printed])]),
+    saved.shipType,
+    savedTemplate.slots.map((printed) => [...new Set([...parts, printed, null])]),
+    (r, marks) => checkSpecies(r, marks, saved.species, saved.shipType, speciesAvailable(battle).map((s) => s.id)),
   );
   const draft = scan.stage?.at === 'review' ? scan.stage.draft : null;
-  const state = draft ? reduce(battle, { type: 'setSlots', ref: refG, slots: draft.slots }) : battle;
-  const bp = draft ? { ...saved, slots: draft.slots } : saved;
+  /** What accepting the draft does. A new species comes first, as it starts the side's blueprints over. */
+  const changes: Action[] = !draft
+    ? []
+    : [...(draft.species ? [{ type: 'setSpecies', side: refG.side, species: draft.species } as const] : []), { type: 'setSlots', ref: refG, slots: draft.slots }];
+  const state = changes.reduce(reduce, battle);
+  const bp = draft ? { ...saved, species: draft.species ?? saved.species, slots: draft.slots } : saved;
+  const template = requireTemplate(bp);
   const shape = BOARD[bp.shipType];
   const label = labelOf(bp.species, bp.shipType);
   const stats = computeStats(bp);
@@ -145,9 +152,11 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
       {draft && (
         <ScanReview
           draft={draft}
+          species={saved.species}
+          onSpecies={scan.setSpecies}
           onAccept={() => {
-            if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft);
-            dispatch({ type: 'setSlots', ref: refG, slots: draft.slots });
+            if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(saved.species, bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft);
+            changes.forEach(dispatch);
             setSel(null);
             scan.close();
           }}
@@ -167,7 +176,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
               photo={scan.stage.photo}
               start={scan.stage.corners}
               note={scan.stage.note}
-              onDone={(c) => scan.stage?.at === 'corners' && scan.confirmCorners(scan.stage.photo, c)}
+              onDone={(c) => scan.stage?.at === 'corners' && scan.confirmCorners(scan.stage.photo, c, scan.stage.snap)}
               onRetake={scan.start}
               onClose={scan.close}
             />

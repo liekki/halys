@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { templateFor } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { boardOf, cornersOf, cutSlot, homography } from '../src/scan/geometry';
-import { contrast, recognise, scores, type References } from '../src/scan/recognise';
+import { readSlots } from '../src/scan/read';
+import { contrast, scores, type References } from '../src/scan/recognise';
 import { readTiles } from '../src/scan/references';
 import { pickerOrder } from '../src/ui/board/parts';
 import { random, takePhoto, type Tiles } from './scanPhotos';
@@ -24,9 +25,9 @@ export function measure(tiles: Tiles, photos: number, seed: number) {
     const candidates = [...new Set([...pickerOrder(t, null, ALL_ON), ...t.slots, null])];
     const have = candidates.filter((c) => c !== null && tiles[c]);
     const parts = t.slots.map(() => (rnd() < 0.15 ? null : have[Math.floor(rnd() * have.length)]));
-    const shot = takePhoto(board, parts, tiles, rnd), h = homography(cornersOf(board), shot.corners)!;
+    const shot = takePhoto(board, parts, tiles, rnd);
     const t0 = performance.now();
-    const read = recognise(board.slots.map((s) => ({ slot: s.slot, image: cutSlot(shot.photo, h, s.x, s.y), candidates })), refs!);
+    const { readings: read, corners } = readSlots(shot.photo, board, shot.corners, t.slots.map(() => candidates), refs!, true), h = homography(cornersOf(board), corners)!;
     ms += performance.now() - t0;
     if (process.env.SCAN_DUMP)
       for (const s of board.slots) {

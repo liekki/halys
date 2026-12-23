@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { askForMotion } from '../../scan/camera';
 import { cornersOf, type Board, type Point, type Rgba } from '../../scan/geometry';
 import { loadTiles, type TilesFile } from '../../scan/references';
+import type { ShipType } from '../../data/types';
+import type { Marks } from '../../scan/marks';
+import type { SlotReading } from '../../scan/recognise';
 import type { ReadRequest, ReadResponse } from '../../scan/worker';
 
 export interface Draft {
@@ -11,8 +14,12 @@ export interface Draft {
   /** Slots the user should check; a slot leaves the list once tapped. */
   unsure: number[];
   runnerUp: (string | null)[];
+  /** Species whose board this could be, when it can't be the chosen one's. */
+  others: string[];
+  /** The species the user picked from those. */
+  species: string | null;
   /** What the scanner read, before the user changed or checked anything. */
-  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[] };
+  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[] };
   /** The photographed blueprint, straightened. */
   flat: Rgba;
 }
@@ -20,7 +27,7 @@ export interface Draft {
 export type Stage =
   | { at: 'camera'; motion: Promise<boolean> }
   | { at: 'reading' }
-  | { at: 'corners'; photo: Rgba; corners: Point[]; note: string }
+  | { at: 'corners'; photo: Rgba; corners: Point[]; note: string; snap?: boolean }
   | { at: 'review'; photo: Rgba; corners: Point[]; draft: Draft };
 
 /** Where to start the corners on a photo taken without the outline. */
@@ -29,7 +36,8 @@ function middleOf(photo: Rgba, b: Board): Point[] {
   return cornersOf(b).map(([x, y]) => [(photo.width - b.w * s) / 2 + x * s, (photo.height - b.h * s) / 2 + y * s]);
 }
 
-export function useScan(board: Board, candidates: (string | null)[][]) {
+/** `check` compares the readings with the chosen species' board (checkSpecies). */
+export function useScan(board: Board, shipType: ShipType, candidates: (string | null)[][], check: (r: SlotReading[], m: Marks) => { readings: SlotReading[]; others: string[] }) {
   const [tiles, setTiles] = useState<TilesFile | null>(null);
   const [stage, setStage] = useState<Stage | null>(null);
   const worker = useRef<Worker | null>(null);
@@ -45,9 +53,9 @@ export function useScan(board: Board, candidates: (string | null)[][]) {
     };
   }, []);
 
-  const read = (photo: Rgba, corners: Point[], first: boolean) => {
+  const read = (photo: Rgba, placed: Point[], first: boolean, snap: boolean) => {
     if (!tiles) return;
-    const id = ++lastId.current, failed = (why: string) => setStage({ at: 'corners', photo, corners, note: `Couldn’t read the photo: ${why}` });
+    const id = ++lastId.current, failed = (why: string) => setStage({ at: 'corners', photo, corners: placed, note: `Couldn’t read the photo: ${why}` });
     setStage({ at: 'reading' });
     const w = (worker.current ??= new Worker(new URL('../../scan/worker.ts', import.meta.url), { type: 'module' }));
     w.onerror = () => {
@@ -59,17 +67,18 @@ export function useScan(board: Board, candidates: (string | null)[][]) {
       const r = e.data;
       if (r.id !== lastId.current) return;
       if ('error' in r) return failed(r.error);
-      const unsure = r.readings.filter((x) => !x.sure).map((x) => x.slot);
+      const { corners, marks } = r, { readings, others } = check(r.readings, marks);
+      const unsure = readings.filter((x) => !x.sure).map((x) => x.slot);
       // Mostly guesses usually means the outline was off: fix that before checking parts.
-      if (first && unsure.length > r.readings.length / 2) return setStage({ at: 'corners', photo, corners, note: 'Hard to read. Drag the corners so the lines sit on the slot edges.' });
+      if (first && unsure.length > readings.length / 2 && !others.length) return setStage({ at: 'corners', photo, corners, note: 'Hard to read. Drag the corners so the lines sit on the slot edges.' });
       const slots: (string | null)[] = [], runnerUp: (string | null)[] = [];
-      for (const x of r.readings) {
+      for (const x of readings) {
         slots[x.slot] = x.part;
         runnerUp[x.slot] = x.runnerUp;
       }
-      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, read: { slots, unsure, runnerUp }, flat: r.flat } });
+      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed }, flat: r.flat } });
     };
-    w.postMessage({ id, tiles, photo, corners, board, candidates } satisfies ReadRequest);
+    w.postMessage({ id, tiles, photo, corners: placed, snap, board, shipType, candidates } satisfies ReadRequest);
   };
 
   const close = useCallback(() => {
@@ -87,10 +96,11 @@ export function useScan(board: Board, candidates: (string | null)[][]) {
     close,
     /** `corners` is null when the photo was taken without the outline. */
     photo: (photo: Rgba, corners: Point[] | null) =>
-      corners ? read(photo, corners, true) : setStage({ at: 'corners', photo, corners: middleOf(photo, board), note: 'Drag the corners so the lines sit on the slot edges.' }),
-    confirmCorners: (photo: Rgba, corners: Point[]) => read(photo, corners, false),
+      corners ? read(photo, corners, true, true) : setStage({ at: 'corners', photo, corners: middleOf(photo, board), snap: true, note: 'Drag the corners so the lines sit on the slot edges.' }),
+    confirmCorners: (photo: Rgba, corners: Point[], snap = false) => read(photo, corners, false, snap),
     adjust: () => setStage((s) => (s?.at === 'review' ? { at: 'corners', photo: s.photo, corners: s.corners, note: 'Drag the corners so the lines sit on the slot edges.' } : s)),
     seen: (slot: number) => inDraft((d) => ({ ...d, unsure: d.unsure.filter((x) => x !== slot) })),
+    setSpecies: (species: string | null) => inDraft((d) => ({ ...d, species })),
     setPart: (slot: number, part: string | null) => inDraft((d) => ({ ...d, slots: d.slots.map((p, i) => (i === slot ? part : p)) })),
   };
 }

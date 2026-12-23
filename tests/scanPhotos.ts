@@ -83,6 +83,11 @@ function drawBoard(board: Board, parts: (string | null)[], tiles: Tiles, rnd: ()
       const edge = Math.min(x, y, S - 1 - x, S - 1 - y) < 2, line = x % 16 === 0 || y % 16 === 0 || Math.abs(Math.hypot(x - 64, y - 64) - 45) < 1;
       data.set(edge ? [225, 232, 240, 255] : line ? [58, 92, 124, 255] : [44, 76, 108, 255], ((y0 + y) * width + x0 + x) * 4);
     }
+    // The real boards' second line, just outside the slots.
+    const O = Math.round(0.055 * S), inSlot = (x: number, y: number) => board.slots.some((o) => x >= (o.x + PAD) * S && x < (o.x + PAD + 1) * S && y >= (o.y + PAD) * S && y < (o.y + PAD + 1) * S);
+    for (let k = 0; k < S; k++)
+      for (const [x, y] of [[k, -O], [k, 1 - O], [k, S - 2 + O], [k, S - 1 + O], [-O, k], [1 - O, k], [S - 2 + O, k], [S - 1 + O, k]])
+        if (!inSlot(x0 + x, y0 + y)) data.set([225, 232, 240, 255], ((y0 + y) * width + x0 + x) * 4);
     const id = parts[s.slot], t = id && tiles[id];
     if (!t) return;
     const size = S * (0.95 + rnd() * 0.05), turn = (rnd() - 0.5) * 0.07, cx = x0 + S / 2 + (rnd() - 0.5) * 6, cy = y0 + S / 2 + (rnd() - 0.5) * 6;
