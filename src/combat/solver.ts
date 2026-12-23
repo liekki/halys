@@ -544,7 +544,8 @@ function evalRerollSlots(
 /** All orderings a side may choose for its groups that are tied on initiative. */
 export function tieOrders(groups: FlatGroup[], side: SideIdx, isNeutral: boolean): number[][] {
   const mine = groups.map((g, i) => ({ g, i })).filter((x) => x.g.side === side);
-  if (isNeutral) return [mine.map((x) => x.i)];
+  // Neutral ships don't choose: groups with the same initiative fire as listed.
+  if (isNeutral) return [mine.sort((a, b) => b.g.profile.initiative - a.g.profile.initiative).map((x) => x.i)];
   const byInit = new Map<number, number[]>();
   for (const x of mine) {
     const list = byInit.get(x.g.profile.initiative) ?? [];

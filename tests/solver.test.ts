@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { enumerateAssignments, neutralBest } from '../src/combat/assign';
+import { NEUTRALS } from '../src/data/neutrals';
+import { solveRepairBattle } from '../src/combat/repair';
+import { solveRiftBattle } from '../src/combat/rift';
 import { solveBattle } from '../src/combat/solver';
 import { TooLargeError, type Battle, type CombatProfile, type Side } from '../src/combat/types';
 import { mulberry32, simulate } from './montecarlo';
@@ -20,6 +23,19 @@ describe('closed-form duels', () => {
   it('higher initiative shoots first', () => {
     const r = solveBattle({ attacker: side([[ion({ initiative: 3 }), 1]]), defender: side([[ion({ initiative: 2 }), 1]]) });
     expect(r.attackerWin).toBeCloseTo(6 / 11, 14);
+  });
+
+  it('neutral ships fire by initiative, however they are listed', () => {
+    const group = (id: string, count: number): [CombatProfile, number] => [NEUTRALS.find((n) => n.id === id)!.profile, count];
+    const cruiser = ion({ label: 'Cruiser', size: 4, hull: 1, computer: 1, initiative: 2 });
+    const ancients = group('ancient_adv', 2);
+    const guardian = group('guardian', 1);
+    for (const solve of [solveBattle, solveRiftBattle, solveRepairBattle])
+      for (const groups of [[ancients, guardian], [guardian, ancients]]) {
+        const r = solve({ attacker: side([[cruiser, 4]]), defender: side(groups, { isNeutral: true }) });
+        expect(r.firingOrder).toEqual(['Defender: Guardian', 'Attacker: Cruiser', 'Defender: Ancient (advanced)']);
+        expect(r.attackerWin).toBeCloseTo(0.06148121711430834, 12);
+      }
   });
 
   it('asymmetric computers: closed form p1 / (1 - (1-p1)(1-p2))', () => {
