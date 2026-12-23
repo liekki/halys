@@ -35,6 +35,5 @@ it.skipIf(!existsSync(FILE)).each([['simulator art', simulatorTiles], ['rulebook
 
 it.skipIf(!existsSync(FILE))('knows no part that the app lacks, as the scanner could never name it', () => {
   const b = readFileSync(FILE), { names } = readModel(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer);
-  // Morph Shield repairs damage in combat, which the solver can't do yet.
-  expect(names.filter((n) => n !== 'empty' && !PART_BY_ID[n])).toEqual(['morph_shield']);
+  expect(names.filter((n) => n !== 'empty' && !PART_BY_ID[n])).toEqual([]);
 });

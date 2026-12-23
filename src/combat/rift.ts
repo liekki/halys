@@ -93,7 +93,7 @@ export function selfDamageOptions(targets: TargetGroup[], rift: boolean[], start
  * Fast path: single[ownIdx * stride + self] >= 0 is the unique resulting state integer.
  * Rare tie path (two distinct Rift groups of the exact same size): < 0 indexes `multi[-v - 1]`.
  */
-class SelfTable {
+export class SelfTable {
   readonly maxSelf: number;
   readonly stride: number;
   readonly single: Int32Array;
@@ -471,7 +471,7 @@ interface CompiledRollSet {
 }
 
 /** Shared compiled roll distributions & RiftArena plan cache (reused across tie-order solves). */
-class RiftTreeStore {
+export class RiftTreeStore {
   readonly arena = new RiftArena();
   private groups: FlatGroup[];
   private codecs: [SideCodec, SideCodec];
@@ -3890,7 +3890,7 @@ function multisetCount(count: number, numDamages: number): number {
 }
 
 /** Collect damage values a specific group on `side` can receive (enemy weapons + 1 if Rift self-damage). */
-function groupDamages(enemyDmg: number[], profile: CombatProfile): number[] {
+export function groupDamages(enemyDmg: number[], profile: CombatProfile): number[] {
   if (riftDice(profile) === 0) return enemyDmg;
   if (enemyDmg.includes(1)) return enemyDmg;
   return [1, ...enemyDmg].sort((a, b) => a - b);

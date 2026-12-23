@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { isShortOfEnergy, type BlueprintStats } from '../../blueprint/stats';
 import { DIE_COLOURS, DIE_DAMAGE, type CombatProfile } from '../../combat/types';
-import { Bolt, Chevron, DieFace, HullIcon, NoDrive } from './Icons';
+import { Bolt, Chevron, DieFace, HullIcon, NoDrive, RepairIcon } from './Icons';
 import { DIE_HEX, RIFT_HEX } from './parts';
 
 /** The smallest the totals shrink to before they wrap instead. */
@@ -74,6 +74,11 @@ export function Tally({ s, noDrive = false }: { s: BlueprintStats | CombatProfil
       {s.shield > 0 && (
         <span title="Shield">
           <span className="tcomp tshield">−{s.shield}</span>
+        </span>
+      )}
+      {!!s.repair && (
+        <span title={`Repair: removes ${s.repair} damage after each engagement round`}>
+          <RepairIcon />
         </span>
       )}
       {dice.length + rift > 0 && (

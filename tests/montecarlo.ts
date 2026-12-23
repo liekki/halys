@@ -68,6 +68,7 @@ function runOnce(battle: Battle, rng: () => number): boolean {
       if (!alive(0) || !alive(1)) break;
       fire(g.i, 'cannons');
     }
+    for (const x of ships) if (x.alive) x.dmg = Math.max(0, x.dmg - (x.p.repair ?? 0));
   }
   return alive(0) && !alive(1);
 }

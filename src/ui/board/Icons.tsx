@@ -33,6 +33,14 @@ export const HullIcon = () => (
   </svg>
 );
 
+/** Morph Shield's repair: a diagonal cross with a damage star cut out. */
+export const RepairIcon = () => (
+  <svg viewBox="0 0 100 100" className="repair">
+    <path d="M28 4 L50 26 L72 4 L96 28 L74 50 L96 72 L72 96 L50 74 L28 96 L4 72 L26 50 L4 28 Z" fill="#fff" />
+    <polygon points={starPoints(7, 19, 11)} fill="#14171c" />
+  </svg>
+);
+
 export const Chevron = () => (
   <svg viewBox="0 0 100 74">
     <path d="M50 0 L100 74 L65 74 L50 53 L35 74 L0 74 Z" fill="#fff" />

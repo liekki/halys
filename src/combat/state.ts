@@ -418,8 +418,9 @@ export function sideHitDamages(side: Side, kind: 'all' | 'cannons'): number[] {
   return [...seen].sort((a, b) => a - b);
 }
 
-/** All damage values in 0..hull reachable by summing elements of `hitDamages`. */
-export function reachableDamages(hull: number, hitDamages: number[]): number[] {
+/** All damage values in 0..hull reachable by summing elements of `hitDamages`, and by repairs in between. */
+export function reachableDamages(hull: number, hitDamages: number[], repair = 0): number[] {
+  if (repair > 0) return repairedDamages(hull, hitDamages, repair);
   const ok = new Uint8Array(hull + 1);
   ok[0] = 1;
   for (const d of hitDamages) {
@@ -430,6 +431,15 @@ export function reachableDamages(hull: number, hitDamages: number[]): number[] {
   const out: number[] = [];
   for (let v = 0; v <= hull; v++) if (ok[v]) out.push(v);
   return out;
+}
+
+function repairedDamages(hull: number, hitDamages: number[], repair: number): number[] {
+  const seen = new Set([0]);
+  for (const v of seen) {
+    seen.add(Math.max(0, v - repair));
+    for (const d of hitDamages) if (v + d <= hull) seen.add(v + d);
+  }
+  return [...seen].sort((a, b) => a - b);
 }
 
 /**
@@ -475,8 +485,9 @@ export function buildFlatGroup(
   profile: CombatProfile,
   count: number,
   enemyHitDamages: number[],
+  repair = 0,
 ): FlatGroup {
-  const allowed = enemyHitDamages.length === 0 ? null : reachableDamages(profile.hull, enemyHitDamages);
+  const allowed = enemyHitDamages.length === 0 ? null : reachableDamages(profile.hull, enemyHitDamages, repair);
   const multisets = buildMultisets(count, profile.hull, allowed);
   const M = multisets.length;
   const rank = new Map<string, number>();
@@ -833,6 +844,7 @@ export interface HitType {
 export class HitEngine {
   private codec: SideCodec;
   private neutral: boolean;
+  private keepDominated: boolean;
   private seenStamp: Int32Array;
   private stamp = 0;
   private scratch: Int32Array;
@@ -840,9 +852,14 @@ export class HitEngine {
   private compCache = new Map<string, { counts: number[]; p: number }[]>();
   private binomCache = new Map<number, Float64Array>();
 
-  constructor(codec: SideCodec, neutral: boolean) {
+  /**
+   * `keepDominated`: also offer choices that another choice outdoes in damage everywhere. Those can be the best
+   * against Rift weapons, whose damage to their own side must first destroy what it can.
+   */
+  constructor(codec: SideCodec, neutral: boolean, keepDominated = false) {
     this.codec = codec;
     this.neutral = neutral;
+    this.keepDominated = keepDominated;
     if (codec.hasFlatTables) {
       this.seenStamp = new Int32Array(codec.size);
       this.scratch = new Int32Array(codec.size);
@@ -996,6 +1013,8 @@ export class HitEngine {
       }
       return bestCount === len ? states : bestArr.slice(0, bestCount);
     }
+
+    if (this.keepDominated) return states;
 
     // Player shooter: Pareto dominance pruning (states is sorted ascending by HP,
     // so only an earlier state can dominate a later state).

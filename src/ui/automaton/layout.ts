@@ -100,11 +100,24 @@ function placeClusters({ states, transitions }: Automaton): Cluster[] {
     c.height = (c.members.length - 1) * TURN_GAP + 2 * (states[c.members[0]].ending ? R_END : R);
   }
 
-  // Column = longest path from the start. Damage never heals, so there are no cycles between clusters.
-  const waiting = clusters.map((c) => c.into.size);
+  // Column = longest path from the start. Repairs can lead back to earlier damage: arrows that close such a
+  // cycle don't count, and will point left.
+  const back = clusters.map(() => new Set<number>());
+  const progress = new Uint8Array(clusters.length); // 1: on the path being followed, 2: done
+  const follow = (i: number) => {
+    progress[i] = 1;
+    for (const j of clusters[i].outOf) {
+      if (progress[j] === 1) back[i].add(j);
+      else if (progress[j] === 0) follow(j);
+    }
+    progress[i] = 2;
+  };
+  follow(clusterOf[0]);
+  const waiting = clusters.map((c, i) => c.into.size - [...c.into].filter((k) => back[k].has(i)).length);
   const queue = clusters.flatMap((_, i) => (waiting[i] === 0 ? [i] : []));
   for (const i of queue)
     for (const j of clusters[i].outOf) {
+      if (back[i].has(j)) continue;
       clusters[j].column = Math.max(clusters[j].column, clusters[i].column + 1);
       if (--waiting[j] === 0) queue.push(j);
     }
@@ -181,6 +194,11 @@ export function layoutAutomaton(automaton: Automaton): Drawing {
       const bulge = dy > 0 ? 0 : 26 - dy * 0.12;
       c1 = [a.x - bulge, a.y + dy * 0.35];
       c2 = [a.x - bulge, b.y - dy * 0.35];
+    } else if (b.x < a.x) {
+      // Repairs: back to the left in an arc above, clear of the arrows that led here.
+      const lift = 50 + (a.x - b.x) * 0.2;
+      c1 = [a.x - 20, a.y - lift];
+      c2 = [b.x + 20, b.y - lift];
     } else {
       const dx = (b.x - a.x) * 0.4;
       const dy = (b.y - a.y) * 0.2;

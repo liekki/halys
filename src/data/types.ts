@@ -21,6 +21,8 @@ export interface ShipPart {
   /** Positive number: Gauss Shield = 1 (the tile prints "-1"). */
   shield: number;
   hull: number;
+  /** Damage the ship removes after each engagement round. */
+  repair?: number;
   initiative: number;
   drive: number;
   /** + produced, - consumed. */

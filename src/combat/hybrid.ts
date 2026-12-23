@@ -10,6 +10,7 @@
 //    exact optimal win probability V(s0, s1, r0, r1, j) as soon as fleets shrink within table caps.
 
 import { categoryProbabilities, compositions } from './dice';
+import { buildRepairEndgame, hasRepair } from './repair';
 import { buildRiftEndgameTable, hasRift, riftDice, type RiftEndgameTable } from './rift';
 import { buildEndgameTable, type EndgameTable, type SolveOptions } from './solver';
 import { hasDice, reachableDamages, sideHitDamages, type SideIdx } from './state';
@@ -26,6 +27,10 @@ import {
 const DEFAULT_MC_SAMPLES = 20_000;
 const ENDGAME_STATE_BUDGET = 400_000;
 const ENDGAME_RIFT_BUDGET = 35_000;
+/** Battles with repair can go on for very long, or for ever: after this many rounds one counts for the defender. */
+const REPAIR_MAX_ROUNDS = 200;
+/** The share of trials cut off that way that is let pass without widening the margin. */
+const CUT_OFF_ALLOWED = 0.001;
 const MAX_FIRST_STRATA = 128;
 const RIFT_FACE_PROBS = [2 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
 
@@ -65,11 +70,11 @@ function chooseEndgameCaps(battle: Battle, budget: number, isRift: boolean): [nu
   const dLens: [number[], number[]] = [
     battle.attacker.groups.map((g) => {
       const dm = groupDmg(dmgTo0, g.profile);
-      return dm.length === 0 ? 1 : reachableDamages(g.profile.hull, dm).length;
+      return dm.length === 0 ? 1 : reachableDamages(g.profile.hull, dm, g.profile.repair).length;
     }),
     battle.defender.groups.map((g) => {
       const dm = groupDmg(dmgTo1, g.profile);
-      return dm.length === 0 ? 1 : reachableDamages(g.profile.hull, dm).length;
+      return dm.length === 0 ? 1 : reachableDamages(g.profile.hull, dm, g.profile.repair).length;
     }),
   ];
   const nR = ((battle.attacker.rerolls ?? 0) + 1) * ((battle.defender.rerolls ?? 0) + 1);
@@ -479,6 +484,10 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     .map((x) => x.i);
 
   const battleHasRift = hasRift(battle);
+  const battleRepairs = hasRepair(battle);
+  const maxRounds = battleRepairs ? REPAIR_MAX_ROUNDS : 10_000;
+  const repairing = battleRepairs ? allGroups.filter((g) => (g.profile.repair ?? 0) > 0) : [];
+  let cutOff = 0;
   const missileOrder = order.filter((i) => hasDice(allGroups[i].profile.missiles));
   const engageOrder = order.filter((i) => hasCannon(allGroups[i].profile));
   const firingOrder = engageOrder.map(
@@ -506,7 +515,8 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   const budget = battleHasRift ? ENDGAME_RIFT_BUDGET : ENDGAME_STATE_BUDGET;
   const caps = chooseEndgameCaps(battle, budget, battleHasRift);
   if (caps) {
-    if (battleHasRift) riftEndgame = buildRiftEndgameTable(battle, caps, budget);
+    if (battleRepairs) ({ plain: endgame, rift: riftEndgame } = buildRepairEndgame(battle, caps, budget));
+    else if (battleHasRift) riftEndgame = buildRiftEndgameTable(battle, caps, budget);
     else endgame = buildEndgameTable(battle, caps, budget);
   }
   const exactStates = riftEndgame ? riftEndgame.states : endgame ? endgame.states : 0;
@@ -864,7 +874,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
     let rbDef = 0;
     let firstEngageShot = !firstIsMissile && firstOutcome !== undefined;
 
-    for (let round = 0; round < 10_000; round++) {
+    for (let round = 0; round < maxRounds; round++) {
       const roundHash = pairSeed ^ Math.imul(round + 1, 0x9e3779b1);
       for (let j = 0; j < engageOrder.length; j++) {
         const a0 = sideAlive(dmg0);
@@ -959,6 +969,10 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
         );
         firstEngageShot = false;
       }
+      for (const g of repairing) {
+        const ships = (g.side === 0 ? dmg0 : dmg1)[g.origIndex];
+        for (let i = 0; i < ships.length; i++) ships[i] = Math.max(0, ships[i] - g.profile.repair!);
+      }
     }
 
     const a0 = sideAlive(dmg0);
@@ -969,6 +983,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       return;
     }
     const attWon = a0 && !a1;
+    if (a0 && a1 && !hasRb) cutOff += stratumWeight;
     recordOutcome(attWon ? 0 : 1, attWon ? dmg0 : dmg1, stratumWeight);
     trialAtt = hasRb ? rbAtt : attWon ? 1 : 0;
     trialDef = hasRb ? rbDef : attWon ? 0 : 1;
@@ -1053,7 +1068,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   attackerWin = Math.min(1, Math.max(0, attackerWin));
   defenderWin = battleHasRift ? Math.min(1 - attackerWin, Math.max(0, defenderWin)) : 1 - attackerWin;
   const drawProb = Math.max(0, 1 - attackerWin - defenderWin);
-  const margin95 = 1.96 * Math.sqrt(totalVar);
+  const margin95 = 1.96 * Math.sqrt(totalVar) + (cutOff > CUT_OFF_ALLOWED ? cutOff : 0);
 
   // Conditionally scale survivor distributions to match the Rao-Blackwellized win probabilities.
   const outcomes: SurvivorOutcome[] = [];

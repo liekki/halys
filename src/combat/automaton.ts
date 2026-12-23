@@ -127,6 +127,10 @@ export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultO
     return endIds.get(e)!;
   };
 
+  /** Every living ship's damage after its repairs at the end of an engagement round. */
+  const repaired = (fleets: Fleets): Fleets =>
+    fleets.map((f, s) => f.map((ships, g) => ships.map((d) => Math.max(0, d - (sides[s].groups[g].profile.repair ?? 0))))) as Fleets;
+
   /** The state after `fleets` stand as they do and the turn passes to position `from` or the next that can fire. */
   const arrive = (fleets: Fleets, from: number): number => {
     const [a, d] = fleets.map((f) => f.some((g) => g.length > 0));
@@ -139,6 +143,7 @@ export function buildAutomaton(battle: Battle, order: ActivationOrder = defaultO
       turn = firstCannon;
       while (turn < turns.length && !canFire(turn)) turn++;
       if (turn === turns.length) return end('defender'); // nobody left can shoot
+      fleets = repaired(fleets);
     }
     const damage = fleets.map(keyOf).join('|');
     const key = turn + '#' + damage;

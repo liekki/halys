@@ -6,6 +6,7 @@ const UNV = 'unverified';
 const RIFT = 'Rift Cannon rules pamphlet (resources/expansions/Eclipse2_RC_rules_web.pdf)';
 /** Photos of the printed tiles (Luminary's part images, resources/reference/luminary/src/assets/ship-parts). */
 const TILE = 'Tile photo';
+const REMNANTS = 'Remnants for Worlds Afar rules, Extra Discoveries (resources/expansions/Eclipse_2nd_Dawn_-_Remnants_for_Worlds_Afar_rules.pdf)';
 
 type PartInput = Partial<Omit<ShipPart, 'id' | 'name'>> & { id: string; name: string };
 
@@ -79,11 +80,12 @@ export const PARTS: ShipPart[] = [
   part({ id: 'axion_computer', name: 'Axion Computer', discovery: true, computer: 2, initiative: 1, source: TILE }),
   part({ id: 'flux_shield', name: 'Flux Shield', discovery: true, shield: 3, initiative: 1, energy: -2, source: TILE }),
   part({ id: 'inversion_shield', name: 'Inversion Shield', discovery: true, shield: 2, energy: 2, source: TILE }),
+  part({ id: 'morph_shield', name: 'Morph Shield', discovery: true, shield: 1, initiative: 1, repair: 1, source: REMNANTS }),
   part({ id: 'shard_hull', name: 'Shard Hull', discovery: true, hull: 3, source: TILE }),
   part({ id: 'conformal_drive', name: 'Conformal Drive', discovery: true, drive: 4, initiative: 2, energy: -2, isDrive: true, source: TILE }),
   part({ id: 'nonlinear_drive', name: 'Nonlinear Drive', discovery: true, drive: 2, energy: 2, isDrive: true, source: TILE }),
-  // Not in the rulebook's list. Moves to any neighbouring sector, wormholes or not; in combat only its energy counts.
-  part({ id: 'jump_drive', name: 'Jump Drive', discovery: true, drive: 1, jump: true, energy: -2, isDrive: true, source: TILE }),
+  // Moves to any neighbouring sector, wormholes or not; in combat only its energy counts.
+  part({ id: 'jump_drive', name: 'Jump Drive', discovery: true, drive: 1, jump: true, energy: -2, isDrive: true, source: REMNANTS }),
   part({ id: 'hypergrid_source', name: 'Hypergrid Source', discovery: true, energy: 11, source: TILE }),
   // The Exiles' Orbital comes with its own Ion Turret, which (unlike the discovery tile) uses energy.
   part({ id: 'ion_turret_exile', name: 'Ion Turret', expansion: 'outcasts', dice: cannon('yellow', 2), energy: -1, source: 'Outcasts p. 1 (Exiles Orbital blueprint); tile photo' }),

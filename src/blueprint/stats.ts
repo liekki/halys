@@ -9,6 +9,8 @@ export interface BlueprintStats {
   computer: number;
   shield: number;
   hull: number;
+  /** Damage removed after each engagement round. */
+  repair: number;
   movement: number;
   energyProduced: number;
   energyUsed: number;
@@ -36,6 +38,7 @@ export function computeStats(bp: Blueprint): BlueprintStats {
     computer: template.base.computer ?? 0,
     shield: 0,
     hull: template.base.hull ?? 0,
+    repair: 0,
     movement: 0,
     energyProduced: template.base.energy ?? 0,
     energyUsed: 0,
@@ -48,6 +51,7 @@ export function computeStats(bp: Blueprint): BlueprintStats {
     s.computer += p.computer;
     s.shield += p.shield;
     s.hull += p.hull;
+    s.repair = Math.max(s.repair, p.repair ?? 0); // one Damage Cube per ship, however many parts
     s.movement += p.drive;
     if (p.energy > 0) s.energyProduced += p.energy;
     else s.energyUsed -= p.energy;
@@ -100,6 +104,7 @@ export function toProfile(bp: Blueprint): CombatProfile {
     cannons: s.cannons,
     missiles: s.missiles,
     ...(s.rift ? { rift: s.rift } : {}),
+    ...(s.repair ? { repair: s.repair } : {}),
   };
 }
 

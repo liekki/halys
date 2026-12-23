@@ -21,6 +21,8 @@ export interface CombatProfile {
   missiles: DiceCounts;
   /** Rift dice per ship (Rift Cannon expansion): fired with the cannons, ignoring computers and shields. */
   rift?: number;
+  /** Damage each living ship removes after every engagement round (Morph Shield). */
+  repair?: number;
 }
 
 export interface Group {

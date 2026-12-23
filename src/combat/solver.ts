@@ -45,6 +45,7 @@ import {
 import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type Side, type SurvivorOutcome } from './types';
 import { solveHybrid } from './hybrid';
 import { hasRift, solveRiftBattle } from './rift';
+import { hasRepair, solveRepairBattle } from './repair';
 
 export const DEFAULT_STATE_LIMIT = 24_000_000;
 /** Use dense Float64Arrays when the engagement value table fits in this many slots. */
@@ -198,10 +199,10 @@ export function buildEndgameTable(
 }
 
 export function solveBattle(battle: Battle, opts: SolveOptions = {}): BattleResult {
-  // Rift self-damage changes both sides at once; those battles have their own exact solver.
-  if (hasRift(battle)) {
+  // Repair and Rift self-damage each break an assumption of the main solver, so they have their own.
+  if (hasRepair(battle) || hasRift(battle)) {
     try {
-      return solveRiftBattle(battle, {
+      return (hasRepair(battle) ? solveRepairBattle : solveRiftBattle)(battle, {
         stateLimit: opts.stateLimit,
         onProgress: opts.onProgress,
         oddsOnly: opts.oddsOnly,
@@ -223,7 +224,7 @@ export function solveBattle(battle: Battle, opts: SolveOptions = {}): BattleResu
   }
 }
 
-function multisetCount(count: number, numDamages: number): number {
+export function multisetCount(count: number, numDamages: number): number {
   // Number of multisets of size 0..count from numDamages distinct damage values = C(count + numDamages, numDamages)
   const n = count + numDamages;
   const k = Math.min(count, numDamages);
@@ -342,7 +343,7 @@ function solveBattleExact(battle: Battle, opts: SolveOptions = {}): BattleResult
 }
 
 /** Shared activation tree cache (reused across tie-order solves of the same battle). */
-class TreeStore {
+export class TreeStore {
   readonly arena = new FastTreeArena();
   private groups: FlatGroup[];
   private codecs: [SideCodec, SideCodec];
@@ -541,7 +542,7 @@ function evalRerollSlots(
 }
 
 /** All orderings a side may choose for its groups that are tied on initiative. */
-function tieOrders(groups: FlatGroup[], side: SideIdx, isNeutral: boolean): number[][] {
+export function tieOrders(groups: FlatGroup[], side: SideIdx, isNeutral: boolean): number[][] {
   const mine = groups.map((g, i) => ({ g, i })).filter((x) => x.g.side === side);
   if (isNeutral) return [mine.map((x) => x.i)];
   const byInit = new Map<number, number[]>();
@@ -564,7 +565,7 @@ function permutations<T>(xs: T[]): T[][] {
 }
 
 /** Merge both sides' orders by initiative; ties between sides go to the defender. */
-function firingOrder(groups: FlatGroup[], aOrder: number[], dOrder: number[]): number[] {
+export function firingOrder(groups: FlatGroup[], aOrder: number[], dOrder: number[]): number[] {
   const out: number[] = [];
   let i = 0;
   let j = 0;

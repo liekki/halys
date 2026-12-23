@@ -171,6 +171,7 @@ button, input, select { font: inherit; color: inherit; }
 .mis .rocket { display: block; width: calc(var(--u) * .22); height: auto; }
 .mis .row { display: flex; gap: calc(var(--u) * .05); }
 .ico svg.jump { height: 1.25em; }
+.ico svg.repair { height: .95em; }
 .ico .num { display: flex; align-items: center; gap: calc(var(--u) * .04); }
 .ico .num svg { height: .78em; width: auto; display: block; }
 .comp { width: calc(var(--u) * .36); height: calc(var(--u) * .36); border-radius: calc(var(--u) * .07); background: #fff; color: #111; display: grid; place-items: center; font-size: calc(var(--u) * .24); }

@@ -2,7 +2,7 @@
 // computer, shield, drive, source), energy corner, and the rare / discovery marks.
 import { PART_BY_ID } from '../../data/parts';
 import type { ShipPart } from '../../data/types';
-import { Bolt, Chevron, Die, Hex, HullIcon, JumpIcon, Rocket, TabEdge } from './Icons';
+import { Bolt, Chevron, Die, Hex, HullIcon, JumpIcon, RepairIcon, Rocket, TabEdge } from './Icons';
 import { diceOf, isSource, kindOf } from './parts';
 
 /** A part by id, or a given part object (neutral ships' tiles aren't in the part list). */
@@ -45,6 +45,7 @@ export function PartTile({ id, part }: { id?: string | null; part?: ShipPart }) 
         )}
         {p.computer > 0 && <div className={'comp' + (p.hull ? ' small' : '')}>+{p.computer}</div>}
         {p.shield > 0 && <div className="comp shield">−{p.shield}</div>}
+        {p.repair && <RepairIcon />}
         {p.jump && <JumpIcon />}
         {p.isDrive && !p.jump && (
           <span className="num">
