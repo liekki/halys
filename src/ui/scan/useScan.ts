@@ -11,6 +11,8 @@ export interface Draft {
   /** Slots the user should check; a slot leaves the list once tapped. */
   unsure: number[];
   runnerUp: (string | null)[];
+  /** What the scanner read, before the user changed or checked anything. */
+  read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[] };
   /** The photographed blueprint, straightened. */
   flat: Rgba;
 }
@@ -65,7 +67,7 @@ export function useScan(board: Board, candidates: (string | null)[][]) {
         slots[x.slot] = x.part;
         runnerUp[x.slot] = x.runnerUp;
       }
-      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, flat: r.flat } });
+      setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, read: { slots, unsure, runnerUp }, flat: r.flat } });
     };
     w.postMessage({ id, tiles, photo, corners, board, candidates } satisfies ReadRequest);
   };

@@ -17,6 +17,7 @@ import { boardOf } from '../scan/geometry';
 import { PartPicker } from './PartPicker';
 import { CameraView } from './scan/CameraView';
 import { CornerEditor } from './scan/CornerEditor';
+import { saveScan } from './scan/saveScan';
 import { ScanReview } from './scan/ScanReview';
 import { useScan } from './scan/useScan';
 
@@ -144,6 +145,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         <ScanReview
           draft={draft}
           onAccept={() => {
+            if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft);
             dispatch({ type: 'setSlots', ref: refG, slots: draft.slots });
             setSel(null);
             scan.close();

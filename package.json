@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:phone": "vite --config scripts/phone.config.ts",
     "build": "tsc -b && vite build && node scripts/check-dist.mjs",
     "lint": "oxlint",
     "preview": "vite preview",

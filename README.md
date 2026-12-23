@@ -72,6 +72,9 @@ The button is hidden unless `npm run tiles` was run before the build. That needs
 the camera over HTTPS. In a git worktree, pass the resources folder:
 `npm run tiles -- <path>/resources/reference` and `SAROS_RESOURCES=<path>/resources npm test`.
 
+`npm run dev:phone` serves the app over HTTPS on the local network, to try the scanner on a phone. Each
+accepted scan is saved to `resources/scans/` (or `SCANS_DIR`) with what was read and what was accepted.
+
 ## License
 
 The code is under the [MIT License](LICENSE). This is an unofficial fan project, not affiliated with
