@@ -3,7 +3,7 @@ import { buildAutomaton, type Automaton } from '../src/combat/automaton';
 import { solveBattle } from '../src/combat/solver';
 import type { Battle, CombatProfile, Side } from '../src/combat/types';
 import { NEUTRALS } from '../src/data/neutrals';
-import { defaultBattle } from '../src/state/battle';
+import { defaultBattle, playerSide } from '../src/state/battle';
 import { toBattle } from '../src/state/toBattle';
 import { describeStates } from '../src/ui/automaton/describe';
 import { layoutAutomaton } from '../src/ui/automaton/layout';
@@ -134,7 +134,9 @@ describe('the fight as a state machine', () => {
   });
 
   it('says in words what each state means', () => {
-    const { battle, attackerLabels, defenderLabels } = start;
+    const terran = toBattle({ ...defaultBattle(), attacker: playerSide('terran', { interceptor: 2, cruiser: 1 }), defender: { kind: 'neutral', groups: [{ neutralId: 'ancient', count: 2 }] } });
+    if (typeof terran === 'string') throw new Error(terran);
+    const { battle, attackerLabels, defenderLabels } = terran;
     const a = build(battle);
     const notes = describeStates(a, battle, [attackerLabels, defenderLabels]);
     const about = (damage: string, turn: number) => notes[a.states.findIndex((s) => s.damage === damage && s.turn === turn)];
