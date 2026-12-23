@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
-import { Plus } from '../ui/board/Icons';
+import { NoPower, Plus } from '../ui/board/Icons';
 import type { Look } from './looks';
 import type { View } from './camera';
 import { Stage, type FleetSpec, type StageLayout } from './stage';
@@ -58,7 +58,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
   const specs = useMemo(() => {
     const spec = (f: FleetProps): FleetSpec => ({
       look: f.look,
-      groups: f.groups.map((g) => ({ key: keyOf(g.ref), model: g.model, count: g.count })),
+      groups: f.groups.map((g) => ({ key: keyOf(g.ref), model: g.model, count: g.count, powered: g.powered })),
     });
     return { a: spec(attacker), d: spec(defender) };
   }, [attacker, defender]);
@@ -158,9 +158,10 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
             return (
               <div key={side} className="flat-side" style={{ '--c': f.look.glow } as React.CSSProperties}>
                 {f.groups.map((g) => (
-                  <button key={g.ref.key} className={'flat-group' + (sameRef(g.ref, selected) ? ' sel' : '')} onClick={() => onSelect(sameRef(g.ref, selected) ? null : g.ref)}>
+                  <button key={g.ref.key} className={'flat-group' + (sameRef(g.ref, selected) ? ' sel' : '') + (g.powered ? '' : ' unpowered')} onClick={() => onSelect(sameRef(g.ref, selected) ? null : g.ref)}>
                     <b>{g.count}×</b>
                     {g.label.replace(/^\d+× /, '')}
+                    {!g.powered && <PowerMark />}
                   </button>
                 ))}
                 <button className="fbtn flat" aria-label="Add ships" onClick={() => onAdd(side)}>
@@ -203,6 +204,14 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, chi
           const look = g.ref.side === 'attacker' ? attacker.look : defender.look;
           return <Label key={k} g={g} box={box} W={W} color={look.glow} hot={k === hover && k !== selKey} />;
         })}
+      {layout &&
+        groups.map((g) => {
+          const box = !g.powered && g.count > 0 && layout.groups.find((x) => x.key === keyOf(g.ref))?.box;
+          if (!box) return null;
+          // At the end of the row the label doesn't use, clear of the rows ahead and behind.
+          const x = g.ref.side === 'attacker' ? box.x0 - MARK_GAP : box.x1 + MARK_GAP;
+          return <PowerMark key={keyOf(g.ref)} style={{ left: Math.max(MARK_GAP, Math.min(W - MARK_GAP, x)), top: (box.y0 + box.y1) / 2 }} />;
+        })}
       {layout && (
         <>
           <AddButton side="attacker" style={{ left: columnEdge(W) + BTN_EDGE, top: H - UNDER - BTN_BOTTOM - BTN }} onAdd={onAdd} />
@@ -231,12 +240,22 @@ function Label({ g, box, W, color, hot }: { g: GroupInfo; box: { x0: number; x1:
   return (
     <div ref={el} className={`label ${g.ref.side}` + (hot ? ' hot' : '')} style={{ '--c': color } as React.CSSProperties}>
       {g.name}
+      {!g.powered && ', no power'}
     </div>
   );
 }
 
+/** Marks a group as unpowered. */
+const PowerMark = ({ style }: { style?: React.CSSProperties }) => (
+  <span className="no-power" style={style} role="img" aria-label="No power">
+    <NoPower />
+  </span>
+);
+
 /** Space between a group's ships and its label's line: clears the hover outline. */
 const LABEL_GAP = 8;
+/** From a group's ships to the middle of its no-power mark. */
+const MARK_GAP = 20;
 
 /** The fleet's + button, in a fixed corner behind it: lower left for the lower fleet, upper right for the upper. */
 function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {

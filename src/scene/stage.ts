@@ -11,7 +11,8 @@ import { hull, inside, silhouettePath, type Zone } from './outline';
 
 export interface FleetSpec {
   look: Look;
-  groups: { key: string; model: string; count: number }[];
+  /** Unpowered ships are drawn dark and adrift, without exhaust. */
+  groups: { key: string; model: string; count: number; powered: boolean }[];
 }
 
 export interface Box {
@@ -40,6 +41,9 @@ interface BuiltSquad {
   key: string;
   zone: Zone;
 }
+
+/** What an unpowered hull's colour fades towards, and how far: an ash grey, as a dark blue hull would vanish against the sector. */
+const COLD = new THREE.Color('#3b3d42'), COLDNESS = 0.8;
 
 /** Milliseconds between frames of the slow background motion. */
 const TICK = 80;
@@ -129,7 +133,13 @@ export class Stage {
         const len = proto.meta.len;
         const squad = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({ color: side.color, roughness: 0.5, metalness: 0.35, side: THREE.DoubleSide });
-        for (const s of pg.ships) {
+        if (!g.powered) {
+          mat.color.lerp(COLD, COLDNESS);
+          mat.roughness = 0.95;
+          mat.metalness = 0;
+        }
+        const drift = rng(seed + 7); // its own sequence, so the other groups' ships stay as they are
+        for (const [i, s] of pg.ships.entries()) {
           const ship = proto.holder.clone(true);
           ship.traverse((o) => {
             if (!(o instanceof THREE.Mesh)) return;
@@ -142,7 +152,14 @@ export class Stage {
           // A slight random heading keeps a fleet from looking stamped; on a still, symmetrical base it looks crooked.
           const heading = jit() * 0.06;
           if (!proto.meta.still) ship.rotateY(heading);
+          if (!g.powered) {
+            // Adrift: neighbours list to opposite sides, each by its own amount. Bases only lean.
+            const way = i % 2 ? -1 : 1, k = proto.meta.still ? 0.35 : 1;
+            ship.rotateY(-way * k * (0.2 + Math.abs(drift()) * 0.15));
+            ship.rotateX(way * k * (0.4 + Math.abs(drift()) * 0.25));
+          }
           squad.add(ship);
+          if (!g.powered) continue;
           // Exhaust: a small hot core and a tapered plume per nozzle.
           for (const n of proto.nozzles) {
             const at = n.clone().add(pos);

@@ -1,7 +1,7 @@
 // The selected group's blueprint, rebuilt after the player board: header with cost, name, class and
 // ship count; the board with its part tiles; built-in extras and outside parts; the ship's totals.
 import { useCallback, useLayoutEffect, useState, type Dispatch } from 'react';
-import { computeStats, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
+import { computeStats, isShortOfEnergy, lacksEnergyFor, partsOf, requireTemplate } from '../blueprint/stats';
 import { BOARD, labelOf, layoutFor } from '../data/boardLayout';
 import { PART_BY_ID } from '../data/parts';
 import { SHIP_TYPE_NAMES, type Blueprint } from '../data/types';
@@ -156,6 +156,11 @@ export function BlueprintPanel({ state, refG, bp, dispatch }: { state: BattleSta
         </div>
       </div>
       <div className="bp-foot">
+        {isShortOfEnergy(stats) && (
+          <span className="bp-unpowered" role="status">
+            No power: sits out the battle
+          </span>
+        )}
         <div className="strip">
           {strip.map((s) => (
             <span key={s.k} className="badge static" title="Built into the blueprint">

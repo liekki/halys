@@ -24,6 +24,9 @@ button, input, select { font: inherit; color: inherit; }
 .label.hot { opacity: 1; }
 .label::before { content: ''; width: 18px; height: 1px; background: var(--c); opacity: .7; }
 .label.defender { flex-direction: row-reverse; }
+/* On a group whose ships have no power. */
+.no-power { position: absolute; z-index: 2; transform: translate(-50%, -50%); pointer-events: none; display: grid; place-items: center; width: 24px; height: 24px; box-sizing: border-box; border: 1.5px solid #ff7a6b; border-radius: 5px; background: #1a0d10e6; color: #ff7a6b; }
+.no-power svg { width: 18px; height: 18px; }
 .marks { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible; }
 /* Still contours: a faint line in the fleet's colour (--c) on hover; the selected slot's yellow when selected. */
 .marks path { fill: none; stroke-linejoin: round; animation: fade .15s ease-out; }
@@ -56,6 +59,7 @@ button, input, select { font: inherit; color: inherit; }
 .flat-group { display: flex; align-items: center; gap: 5px; cursor: pointer; padding: 6px 12px 6px 6px; border-radius: 999px; font: 600 13px/1 'Oxanium', system-ui; letter-spacing: .04em; color: #eef3fb;
   background: linear-gradient(#0e1522e6, #080c14e6); border: 1px solid color-mix(in srgb, var(--c) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--c) 35%, transparent); }
 .flat-group b { font: 700 11px/1 'Saira Extra Condensed', system-ui; color: #04070d; background: var(--c); border-radius: 999px; padding: 2px 6px 1px; }
+.flat-group.unpowered { color: #eef3fb99; } .flat-group.unpowered b { opacity: .5; } .flat-group .no-power { position: static; transform: none; margin: -4px -6px -4px 2px; }
 .flat-group.sel { outline: 2px solid #ffd34d; outline-offset: 3px; }
 
 /* ---------- odds bar ---------- */
@@ -214,6 +218,7 @@ button, input, select { font: inherit; color: inherit; }
 .tally .tcomp { min-width: 1.34em; height: 1.34em; padding: 0 .13em; box-sizing: border-box; border-radius: .27em; background: #fff; color: #111; display: grid; place-items: center; font-size: .68em; }
 .tally .tshield { background: #14171c; color: #fff; border: 1.5px solid #fff; }
 .tally .bad { color: #ff7a6b; } .tally .bad svg path, .tally .bad svg polygon { fill: #ff7a6b; stroke: #ff7a6b; }
+.bp-unpowered { position: absolute; left: 0; right: 0; bottom: calc(100% - 4px); text-align: center; pointer-events: none; color: #ff7a6b; font: 600 11px/1 'Oxanium', system-ui; letter-spacing: .02em; }
 .tally .nodrive svg { height: 1em; }
 @media (max-width: 480px) { .bp-foot { gap: 10px; } .tally { column-gap: .4em; } }
 

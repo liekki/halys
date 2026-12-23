@@ -1,5 +1,5 @@
 // BattleState -> the solver's input, plus what the UI shows for each group.
-import { toProfile } from '../blueprint/stats';
+import { computeStats, isShortOfEnergy, toProfile } from '../blueprint/stats';
 import type { Battle, CombatProfile, Side } from '../combat/types';
 import { NEUTRALS } from '../data/neutrals';
 import { SHIP_TYPE_NAMES } from '../data/types';
@@ -16,6 +16,8 @@ export interface GroupInfo {
   model: string;
   profile: CombatProfile;
   neutral: boolean;
+  /** False when its parts use more energy than it makes: it stays on the field but sits out the battle. */
+  powered: boolean;
 }
 
 /** The model to show for a group: its key is a ship type, or a neutral's id when `species` is null. */
@@ -45,6 +47,7 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
         model: modelOf(sd.species, bp.shipType),
         profile: toProfile(bp),
         neutral: false,
+        powered: !isShortOfEnergy(computeStats(bp)),
       };
     }
     const n = NEUTRALS.find((x) => x.id === ref.key)!;
@@ -56,6 +59,7 @@ export function groupInfos(s: BattleState, side: SideId): GroupInfo[] {
       model: modelOf(null, n.id),
       profile: n.profile,
       neutral: true,
+      powered: true,
     };
   });
 }
@@ -70,9 +74,11 @@ export interface BuiltBattle {
   defenderModels: string[];
 }
 
-function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]; models: string[] } {
+/** The side's ships that can fight. `present`: whether it has any ships at all, powered or not. */
+function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]; models: string[]; present: boolean } {
   const sd = sideOf(s, side);
-  const groups = groupInfos(s, side).filter((g) => g.count > 0);
+  const ships = groupInfos(s, side).filter((g) => g.count > 0);
+  const groups = ships.filter((g) => g.powered);
   const player = sd.kind === 'player';
   return {
     side: {
@@ -83,6 +89,7 @@ function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]
     },
     labels: groups.map((g) => g.name),
     models: groups.map((g) => g.model),
+    present: ships.length > 0,
   };
 }
 
@@ -90,6 +97,7 @@ function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]
 export function toBattle(s: BattleState): BuiltBattle | string {
   const a = buildSide(s, 'attacker');
   const d = buildSide(s, 'defender');
-  if (a.side.groups.length === 0 || d.side.groups.length === 0) return 'Add ships to both sides';
+  if (!a.present || !d.present) return 'Add ships to both sides';
+  if (a.side.groups.length === 0 || d.side.groups.length === 0) return 'No powered ships';
   return { battle: { attacker: a.side, defender: d.side }, attackerLabels: a.labels, defenderLabels: d.labels, attackerModels: a.models, defenderModels: d.models };
 }
