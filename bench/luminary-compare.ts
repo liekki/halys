@@ -21,7 +21,7 @@ const weapons = (d: DiceCounts) =>
   Object.fromEntries(Object.entries(d).filter(([, n]) => n > 0).map(([c, n]) => [WEAPON[c as DieColour], n]));
 const toConfig = (p: CombatProfile): ShipConfig => ({
   hull: p.hull, computers: p.computer, shields: p.shield, initiative: p.initiative,
-  cannons: weapons(p.cannons), missiles: weapons(p.missiles), rift: p.rift ?? 0,
+  cannons: weapons(p.cannons), missiles: weapons(p.missiles), rift: p.rift ?? 0, heal: p.repair ?? 0,
 });
 const toShips = (gs: Grp[]) => gs.flatMap((g) => Array.from({ length: g.count }, () => new Ship(g.type, toConfig(g.profile))));
 
@@ -40,6 +40,11 @@ const withRift = (p: CombatProfile, rift: number): CombatProfile => ({ ...p, rif
 const riftCru = withRift(ship({ label: 'RCru', initiative: 2, hull: 1, size: 4 }), 1);
 const riftInt = withRift(ship({ label: 'RInt', initiative: 3, size: 2 }), 1);
 const riftDre = withRift(ship({ label: 'RDre', cannons: { yellow: 2 }, initiative: 1, hull: 2, size: 5 }), 1);
+
+// Morph Shield: 1 shield, 1 initiative and 1 repair.
+const morph = (p: CombatProfile): CombatProfile => ({ ...p, shield: p.shield + 1, initiative: p.initiative + 1, repair: 1 });
+const cru3 = ship({ label: 'Cru3', cannons: { orange: 1 }, computer: 1, initiative: 2, hull: 3, size: 4 });
+const dre5 = ship({ label: 'Dre5', cannons: { yellow: 2 }, computer: 1, initiative: 0, hull: 5, size: 5 });
 
 const g = (profile: CombatProfile, count: number, type: ShipType): Grp => ({ profile, count, type });
 const mirror = (name: string, gs: Grp[]): Scenario => ({ name, attacker: gs, defender: gs });
@@ -62,6 +67,13 @@ const scenarios: Scenario[] = [
   mirror('2 rift cru mirror', [g(riftCru, 2, C)]),
   { name: 'rift+ion dre vs 2 cru', attacker: [g(riftDre, 1, D)], defender: [g(cruC, 2, C)] },
   { name: '4 rift int vs 2 ancients (NPC)', attacker: [g(riftInt, 4, I)], defender: [g(ancient, 2, ShipType.Ancient)], neutralDefender: true },
+  // Repair (Morph Shield).
+  { name: 'repair: 1 cru vs 1 cru', attacker: [g(morph(cru3), 1, C)], defender: [g(cru3, 1, C)] },
+  { name: 'repair: 2 cru vs 2 ancients (NPC)', attacker: [g(morph(cruC), 2, C)], defender: [g(ancient, 2, ShipType.Ancient)], neutralDefender: true },
+  { name: 'repair: 2 cru + 1 dre vs 2 cru + 1 dre', attacker: [g(cru3, 2, C), g(dre5, 1, D)], defender: [g(morph(cru3), 2, C), g(dreC, 1, D)] },
+  { name: 'repair: 2 int + missile cru vs 2 dre', attacker: [g(int, 2, I), g(morph(missileCru), 1, C)], defender: [g(dre5, 2, D)] },
+  { name: 'repair: both sides', attacker: [g(morph(cru3), 2, C)], defender: [g(morph(dre5), 1, D), g(int, 1, I)] },
+  { name: 'repair: rift cru vs 1 cru', attacker: [g(morph(withRift(cru3, 1)), 1, C)], defender: [g(cru3, 1, C)] },
   { name: '3 int + 2 rift cru vs 2 cru + 1 dre', attacker: [g(int, 3, I), g(riftCru, 2, C)], defender: [g(cruC, 2, C), g(dreC, 1, D)] },
 ];
 
