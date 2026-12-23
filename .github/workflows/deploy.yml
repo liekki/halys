@@ -1,4 +1,4 @@
-# Every push to main is linted, tested and then pushed on to the Dokku app `saros`.
+# Every push to main goes through the checks in checks.yml and is then pushed on to the Dokku app `saros`.
 # DOKKU_SSH_KEY is a key added on the server with `dokku ssh-keys:add`.
 # DOKKU_HOST is the server's host:port, and DOKKU_KNOWN_HOSTS its known_hosts line.
 name: Deploy
@@ -16,23 +16,19 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/checks.yml # gets no secrets
+
   deploy:
+    needs: checks
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # Dokku refuses pushes from a shallow clone
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
 
       - name: Push to Dokku
         env:
