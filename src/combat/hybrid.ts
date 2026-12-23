@@ -27,6 +27,9 @@ import {
 const DEFAULT_MC_SAMPLES = 20_000;
 const ENDGAME_STATE_BUDGET = 400_000;
 const ENDGAME_RIFT_BUDGET = 35_000;
+const ENDGAME_RIFT_SMALLEST = 500;
+/** The most work for one of these tables with Rift weapons (see Work): about half a second on an M1 Pro. */
+const ENDGAME_RIFT_WORK = 5e8;
 /** Battles with repair can go on for very long, or for ever: after this many rounds one counts for the defender. */
 const REPAIR_MAX_ROUNDS = 200;
 /** The share of trials cut off that way that is let pass without widening the margin. */
@@ -511,11 +514,18 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   let endgame: EndgameTable | null = null;
   let riftEndgame: RiftEndgameTable | null = null;
   const budget = battleHasRift ? ENDGAME_RIFT_BUDGET : ENDGAME_STATE_BUDGET;
-  const caps = chooseEndgameCaps(battle, budget, battleHasRift);
-  if (caps) {
-    if (battleRepairs) ({ plain: endgame, rift: riftEndgame } = buildRepairEndgame(battle, caps, budget));
-    else if (battleHasRift) riftEndgame = buildRiftEndgameTable(battle, caps, budget);
-    else endgame = buildEndgameTable(battle, caps, budget);
+  if (battleHasRift) {
+    // How long a table takes can't be told from its size: one that takes too much work makes way for a smaller one.
+    for (let size = budget; !riftEndgame && size >= ENDGAME_RIFT_SMALLEST; size /= 8) {
+      const caps = chooseEndgameCaps(battle, size, true);
+      if (!caps) break;
+      riftEndgame = battleRepairs
+        ? buildRepairEndgame(battle, caps, size, ENDGAME_RIFT_WORK).rift
+        : buildRiftEndgameTable(battle, caps, size, ENDGAME_RIFT_WORK);
+    }
+  } else {
+    const caps = chooseEndgameCaps(battle, budget, false);
+    if (caps) endgame = battleRepairs ? buildRepairEndgame(battle, caps, budget, Infinity).plain : buildEndgameTable(battle, caps, budget);
   }
   const exactStates = riftEndgame ? riftEndgame.states : endgame ? endgame.states : 0;
   if (opts.onProgress && exactStates > 0) opts.onProgress(exactStates);

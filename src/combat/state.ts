@@ -1074,10 +1074,14 @@ export class HitEngine {
     return keptLen === len ? states : kept.slice(0, keptLen);
   }
 
+  /** Called with the number of states each newly applied hit leads to. */
+  onHit: ((states: number) => void) | null = null;
+
   private stepNode(node: TrieNode, damage: number, maxShield: number, key: number): TrieNode {
     let next = node.children?.get(key);
     if (!next) {
       const nextRaw = this.applyOneHit(node.raw, damage, maxShield);
+      this.onHit?.(nextRaw.length);
       if (nextRaw === node.raw) {
         if (!node.children) node.children = new Map();
         node.children.set(key, node);

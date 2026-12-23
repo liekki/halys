@@ -246,6 +246,25 @@ describe('the steps to good odds', () => {
     expect(run({ stateLimit: 100, focusLimit: 10 }, battle).result.approximate?.method).toBe('sampled');
   });
 
+  it('gives up on focused odds with Rift weapons after a fixed amount of work', () => {
+    for (const extra of [{ rift: 1 }, { rift: 1, repair: 1 }]) {
+      const battle: Battle = { attacker: side([cruiser(extra), 3]), defender: side([cruiser({ initiative: 1 }), 3]) };
+      expect(() => solveFocused(battle, 1, { workLimit: 1e5 })).toThrow(TooLargeError);
+      expect(solveFocused(battle, 1, { workLimit: 1e12 })).toEqual(solveFocused(battle, 1));
+      expect(run({ workLimit: 1e5, stateLimit: 100 }, battle).result.approximate?.method).toBe('sampled');
+      const preview = run({ workLimit: 1e5, stateLimit: 100, preview: true }, battle);
+      expect(preview.estimates).toEqual([]);
+      expect(preview.result.approximate?.method).toBe('sampled');
+    }
+    // Rough odds come first, and exact ones after them if they fit.
+    const small = ship({ size: 2, hull: 1, initiative: 4, cannons: { yellow: 1 } });
+    const slow: Battle = { attacker: side([cruiser({ rift: 1, hull: 2 }), 3], [small, 3]), defender: side([cruiser({ initiative: 1, hull: 2 }), 3], [{ ...small, initiative: 3 }, 2]) };
+    expect(exactIsSlow(slow)).toBe(true);
+    const { result, estimates } = run({ workLimit: 1e5, oddsOnly: true }, slow);
+    expect(estimates.map((e) => e?.method)).toEqual(['sampled']);
+    expect(result.approximate).toBeUndefined();
+  });
+
   it('shows close odds while a slow battle with Rift weapons is solved exactly', () => {
     const small = ship({ label: 'I', size: 2, hull: 1, initiative: 4, cannons: { yellow: 1 } });
     const battle: Battle = {

@@ -7,7 +7,7 @@ import { startSolver, type SolverWorker } from './solverWorker';
 export type SolveStatus =
   | { kind: 'idle'; message: string }
   | { kind: 'running'; states: number }
-  /** Close odds are in, better ones are on their way. */
+  /** An estimate is in, better ones are on their way. */
   | { kind: 'refining'; result: BattleResult; ms: number }
   | { kind: 'done'; result: BattleResult; ms: number }
   | { kind: 'error'; message: string };

@@ -16,17 +16,25 @@ function focusLimits(battle: Battle): { close: number; closer: number; preview: 
   return { close, closer: rift ? close / 4 : close, preview: close / 4 };
 }
 
+/**
+ * The most work for each focused solve of a battle with Rift weapons (see Work): about 2 seconds on an M1 Pro, 10 for the
+ * closer odds, which come while others are shown, and half a second for previews.
+ */
+const RIFT_WORK = { close: 2e9, closer: 1e10, preview: 5e8 };
+
 export interface StepOptions extends Pick<SolveOptions, 'stateLimit' | 'onProgress' | 'oddsOnly' | 'mcSamples' | 'mcSeed'> {
   /** The most states for a focused solve, instead of the usual limits. */
   focusLimit?: number;
+  /** The most work for a focused solve with Rift weapons, instead of the usual limits. */
+  workLimit?: number;
   /** Quick rather than as good as possible. */
   preview?: boolean;
-  /** Called with close odds when better ones may be on their way. */
+  /** Called with an estimate when better odds may be on their way. */
   onEstimate?: (result: BattleResult) => void;
 }
 
 export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResult {
-  const { focusLimit, preview, onEstimate, ...solve } = opts;
+  const { focusLimit, workLimit, preview, onEstimate, ...solve } = opts;
   const exact = () => ifItFits(() => solveBattle(battle, solve));
   const sampled = () => solveHybrid(battle, solve);
 
@@ -36,12 +44,19 @@ export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResu
   if (quick) return quick;
 
   const limits = focusLimits(battle);
-  const focused = (maxDamaged: 1 | 2, stateLimit: number) => {
+  const focused = (maxDamaged: 1 | 2, stateLimit: number, work: number) => {
     if (focusedSize(battle, maxDamaged).states > stateLimit) return null;
-    return ifItFits(() => solveFocused(battle, maxDamaged, { ...solve, stateLimit }));
+    return ifItFits(() => solveFocused(battle, maxDamaged, { ...solve, stateLimit, workLimit: workLimit ?? work }));
   };
-  const close = focused(1, focusLimit ?? (preview ? limits.preview : limits.close));
-  if (!close) return (slow && !preview ? exact() : null) ?? sampled();
+  const close = preview
+    ? focused(1, focusLimit ?? limits.preview, RIFT_WORK.preview)
+    : focused(1, focusLimit ?? limits.close, RIFT_WORK.close);
+  if (!close) {
+    const rough = sampled();
+    if (!slow || preview) return rough;
+    onEstimate?.(rough);
+    return exact() ?? rough;
+  }
   if (!close.approximate || preview) return close;
 
   const closerLimit = focusLimit ?? limits.closer;
@@ -53,7 +68,7 @@ export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResu
     const result = exact();
     if (result) return result;
   }
-  return focused(2, closerLimit) ?? close;
+  return focused(2, closerLimit, RIFT_WORK.closer) ?? close;
 }
 
 /** Null when the battle has too many states, or its tables can't be allocated. */

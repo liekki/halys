@@ -18,7 +18,7 @@
 
 import { enumerateAssignments, neutralBest, type GroupDamage, type Hit, type TargetGroup } from './assign';
 import { categoryProbabilities, compositions } from './dice';
-import { damagedLimits, limitedMultisetCount, type FocusRule } from './focus';
+import { damagedLimits, limitedMultisetCount, Work, type FocusRule } from './focus';
 import {
   binomialHitProbs,
   buildFlatGroup,
@@ -462,6 +462,13 @@ interface CompiledRollSet {
 }
 
 /** Shared compiled roll distributions & RiftArena plan cache (reused across tie-order solves). */
+/** Units of work (see Work), fitted to measured times. */
+const WORK_PER_HIT_STATE = 80;
+const WORK_PER_ROLL = 250;
+const WORK_PER_OPTION = 5;
+/** How much longer an option takes when states are looked up one by one. */
+const SPARSE_WORK = 50;
+
 export class RiftTreeStore {
   readonly arena = new RiftArena();
   /** Whether anyone has Rift weapons. */
@@ -476,7 +483,11 @@ export class RiftTreeStore {
   private rollCache = new Map<string, CompiledRollSet>();
   private oneHitGraphs: [(OneHitGraph | undefined)[], (OneHitGraph | undefined)[]] = [[], []];
 
-  constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side]) {
+  readonly work: Work | null;
+
+  constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side], work: Work | null = null) {
+    this.work = work;
+    if (work) for (const e of engines) e.onHit = (states) => work.add(states * WORK_PER_HIT_STATE);
     this.groups = groups;
     this.codecs = codecs;
     this.engines = engines;
@@ -619,6 +630,7 @@ export class RiftTreeStore {
       ['0:', { p: 1, self: 0, hitCounts: new Int32Array(T), totalHits: 0 }],
     ]);
     for (const src of sources) {
+      this.work?.add(acc.size * src.length * WORK_PER_ROLL);
       const next = new Map<string, CompiledRoll>();
       for (const a of acc.values()) {
         for (const b of src) {
@@ -648,6 +660,7 @@ export class RiftTreeStore {
     if (thresholds.length === 0) return 0;
 
     const { hitTypes, rolls } = this.getRollSet(group, kind, alive, thresholds);
+    this.work?.add(rolls.length * WORK_PER_ROLL);
     const engine = this.engines[group.side];
     const foeStride = ec.size;
 
@@ -694,6 +707,15 @@ export class RiftTreeStore {
     }
 
     return this.arena.addPlan(pStay, forced, choiceGroups, foeStride);
+  }
+
+  /** Counts the work of evaluating plan `id` as often as given. */
+  countPlan(id: number, times: number) {
+    if (!this.work) return;
+    const { fStart, fEnd, cgStart, cgEnd, cgFoeStart, cgFoeEnd, cgSpStart, cgSpEnd } = this.arena;
+    let options = 1 + fEnd[id] - fStart[id];
+    for (let c = cgStart[id]; c < cgEnd[id]; c++) options += (cgFoeEnd[c] - cgFoeStart[c]) * (cgSpEnd[c] - cgSpStart[c]);
+    this.work.add(options * times * WORK_PER_OPTION);
   }
 
   ensureCannonGroup(g: number): (Int32Array | null)[] {
@@ -2605,6 +2627,15 @@ class FastRiftSolver {
       if (this.engageSide[j] === 1 && this.groups[g].count > maxDefCount) maxDefCount = this.groups[g].count;
     }
 
+    // What the loops below will do, so that too much of it is noticed before it starts.
+    if (this.shared.work)
+      for (let j = 0; j < ne; j++) {
+        const own = this.codecs[this.engageSide[j]];
+        const states = new Array<number>(this.groups[this.engageOrder[j]].count + 1).fill(0);
+        for (let s = 1; s < own.size; s++) states[own.aliveIn(s, this.engageLocal[j])]++;
+        arenaRows[j].forEach((ids, alive) => ids?.forEach((id) => this.shared.countPlan(id, states[alive])));
+      }
+
     const arena = this.shared.arena;
     const arPStay = arena.pStay;
     const arFStart = arena.fStart;
@@ -3074,6 +3105,7 @@ class FastRiftSolver {
     valOf: (o: number, f: number) => [number, number],
   ): [number, number] {
     if (id === 0) return [0, 0];
+    this.shared.countPlan(id, SPARSE_WORK);
     const arena = this.shared.arena;
     let a0 = 0;
     let a1 = 0;
@@ -3908,6 +3940,7 @@ export function buildRiftEndgameTable(
   battle: Battle,
   caps: [number[], number[]],
   stateBudget: number,
+  workLimit: number,
 ): RiftEndgameTable | null {
   if ((battle.attacker.rerolls ?? 0) > 0 || (battle.defender.rerolls ?? 0) > 0) return null;
   const capped: Battle = {
@@ -3947,7 +3980,7 @@ export function buildRiftEndgameTable(
     new HitEngine(codecs[1], capped.attacker.isNeutral, hasRift(capped)),
     new HitEngine(codecs[0], capped.defender.isNeutral, hasRift(capped)),
   ];
-  const shared = new RiftTreeStore(groups, codecs, engines, [capped.attacker, capped.defender]);
+  const shared = new RiftTreeStore(groups, codecs, engines, [capped.attacker, capped.defender], new Work(workLimit));
 
   const aOrder = groups
     .map((g, i) => ({ g, i }))
@@ -3964,7 +3997,13 @@ export function buildRiftEndgameTable(
   if (eOrd.length === 0) return null;
 
   const solver = new FastRiftSolver(capped, groups, codecs, selfTables, shared, [], eOrd, true, stateBudget);
-  const dense = solver.solveEngagementOnly();
+  let dense: ReturnType<FastRiftSolver['solveEngagementOnly']>;
+  try {
+    dense = solver.solveEngagementOnly();
+  } catch (err) {
+    if (err instanceof TooLargeError) return null;
+    throw err;
+  }
   if (!dense) return null;
 
   const { val0, val1, prevShooter, states } = dense;
@@ -4118,7 +4157,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
     new HitEngine(codecs[1], battle.attacker.isNeutral, hasRift(battle), wideCodec(1)),
     new HitEngine(codecs[0], battle.defender.isNeutral, hasRift(battle), wideCodec(0)),
   ];
-  const shared = new RiftTreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
+  const shared = new RiftTreeStore(groups, codecs, engines, [battle.attacker, battle.defender], opts.workLimit ? new Work(opts.workLimit) : null);
 
   const aOrders = tieOrders(groups, 0, battle.attacker.isNeutral);
   const dOrders = tieOrders(groups, 1, battle.defender.isNeutral);

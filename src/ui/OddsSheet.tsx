@@ -108,7 +108,7 @@ export function OddsSheet({ result, refining, built, looks, onClose }: Props) {
 
 /** How far off odds that aren't exact may be. */
 function accuracy(a: ApproximateMeta, refining: boolean): string {
-  if (a.method === 'sampled') return 'Rough estimate, can be off by several points: this battle is too big to calculate.';
+  if (a.method === 'sampled') return refining ? 'Rough estimate, can be off by several points, still being refined.' : 'Rough estimate, can be off by several points: this battle is too big to calculate.';
   if (a.maxDamaged === 2) return 'Very close estimate, usually within 0.1 points.';
   return refining ? 'Close estimate, still being refined.' : 'Close estimate, usually within about 1 point. This battle is too big to refine.';
 }

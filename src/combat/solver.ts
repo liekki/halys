@@ -323,7 +323,7 @@ function solveBattleExact(battle: Battle, opts: SolveOptions = {}): BattleResult
   return solveOrders(battle, groups, codecs, engines, cannonGeneratesAll, opts);
 }
 
-export type FocusOptions = SolveOptions & Pick<FocusRule, 'onlySide'>;
+export type FocusOptions = SolveOptions & Pick<FocusRule, 'onlySide' | 'workLimit'>;
 
 /** The damage values a ship can have. Rift weapons can also hurt the ships that fire them, by 1 at a time. */
 function shipDamages(p: CombatProfile, enemyHits: number[]): number {
@@ -365,8 +365,8 @@ export function focusedSize(battle: Battle, maxDamaged: number, onlySide?: Focus
 
 const isArmed = (p: CombatProfile, kind: 'missiles' | 'cannons') => hasDice(p[kind]) || (kind === 'cannons' && riftDice(p) > 0);
 
-/** Battles with Rift weapons have more to work out per state: from about here on they take over a second. */
-const RIFT_SLOW_STATES = 100_000;
+/** Battles with Rift weapons have more to work out per state: from about here on they can take seconds. */
+const RIFT_SLOW_STATES = 10_000;
 
 /**
  * Whether an exact solve would take long, often only to find that the battle has too many states. Battles with Rift
@@ -390,12 +390,12 @@ export function exactIsSlow(battle: Battle): boolean {
  * Solves the battle with one rule added: a player's shots leave at most `maxDamaged` damaged ships in each enemy
  * group. That is close to optimal play and has far fewer states. See docs/specs/2026-12-24-focus-fire-design.md.
  */
-export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, ...opts }: FocusOptions = {}): BattleResult {
+export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, workLimit, ...opts }: FocusOptions = {}): BattleResult {
   const { states, complete } = focusedSize(battle, maxDamaged, onlySide);
   const finish = (r: BattleResult): BattleResult => (complete ? r : { ...r, approximate: { method: 'focused', maxDamaged } });
   if (states === Infinity) throw new TooLargeError(opts.stateLimit ?? DEFAULT_STATE_LIMIT);
-  if (hasRepair(battle)) return finish(solveRepairBattle(battle, { ...opts, maxDamaged, onlySide }));
-  if (hasRift(battle)) return finish(solveRiftBattle(battle, { ...opts, maxDamaged, onlySide }));
+  if (hasRepair(battle)) return finish(solveRepairBattle(battle, { ...opts, maxDamaged, onlySide, workLimit }));
+  if (hasRift(battle)) return finish(solveRiftBattle(battle, { ...opts, maxDamaged, onlySide, workLimit }));
 
   const limit = opts.stateLimit ?? DEFAULT_STATE_LIMIT;
   if (states > limit) throw new TooLargeError(limit);

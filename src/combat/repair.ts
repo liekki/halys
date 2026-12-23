@@ -12,7 +12,7 @@
 // round. It is solved by an elimination without subtractions (Grassmann, Taksar and Heyman), which keeps full
 // precision however rarely a round changes anything, and which finds battles that never end: those
 // count as a win for the defender.
-import { damagedLimits, limitedMultisetCount, type FocusRule } from './focus';
+import { damagedLimits, limitedMultisetCount, Work, type FocusRule } from './focus';
 import { partSide, repairGroups, type SideParts } from './repairSides';
 import { hasCannon, hasRift, RiftTreeStore, riftDice, SelfTable, type RiftEndgameTable } from './rift';
 import { firingOrder, tieOrders, TreeStore, type EndgameTable } from './solver';
@@ -156,12 +156,20 @@ function setUp(battle: Battle, limit: number, focus: FocusRule = {}): Setup {
     codecs,
     parts,
     trees: rift ? null : new TreeStore(groups, codecs, engines, sides),
-    riftTrees: rift ? new RiftTreeStore(groups, codecs, engines, sides) : null,
+    riftTrees: rift ? new RiftTreeStore(groups, codecs, engines, sides, focus.workLimit ? new Work(focus.workLimit) : null) : null,
     selfTables: rift ? [new SelfTable(codecs[0], maxSelf(codecs[0])), new SelfTable(codecs[1], maxSelf(codecs[1]))] : null,
   };
 }
 
+/** Units of work (see Work), fitted to measured times: an option listed, one compared, and a number of the linear system. */
+const WORK_PER_LISTED = 15;
+const WORK_PER_OPEN = 30;
+const WORK_PER_CELL = 1;
+
 class RepairSolver {
+  private work: Work | null;
+  /** Options of all open rolls. */
+  private openOptions = 0;
   private setup: Setup;
   private S1: number;
   private layer: number;
@@ -212,6 +220,7 @@ class RepairSolver {
     this.R0 = (setup.sides[0].rerolls ?? 0) + 1;
     this.nR = this.R0 * ((setup.sides[1].rerolls ?? 0) + 1);
     this.rift = !!setup.riftTrees;
+    this.work = setup.riftTrees?.work ?? null;
     this.local = setup.groups.map((g) => setup.codecs[g.side].groups.indexOf(g));
     this.ne = cannons.length;
     this.memberOf = new Int32Array(this.layer * this.nR);
@@ -382,6 +391,7 @@ class RepairSolver {
       }
       chancesUpTo.push(this.rolls.chances.length);
     }
+    this.work?.add(this.rolls.nOpts * WORK_PER_LISTED);
     if (this.choice.length < this.rolls.rolls) this.choice = new Uint16Array(this.rolls.p.length);
     this.choice.fill(0, 0, this.rolls.rolls);
     for (let l = 0, c = 0; l < this.live.length; l++) {
@@ -390,6 +400,10 @@ class RepairSolver {
       const D = this.def ? this.def[j + 1] : null;
       for (; c < chancesUpTo[l]; c++) this.settle(this.rolls.chances[c], shooter, this.att[j + 1], D, this.choice);
       for (let m = 0; m < this.n; m++) this.settle(this.spans[l * this.n + m], shooter, this.att[j + 1], D, this.choice);
+    }
+    if (this.work) {
+      this.openOptions = 0;
+      for (const i of this.open) this.openOptions += this.rolls.optStart[i + 1] - this.rolls.optStart[i];
     }
   }
 
@@ -502,6 +516,7 @@ class RepairSolver {
 
   /** Plays one round backwards from the values at its end. Returns whether a choice changed. */
   private playRound(): boolean {
+    this.work?.add(this.openOptions * WORK_PER_OPEN);
     this.forgetChances();
     let changed = false;
     let l = this.live.length - 1;
@@ -551,6 +566,7 @@ class RepairSolver {
    */
   private linearise(): number {
     const n = this.n;
+    this.work?.add((n * n * n / 3 + this.open.length * n) * WORK_PER_CELL);
     const w = n + 3;
     let next = new Float64Array(n * w);
     let cur = new Float64Array(n * w);
@@ -1040,13 +1056,13 @@ export function solveRepairBattle(battle: Battle, opts: RepairSolveOptions = {})
 }
 
 /** Exact odds for the end of big battles, for the estimate in hybrid.ts: fleets of at most `caps` ships. */
-export function buildRepairEndgame(battle: Battle, caps: [number[], number[]], budget: number): { plain: EndgameTable | null; rift: RiftEndgameTable | null } {
+export function buildRepairEndgame(battle: Battle, caps: [number[], number[]], budget: number, workLimit: number): { plain: EndgameTable | null; rift: RiftEndgameTable | null } {
   const cap = (side: Side, s: SideIdx): Side => ({ ...side, groups: side.groups.map((g, i) => ({ profile: g.profile, count: caps[s][i] })) });
   const none = { plain: null, rift: null };
   let solver: RepairSolver;
   let setup: Setup;
   try {
-    setup = setUp({ attacker: cap(battle.attacker, 0), defender: cap(battle.defender, 1) }, budget);
+    setup = setUp({ attacker: cap(battle.attacker, 0), defender: cap(battle.defender, 1) }, budget, { workLimit });
     const { groups } = setup;
     const listed = (s: SideIdx) =>
       groups
