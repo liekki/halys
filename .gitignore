@@ -39,7 +39,7 @@ docs/mockups/*.obj
 public/models/
 
 # tile measurements for the scanner, made locally by `npm run tiles`
-public/scan/
+public/scan/tiles.json
 
 # photos of physical boards and tiles, for testing the scanner; keep them local only
 resources/scans/

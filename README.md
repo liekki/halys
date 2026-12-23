@@ -35,7 +35,7 @@ Needs Node 22.12 or newer.
 
 ```sh
 npm install
-npm run tiles    # optional: tile data for the blueprint scanner (see below)
+npm run tiles    # optional: tile data for the scanner's tests (see below)
 npm run dev      # http://localhost:5173
 npm run lint
 npm test         # unit tests, including a Monte Carlo cross-check
@@ -68,9 +68,11 @@ Every push to `main` is linted, tested and deployed to https://halys.app by
 The camera button on a blueprint fills it in by pointing the phone at a real one. The parts, the
 species and the ship are read on the phone by two small models, and no picture is uploaded.
 
-The button is hidden unless `npm run tiles` was run before the build. That needs the tile pictures in
-`resources/reference/`, which aren't in git, so the deployed site doesn't have it. Phones only allow
-the camera over HTTPS. In a git worktree, pass the resources folder:
+The models are in `public/scan/`, made by the scripts in `ml/`. Phones only allow the camera over HTTPS.
+
+`npm run tiles` adds tile measurements, which some of the scanner's tests need and which read the parts
+if there is no model. It needs the tile pictures in `resources/reference/`, which aren't in git. In a git
+worktree, pass the resources folder:
 `npm run tiles -- <path>/resources/reference` and `SAROS_RESOURCES=<path>/resources npm test`.
 
 `npm run dev:phone` serves the app over HTTPS on the local network, to try the scanner on a phone. Each
