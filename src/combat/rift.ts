@@ -473,6 +473,8 @@ interface CompiledRollSet {
 /** Shared compiled roll distributions & RiftArena plan cache (reused across tie-order solves). */
 export class RiftTreeStore {
   readonly arena = new RiftArena();
+  /** Whether anyone has Rift weapons. */
+  readonly rift: boolean;
   private groups: FlatGroup[];
   private codecs: [SideCodec, SideCodec];
   private engines: [HitEngine, HitEngine];
@@ -488,6 +490,7 @@ export class RiftTreeStore {
     this.codecs = codecs;
     this.engines = engines;
     this.sides = sides;
+    this.rift = groups.some((g) => riftDice(g.profile) > 0);
 
     const makeRows = (kind: 'cannons' | 'missiles') =>
       groups.map((g) => {
@@ -887,6 +890,12 @@ function buildHitDag(tuples: [number, number, number, number][], groupByDmg = fa
   return { numNodes: N, parent, stepDmg, nodeHits, keyToIdx };
 }
 
+/**
+ * Whether every group has hit tables for `dmg`. Groups of one side can differ: Rift-armed ones also have a table
+ * for the 1 damage their own misfires do.
+ */
+const canTakeHits = (codec: SideCodec, dmg: number) => codec.groups.every((g) => g.hitTargets[dmg]?.length > 0);
+
 // ---------- Core Rift Solver ----------
 
 class FastRiftSolver {
@@ -1173,11 +1182,13 @@ class FastRiftSolver {
       maxU3 += fg.count * Math.floor(hp / 3);
       maxU2 += fg.count * Math.floor(hp / 2);
     }
-    const hasHT = (d: number) => d >= 1 && d <= 4 && enemyCodec.groups[0].hitTargets[d]?.length > 0;
-    const clampDmg = (d: number) => (d > maxEnemyHP && hasHT(maxEnemyHP) ? maxEnemyHP : d);
-    const hasHT3 = hasHT(3);
-    const hasHT2 = hasHT(2);
-    const hasHT1 = hasHT(1);
+    const clampDmg = (d: number) => (d > maxEnemyHP && canTakeHits(enemyCodec, maxEnemyHP) ? maxEnemyHP : d);
+    // Turning a wasted part of a hit into a smaller hit also offers doing less damage than the dice did. That
+    // is never chosen without Rift weapons, but it can be with them (see HitEngine's keepDominated).
+    const mayShrink = (d: number) => !this.shared.rift && canTakeHits(enemyCodec, d - 1);
+    const shrink4 = mayShrink(4);
+    const shrink3 = mayShrink(3);
+    const shrink2 = mayShrink(2);
 
     for (const { j, hasSelf, weight, hf } of candidates) {
       if (hasSelf && usedPreAccDoubles + perRiftDoubles > PREACC_MAX_DOUBLES) continue;
@@ -1276,17 +1287,17 @@ class FastRiftSolver {
           let c3 = e.c3;
           let c2 = e.c2;
           let c1 = e.c1;
-          if (c4 > maxU4 && hasHT3) {
+          if (c4 > maxU4 && shrink4) {
             c3 += c4 - maxU4;
             c4 = maxU4;
             usedDmgSet.add(3);
           }
-          if (c3 > maxU3 && hasHT2) {
+          if (c3 > maxU3 && shrink3) {
             c2 += c3 - maxU3;
             c3 = maxU3;
             usedDmgSet.add(2);
           }
-          if (c2 > maxU2 && hasHT1) {
+          if (c2 > maxU2 && shrink2) {
             c1 += c2 - maxU2;
             c2 = maxU2;
             usedDmgSet.add(1);
@@ -1477,7 +1488,7 @@ class FastRiftSolver {
       if (hp > maxOwnHP) maxOwnHP = hp;
     }
     const clampDmg = (d: number) =>
-      d > maxOwnHP && maxOwnHP <= 4 && cOwn.groups[0].hitTargets[maxOwnHP]?.length > 0 ? maxOwnHP : d;
+      d > maxOwnHP && canTakeHits(cOwn, maxOwnHP) ? maxOwnHP : d;
 
     interface FoeCand {
       j: number;
@@ -3944,8 +3955,8 @@ export function buildRiftEndgameTable(
     new SelfTable(codecs[1], maxSelf(1)),
   ];
   const engines: [HitEngine, HitEngine] = [
-    new HitEngine(codecs[1], capped.attacker.isNeutral),
-    new HitEngine(codecs[0], capped.defender.isNeutral),
+    new HitEngine(codecs[1], capped.attacker.isNeutral, hasRift(capped)),
+    new HitEngine(codecs[0], capped.defender.isNeutral, hasRift(capped)),
   ];
   const shared = new RiftTreeStore(groups, codecs, engines, [capped.attacker, capped.defender]);
 
@@ -4105,8 +4116,8 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
     new SelfTable(codecs[1], maxSelf(1)),
   ];
   const engines: [HitEngine, HitEngine] = [
-    new HitEngine(codecs[1], battle.attacker.isNeutral),
-    new HitEngine(codecs[0], battle.defender.isNeutral),
+    new HitEngine(codecs[1], battle.attacker.isNeutral, hasRift(battle)),
+    new HitEngine(codecs[0], battle.defender.isNeutral, hasRift(battle)),
   ];
   const shared = new RiftTreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
 

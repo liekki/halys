@@ -1,6 +1,7 @@
 // The Rift solver: exact agreement with the main solver on ordinary battles, then the Rift rules
 // (Rift Cannon expansion pamphlet) on cases small enough to work out by hand.
 import { describe, expect, it } from 'vitest';
+import { solveRepairBattle } from '../src/combat/repair';
 import { selfDamageOptions, solveRiftBattle } from '../src/combat/rift';
 import { solveBattle } from '../src/combat/solver';
 import type { Battle, CombatProfile, Side } from '../src/combat/types';
@@ -134,6 +135,68 @@ describe('Rift rules', () => {
     expect(res.approximate!.exactEndgameStates).toBeGreaterThan(0);
     expect(res.outcomes.reduce((s, o) => s + o.probability, 0)).toBeCloseTo(1, 12);
     expect(res.attackerWin).toBeGreaterThan(0.8);
+  });
+});
+
+describe('battles the Rift solver once got wrong', () => {
+  // Found by comparing random battles with the repair solver, which shares none of the fast paths.
+  const expectRight = (battle: Battle, attackerWin: number) => {
+    const r = solveRiftBattle(battle);
+    const other = solveRepairBattle(battle);
+    expect(r.attackerWin).toBeCloseTo(attackerWin, 12);
+    expect(r.attackerWin).toBeCloseTo(other.attackerWin, 12);
+    expect(r.defenderWin).toBeCloseTo(other.defenderWin, 12);
+    for (const [w, p] of [['attacker', r.attackerWin], ['defender', r.defenderWin]] as const)
+      expect(r.outcomes.filter((o) => o.winner === w).reduce((s, o) => s + o.probability, 0)).toBeCloseTo(p, 12);
+  };
+
+  it('a crash when only some of the target groups have Rift weapons', () => {
+    // Only the Rift ships have a hit table for 1 damage: nothing but their own misfires does 1 damage here.
+    expectRight(
+      {
+        attacker: side([[ship({ label: 'A', hull: 3, computer: 2, cannons: { orange: 1 } }), 2]]),
+        defender: side(
+          [
+            [rift({ label: 'R', size: 5, initiative: 3, cannons: { red: 1 } }), 2],
+            [ship({ label: 'D', hull: 1, initiative: 2, cannons: { yellow: 1 } }), 1],
+          ],
+          { isNeutral: true },
+        ),
+      },
+      0.7201786638030517,
+    );
+  });
+
+  it('doing less damage than possible can be best', () => {
+    expectRight(
+      {
+        attacker: side([
+          [rift({ label: 'A', size: 5, hull: 2, computer: 2, initiative: 2 }), 2],
+          [rift({ label: 'B', hull: 2, shield: 1, computer: 1, cannons: { yellow: 1 } }), 1],
+        ]),
+        defender: side([
+          [ship({ label: 'C', size: 3, shield: 1, computer: 2, initiative: 1, cannons: { orange: 1 } }), 2],
+          [ship({ label: 'D', size: 5, computer: 2, cannons: { orange: 1 } }), 1],
+        ]),
+      },
+      0.8510736643740472,
+    );
+  });
+
+  it('but not less than the dice did', () => {
+    expectRight(
+      {
+        attacker: side([[rift({ label: 'A', size: 5, hull: 1, shield: 1, computer: 1, initiative: 1, cannons: { yellow: 2 } }), 2]]),
+        defender: side(
+          [
+            [rift({ label: 'C', size: 5, hull: 3, shield: 1, initiative: 3 }), 1],
+            [rift({ label: 'D', size: 4, shield: 1, computer: 2, initiative: 3, cannons: { red: 1 } }), 2],
+          ],
+          { isNeutral: true },
+        ),
+      },
+      0.13383528842726838,
+    );
   });
 });
 
