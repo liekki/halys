@@ -4,6 +4,7 @@ import { votes } from '../../scan/live';
 import type { SlotReading } from '../../scan/recognise';
 import { layoutOf } from '../../data/boardLayout';
 import type { ShipType } from '../../data/types';
+import { speciesVotes } from '../../scan/strip';
 import type { Frame, ShipCheck } from '../../scan/worker';
 import type { Crew } from './crew';
 import type { FrameTiming } from './saveScan';
@@ -28,11 +29,11 @@ export interface Finished {
   named: string | null;
 }
 
-const UNKNOWN: ShipCheck = { wrong: false, strip: { species: null, ship: null } };
+const UNKNOWN: ShipCheck = { wrong: false, strip: { species: null, ship: null, guess: null } };
 /** All slots are read every this many frames, in between only those not settled. */
 const ALL_EVERY = 3;
-/** While slots stay unread the strip is looked at every this many frames: it may be why. */
-const STRIP_EVERY = 4;
+/** The strip is looked at every this many frames: for the species, and as slots can stay unread because it's another blueprint. */
+const STRIP_EVERY = 2;
 /** Parts once seen to be on a bigger ship need this many checks in a row that say otherwise: a shaky frame can miss it. */
 const CLEAR = 3;
 const REST_ALIGN = 300; // ms between two goes at lining up the outline, to spare the battery
@@ -40,6 +41,8 @@ const REST_ALIGN = 300; // ms between two goes at lining up the outline, to spar
 export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: ShipType, candidates: (string | null)[][], /** The slots that can be believed, or null when these can't finish a scan. */ believe: (r: SlotReading[]) => { sure: SlotReading[]; complete: boolean }) {
   const began = performance.now(), slots = board.slots.map((s) => s.slot), timing: FrameTiming[] = [];
   let all = votes(), n = 0, shift: Point[] | null = null, aligning = false, check: { key: string; answer: Promise<ShipCheck> } | null = null;
+  const named = speciesVotes();
+  let looking = false;
   const suspect = new Map<string, number>(); // parts -> clear checks still needed
   const keyOf = (readings: SlotReading[]) => [...readings].sort((a, b) => a.slot - b.slot).map((r) => r.part).join();
   const handOver = (f: Frame) => ('bitmap' in f ? [f.bitmap] : []);
@@ -66,7 +69,8 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: Sh
     if (check?.key !== key) {
       const answer = grab()
         .then((g) => (g ? crew.ask('checker', 'ship', { frame: g.frame, board, outlines: shift ? [moved(g.corners), g.corners] : [g.corners], bigger, shipType }, handOver(g.frame)) : UNKNOWN))
-        .catch(() => UNKNOWN);
+        .catch(() => UNKNOWN)
+        .then((c) => (named.add(c.strip), c));
       check = { key, answer };
     }
     return check.answer;
@@ -78,16 +82,23 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: Sh
     return cols.length > 0 && !sameBoard(boardOf(cols), board);
   };
   let odd: Seen['wrong'] = null;
-  /** Looks whether the slots can't be read because this is another blueprint. */
+  /** Looks at the strip: for the species, and whether the slots can't be read because this is another blueprint. */
   const lookAbove = async (grab: Grab) => {
+    if (looking) return;
+    looking = true;
     const g = await grab().catch(() => null);
-    if (!g) return;
+    if (!g) return void (looking = false);
     const { strip } = await crew.ask('checker', 'ship', { frame: g.frame, board, outlines: shift ? [moved(g.corners), g.corners] : [g.corners], bigger: [], shipType }, handOver(g.frame)).catch(() => UNKNOWN);
-    odd = strip.ship && strip.ship !== shipType ? { ship: strip.ship } : laidOtherwise(strip.species) ? { species: strip.species } : null;
+    looking = false;
+    named.add(strip);
+    const species = named.winner();
+    odd = strip.ship && strip.ship !== shipType ? { ship: strip.ship } : laidOtherwise(species) ? { species } : null;
   };
 
   return {
     timing,
+    /** The species named above the blueprint, by all looks at it. */
+    named: () => named.winner(),
     settled: () => all.settled(),
     frames: () => n,
     ms: () => Math.round(performance.now() - began),
@@ -108,14 +119,14 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: Sh
         void shipFor(latest, grab);
       } else if (n % STRIP_EVERY === 0) void lookAbove(grab);
       if (now.complete) {
-        const { wrong, strip } = await shipFor(settled, grab);
+        const { wrong, strip } = await shipFor(settled, grab), species = named.winner();
         if (wrong) {
           suspect.set(keyOf(settled), CLEAR);
           all = votes();
           check = null;
           return { settled: [], maybe: [], wrong: { ship: strip.ship ?? 'bigger' } };
         }
-        if (laidOtherwise(strip.species)) return { settled: [], maybe: [], wrong: { species: strip.species } };
+        if (laidOtherwise(species)) return { settled: [], maybe: [], wrong: { species } };
         // The strip can say that it is the right ship; the slots only fail to say otherwise.
         const left = strip.ship ? 0 : (suspect.get(keyOf(settled)) ?? 1) - 1;
         if (left > 0) {
@@ -124,7 +135,7 @@ export function liveScan(crew: Crew, board: Board, bigger: Board[], shipType: Sh
           return { settled: now.sure, maybe: [], wrong: { ship: 'bigger' } };
         }
         const photo = await crew.ask('reader', 'keep', null);
-        return { photo, corners: moved(g.corners), placed: g.corners, settled, named: strip.species };
+        return { photo, corners: moved(g.corners), placed: g.corners, settled, named: species };
       }
       return { settled: now.sure, maybe: believe(latest).sure.filter((r) => !now.sure.some((s) => s.slot === r.slot)), wrong: odd };
     },

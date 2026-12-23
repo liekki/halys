@@ -53,6 +53,8 @@ export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccep
           `${capital(aBlueprintOf(named))} was scanned. Choose that species, then scan again.`
         ) : draft.larger ? (
           'This looks like another ship’s blueprint.'
+        ) : draft.checked && !named ? (
+          `${n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check. ` : ''}Couldn’t tell the species, so it stays ${nameOf(species)}.`
         ) : (
           `${n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check.` : 'Experimental scan.'} Tap a part to change it.`
         )}

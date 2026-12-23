@@ -2,7 +2,7 @@
 // phones refuse the camera without it, with a certificate made here (the phone warns about it once).
 // Every accepted scan is saved to SCANS_DIR (default resources/scans/): NAME.jpg is the photo, NAME.json
 // what was read and what the user accepted. /photos takes many photos at once from the phone's gallery,
-// into SCANS_DIR/photos/. How fast live scans went is added to SCANS_DIR/timing.log. None of this is in the built site.
+// into SCANS_DIR/photos/. Cancelled scans go to SCANS_DIR/cancelled/. How fast live scans went is added to SCANS_DIR/timing.log. None of this is in the built site.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -115,12 +115,13 @@ const saveScans: Plugin = {
       req.on('end', () => {
         if (size > MAX_BYTES) return end(413, 'too big');
         try {
-          const { photo, ...rest } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { photo: string; species: string; shipType: string };
+          const { photo, ...rest } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { photo: string; species: string; shipType: string; accepted: unknown };
           const word = (s: unknown) => String(s).replace(/[^a-z_]/g, '').slice(0, 20);
           const name = `${new Date().toISOString().replace(/[:.]/g, '-')}-${word(rest.species)}-${word(rest.shipType)}`;
-          mkdirSync(scans, { recursive: true });
-          writeFileSync(join(scans, `${name}.jpg`), Buffer.from(photo.slice(photo.indexOf(',') + 1), 'base64'));
-          writeFileSync(join(scans, `${name}.json`), JSON.stringify(rest, null, 1));
+          const dir = rest.accepted ? scans : join(scans, 'cancelled');
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, `${name}.jpg`), Buffer.from(photo.slice(photo.indexOf(',') + 1), 'base64'));
+          writeFileSync(join(dir, `${name}.json`), JSON.stringify(rest, null, 1));
           server.config.logger.info(`scan saved: ${name}`);
           end(200, name);
         } catch (e) {

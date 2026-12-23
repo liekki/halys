@@ -226,7 +226,11 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
             setSel(null);
             scan.close();
           }}
-          onCancel={() => (setSel(null), scan.close())}
+          onCancel={() => {
+            if (import.meta.env.DEV && scan.stage?.at === 'review') void saveScan(saved.species, bp.species, bp.shipType, scan.stage.photo, scan.stage.corners, draft, false);
+            setSel(null);
+            scan.close();
+          }}
         />
       )}
       {/* The totals, outside part and reset belong to the saved blueprint: hidden while a draft shows. */}

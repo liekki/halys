@@ -27,6 +27,8 @@ export interface Draft {
   read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; live: LiveInfo };
   /** The slots lie as on `species`' own board, so they can't be taken for another's. */
   fixed: boolean;
+  /** The species was looked for in full, so if it isn't known now it won't be. */
+  checked: boolean;
   /** The outline seems to lie on another ship's blueprint. */
   larger: boolean;
 }
@@ -117,7 +119,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
   const logTiming = (info: LiveInfo, since: number) => import.meta.env.DEV && saveTiming({ shipType, ...info, review: Math.round(performance.now() - since), each: live.current?.timing });
 
   /** Shows what was read, or asks for better corners. */
-  const show = (r: PhotoReading, photo: Rgba, placed: Point[], first: boolean, settled: SlotReading[], info: LiveInfo) => {
+  const show = (r: PhotoReading, photo: Rgba, placed: Point[], first: boolean, settled: SlotReading[], info: LiveInfo, checked = true) => {
     const { corners, marks, larger } = r, { readings, others, fixed } = judge(withSettled(r.readings, settled), marks);
     const unsure = readings.filter((x) => !x.sure).map((x) => x.slot);
     // Mostly guesses usually means the outline was off: fix that before checking parts.
@@ -127,7 +129,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
       slots[x.slot] = x.part;
       runnerUp[x.slot] = x.runnerUp;
     }
-    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, fixed, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info } } });
+    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, fixed, checked: checked && !!data.species, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info } } });
   };
 
   const read = async (photo: Rgba, corners: Point[], first: boolean, snap: boolean) => {
@@ -142,6 +144,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
       };
       let r = await ask(corners, snap);
       if (mine !== turn.current) return;
+      if (first) r.marks.named ??= live.current?.named() ?? null;
       const was = plan.current!, own = r.marks.named && !r.larger ? planFor(r.marks.named) : null;
       if (own && !sameBoard(own.board, was.board)) {
         layOut(own);
@@ -182,14 +185,14 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
     logTiming(info, since);
     // The checks below begin meanwhile; what they find waits for the review to be there.
     const shown = new Promise((r) => setTimeout(r, CAUGHT)).then(() => {
-      if (leaving === turn.current) show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
+      if (leaving === turn.current) show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info, false);
     });
     // What takes longer than anyone should wait for is added to the review when it is there: the marks,
     // which can show it's another species' board, then the outline lined up and a closer look all round.
     const add = (more: Partial<Draft> & { marks: Marks }, to = corners) =>
       setStage((s) => {
         if (s?.at !== 'review' || s.photo !== photo || s.corners !== corners) return s;
-        const { marks: seen, ...rest } = more, marks = { ...seen, named: seen.named ?? s.draft.read.marks.named }, { others } = judge(settled, marks), same = others.join() === s.draft.others.join();
+        const { marks: seen, ...rest } = more, marks = { ...seen, named: s.draft.read.marks.named ?? seen.named }, { others } = judge(settled, marks), same = others.join() === s.draft.others.join();
         return { ...s, corners: to, draft: { ...s.draft, ...rest, others, species: same ? s.draft.species : others.length === 1 ? others[0] : null, read: { ...s.draft.read, others, marks } } };
       });
     const c = getCrew(), { board, bigger } = plan.current!;
@@ -197,7 +200,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
       c.ask('checker', 'marks', { photo, board, outlines: [corners, placed], shipType }).then((marks) => shown.then(() => add({ marks }))),
       c.ask('aligner', 'finish', { photo, board, corners, held: placed, bigger, shipType }),
     ])
-      .then(([, m]) => shown.then(() => add({ marks: m.marks, larger: m.larger }, m.corners)))
+      .then(([, m]) => shown.then(() => add({ marks: m.marks, larger: m.larger, checked: !!data.species }, m.corners)))
       .catch(() => {});
     return null;
   };

@@ -62,7 +62,7 @@ function pixels(f: Frame): Rgba {
   return { data: ctx.getImageData(0, 0, f.width, f.height).data, width: f.width, height: f.height };
 }
 const placedBy = (board: Board, outlines: Point[][]) => outlines.map((c) => homography(cornersOf(board), c)).filter((h) => h !== null);
-const stripOf = (photo: Rgba, board: Board, outlines: Point[][]): Strip => (strips ? readStrip(photo, placedBy(board, outlines), strips) : { species: null, ship: null });
+const stripOf = (photo: Rgba, board: Board, outlines: Point[][]): Strip => (strips ? readStrip(photo, placedBy(board, outlines), strips) : { species: null, ship: null, guess: null });
 const marksOf = (photo: Rgba, board: Board, outlines: Point[][], shipType: ShipType, strip: Strip): Marks => ({ ...readMarks(photo, placedBy(board, outlines), board, shipType), named: strip.species });
 
 function reader(): Reader {

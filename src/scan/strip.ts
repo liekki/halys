@@ -8,6 +8,8 @@ import { classify, type Model } from './model';
 export interface Strip {
   species: string | null;
   ship: ShipType | null;
+  /** The likeliest species, however unsure; null = no strip seen. */
+  guess: { species: string; chance: number } | null;
 }
 
 /** Below this chance it says nothing. Above it, it was never wrong on board photos held back from training or on real scans. */
@@ -36,5 +38,30 @@ export function readStrip(photo: Rgba, outlines: Homography[], model: Model): St
     const top = all.map((a) => a[k]).filter((a) => a.is !== null).sort((a, b) => b.chance - a.chance)[0];
     return top && top.chance >= STRIP_SURE ? top.is : null;
   };
-  return { species: best('species'), ship: best('ship') as ShipType | null };
+  const guess = all.map((a) => a.species).filter((a) => a.is !== null).sort((a, b) => b.chance - a.chance)[0];
+  return { species: best('species'), ship: best('ship') as ShipType | null, guess: guess ? { species: guess.is!, chance: guess.chance } : null };
+}
+
+/** Looks remembered; older ones may be of another board. */
+const LOOKS = 6;
+/** Chances that unsure looks at the same species must add up to. */
+const TOGETHER = 1.5;
+/** What the winner needs of all that was seen. */
+const SHARE = 2 / 3;
+
+/** Weighs several looks at the strip, as one can be spoilt by glare or movement. All ships of a board name the same species. */
+export function speciesVotes() {
+  let looks: { species: string; chance: number }[] = [];
+  return {
+    add: ({ guess }: Strip) => {
+      if (guess && guess.chance >= 0.4) looks = [...looks, guess].slice(-LOOKS);
+    },
+    winner: (): string | null => {
+      const sums = new Map<string, number>();
+      for (const { species, chance } of looks) sums.set(species, (sums.get(species) ?? 0) + chance);
+      const [top] = [...sums].sort((a, b) => b[1] - a[1]), all = [...sums.values()].reduce((a, b) => a + b, 0);
+      if (!top || top[1] < all * SHARE) return null;
+      return top[1] >= TOGETHER || looks.some((l) => l.species === top[0] && l.chance >= STRIP_SURE) ? top[0] : null;
+    },
+  };
 }

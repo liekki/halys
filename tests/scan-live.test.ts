@@ -6,6 +6,7 @@ import { layoutFor, layoutOf } from '../src/data/boardLayout';
 import { templateFor } from '../src/data/blueprints';
 import { checkSpecies } from '../src/scan/species';
 import { washedOut } from '../src/scan/model';
+import { speciesVotes } from '../src/scan/strip';
 import { votes, withSettled } from '../src/scan/live';
 import type { Crew } from '../src/ui/scan/crew';
 import { liveScan } from '../src/ui/scan/liveScan';
@@ -101,7 +102,7 @@ describe('a bigger ship under the outline', () => {
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
     const board = { slots: [{ slot: 0, x: 0, y: 0 }], w: 1, h: 1 }, larger = [true, false, true, false, false, false];
     let asked = 0;
-    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], ms: 1 }), ship: () => ({ wrong: larger[asked++], strip: { species: null, ship: null } }), keep: () => 'p', align: () => [] };
+    const answers = { frame: () => ({ readings: [{ slot: 0, part: 'hull', sure: true, runnerUp: null, fit: 1 }], ms: 1 }), ship: () => ({ wrong: larger[asked++], strip: { species: null, ship: null, guess: null } }), keep: () => 'p', align: () => [] };
     const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
     const scan = liveScan(fake, board, [board], 'interceptor', [[null, 'hull']], (r) => ({ sure: r, complete: r.length === 1 }));
     let got: Awaited<ReturnType<typeof scan.look>> = null;
@@ -117,7 +118,7 @@ describe('a bigger ship under the outline', () => {
 
 it("asks for another outline when the strip names a species whose slots lie otherwise", async () => {
   const corners = [[0, 0], [1, 0], [1, 1], [0, 1]], look = async (chosen: string, named: string, ship: 'interceptor' | 'starbase') => {
-    const board = boardOf(layoutOf(chosen, ship)), strip = { species: named, ship };
+    const board = boardOf(layoutOf(chosen, ship)), strip = { species: named, ship, guess: { species: named, chance: 1 } };
     const answers = { frame: () => ({ readings: board.slots.map(({ slot }) => r(slot, null, slot > 0)), ms: 1 }), ship: () => ({ wrong: false, strip }), align: () => corners };
     const fake = { ready: () => {}, stop: () => {}, ask: async (_: string, job: keyof typeof answers) => answers[job]() } as unknown as Crew;
     const scan = liveScan(fake, board, [], ship, board.slots.map(() => [null]), (x) => ({ sure: x.filter((y) => y.sure), complete: false }));
@@ -131,4 +132,17 @@ it("asks for another outline when the strip names a species whose slots lie othe
   expect(await look('planta', 'hydran', 'interceptor')).toEqual({ species: 'hydran' });
   expect(await look('terran', 'orion', 'starbase')).toEqual({ species: 'orion' });
   expect(await look('terran', 'orion', 'interceptor')).toBe(null);
+});
+
+it('weighs several looks at the strip', () => {
+  const told = (...looks: [string, number][]) => {
+    const v = speciesVotes();
+    for (const [species, chance] of looks) v.add({ species: null, ship: null, guess: { species, chance } });
+    return v.winner();
+  };
+  expect(told(['draco', 0.95])).toBe('draco');
+  expect(told(['draco', 0.6])).toBe(null);
+  expect(told(['mechanema', 0.6], ['mechanema', 0.5], ['mechanema', 0.5])).toBe('mechanema');
+  expect(told(['draco', 0.85], ['mechanema', 0.95], ['mechanema', 0.9])).toBe('mechanema');
+  expect(told(['draco', 0.85], ['mechanema', 0.9])).toBe(null);
 });
