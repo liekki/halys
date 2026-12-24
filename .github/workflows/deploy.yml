@@ -1,4 +1,4 @@
-# Every push to main goes through the checks in checks.yml and is then pushed on to the Dokku app `saros`.
+# Every push to main goes through the checks in checks.yml and is then pushed on to the Dokku app `halys`.
 # DOKKU_SSH_KEY is a key added on the server with `dokku ssh-keys:add`.
 # DOKKU_HOST is the server's host:port, and DOKKU_KNOWN_HOSTS its known_hosts line.
 name: Deploy
@@ -41,4 +41,4 @@ jobs:
           printf '%s\n' "$DOKKU_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/dokku -o IdentitiesOnly=yes"
           # Forced, so that a rewritten main deploys too.
-          git push --force "ssh://dokku@$DOKKU_HOST/saros" HEAD:refs/heads/main
+          git push --force "ssh://dokku@$DOKKU_HOST/halys" HEAD:refs/heads/main
