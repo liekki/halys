@@ -44,14 +44,21 @@ const MAX_ROUNDS = 20_000;
 const GAIN = 1e-14;
 const RESIDUAL = 1e-12;
 const BOUND = 1e-11;
+/** With Rift weapons and rerolls: rounds after which choices that still change are taken to go in circles. */
+const CIRCLING_AFTER = 400;
+/** The rounds averaged then: whole laps of any circle of up to 6 rounds. */
+const CIRCLING_ROUNDS = 120;
+/** The most the chances may swing within a circle. */
+const CIRCLING_MAX = 0.01;
 
 const repairOf = (p: CombatProfile) => (p.hull > 0 ? (p.repair ?? 0) : 0);
 /** Whether repair can matter: a ship without hull is destroyed by any hit. */
 export const hasRepair = (battle: Battle) =>
   [battle.attacker, battle.defender].some((s) => s.groups.some((g) => g.count > 0 && repairOf(g.profile) > 0));
 
-/** Whether this solver takes the battle: the main solver can't handle repair. */
-export const needsRepairSolver = hasRepair;
+/** Whether this solver takes the battle: the main solver can't handle repair, nor the Rift solver rerolls. */
+export const needsRepairSolver = (battle: Battle) =>
+  hasRepair(battle) || (hasRift(battle) && [battle.attacker, battle.defender].some((s) => (s.rerolls ?? 0) > 0));
 
 export interface RepairSolveOptions extends FocusRule {
   stateLimit?: number;
@@ -159,7 +166,6 @@ function setUp(
   const sides: [Side, Side] = [battle.attacker, battle.defender];
   const rift = hasRift(battle);
   const rerolls = sides.map((s) => s.rerolls ?? 0);
-  if (rift && rerolls.some((r) => r > 0)) throw new Error('Rerolls (Enlightened of Lyra) are not supported in battles with Rift weapons yet');
 
   const baseEnemyDmg: [number[], number[]] = fullEnemyDamages ?? [
     sideHitDamages(sides[1], 'all'),
@@ -761,6 +767,8 @@ class RepairSolver {
   }
 
   private rerollOdds = new RerollOdds();
+  /** Whether some position's choices went in circles (see averageCircle). */
+  private circled = false;
 
   private rerollPlace(side: SideIdx, own: number, foe: number, here: number, rerolls: number): RerollPlace {
     const ownStep = side === 0 ? this.S1 : 1;
@@ -1602,7 +1610,41 @@ class RepairSolver {
         break;
       }
     }
-    if (!this.playUntilSettled(MAX_ROUNDS)) throw new TooLargeError(this.opts.stateLimit ?? REPAIR_STATE_LIMIT);
+    const mayCircle = this.rift && this.nR > 1;
+    if (this.playUntilSettled(mayCircle ? CIRCLING_AFTER : MAX_ROUNDS)) return;
+    if (!mayCircle || !this.averageCircle()) throw new TooLargeError(this.opts.stateLimit ?? REPAIR_STATE_LIMIT);
+  }
+
+  /**
+   * With draws, one side's gain isn't always the other's loss, and the best choices of the two can follow each other in
+   * circles for ever. The chances then swing a little: takes their average, or returns false if they swing too much.
+   */
+  private averageCircle(): boolean {
+    this.circled = true;
+    const { n, members } = this;
+    const layers = [...this.att, ...this.def!];
+    const sums = layers.map(() => new Float64Array(n));
+    const least = layers.map(() => new Float64Array(n).fill(1));
+    const most = layers.map(() => new Float64Array(n));
+    for (let round = 0; round < CIRCLING_ROUNDS; round++) {
+      this.repairInto(this.curX, this.curD);
+      this.playRound();
+      this.copyStartValues(this.att, this.curX);
+      this.copyStartValues(this.def!, this.curD);
+      layers.forEach((V, i) => {
+        for (let m = 0; m < n; m++) {
+          const v = V[members[m]];
+          sums[i][m] += v;
+          if (v < least[i][m]) least[i][m] = v;
+          if (v > most[i][m]) most[i][m] = v;
+        }
+      });
+    }
+    if (most.some((top, i) => top.some((v, m) => v - least[i][m] > CIRCLING_MAX))) return false;
+    layers.forEach((V, i) => {
+      for (let m = 0; m < n; m++) V[members[m]] = sums[i][m] / CIRCLING_ROUNDS;
+    });
+    return true;
   }
 
   /** Plays rounds from below and above until the two agree. Gives up when that would take more than `most` rounds. */
@@ -2055,7 +2097,17 @@ class RepairSolver {
     });
     const ends = this.pushEngagement(mass);
     result.outcomes = this.collect(ends, sides);
+    if (this.circled) this.matchOdds(result);
     return result;
+  }
+
+  /** After averageCircle, the odds are those of several choices and the survivors those of one: scales the survivors to the odds. */
+  private matchOdds({ attackerWin, defenderWin, outcomes }: BattleResult) {
+    const odds = { attacker: attackerWin, defender: defenderWin, draw: 1 - attackerWin - defenderWin };
+    const totals = { attacker: 0, defender: 0, draw: 0 };
+    for (const o of outcomes) totals[o.winner] += o.probability;
+    for (const o of outcomes) o.probability *= odds[o.winner] / totals[o.winner];
+    outcomes.sort((a, b) => b.probability - a.probability);
   }
 
   private push(t: Span, q: number, choice: Uint16Array, add: (code: number, q: number) => void) {

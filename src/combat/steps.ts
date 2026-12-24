@@ -1,7 +1,7 @@
 // The steps a battle goes through until its odds are good enough: exact if it fits, otherwise two solves with
 // ever milder limits on how shots are spread, and sampling only when even the first of those is too big.
 import { solveHybrid } from './hybrid';
-import { hasRepair, REPAIR_STATE_LIMIT } from './repair';
+import { hasRepair, needsRepairSolver, REPAIR_STATE_LIMIT } from './repair';
 import { hasRift, RIFT_STATE_LIMIT } from './rift';
 import { DEFAULT_STATE_LIMIT, exactIsSlow, focusedSize, solveBattle, solveFocused, type SolveOptions } from './solver';
 import { TooLargeError, type Battle, type BattleResult } from './types';
@@ -10,7 +10,7 @@ import { TooLargeError, type Battle, type BattleResult } from './types';
 function focusLimits(battle: Battle): { close: number; closer: number; preview: number } {
   const rift = hasRift(battle);
   if (!rift && !hasRepair(battle)) return { close: DEFAULT_STATE_LIMIT, closer: DEFAULT_STATE_LIMIT, preview: DEFAULT_STATE_LIMIT / 4 };
-  const close = hasRepair(battle) ? REPAIR_STATE_LIMIT : RIFT_STATE_LIMIT;
+  const close = needsRepairSolver(battle) ? REPAIR_STATE_LIMIT : RIFT_STATE_LIMIT;
   // With Rift weapons, the closer odds would take minutes at the full limit.
   return { close, closer: rift ? close / 4 : close, preview: close / 4 };
 }

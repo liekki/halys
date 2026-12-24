@@ -3977,7 +3977,7 @@ export function buildRiftEndgameTable(
   stateBudget: number,
   workLimit: number,
 ): RiftEndgameTable | null {
-  if (battle.attacker.rerolls || battle.defender.rerolls) throw new Error('Rerolls (Enlightened of Lyra) are not supported in battles with Rift weapons yet');
+  if (battle.attacker.rerolls || battle.defender.rerolls) throw new Error('The Rift solver knows no rerolls: see needsRepairSolver');
   const capped: Battle = {
     attacker: {
       ...battle.attacker,
@@ -4102,7 +4102,7 @@ export interface RiftSolveOptions extends FocusRule {
 
 export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): BattleResult {
   if ((battle.attacker.rerolls ?? 0) > 0 || (battle.defender.rerolls ?? 0) > 0)
-    throw new Error('Rerolls (Enlightened of Lyra) are not supported in battles with Rift weapons yet');
+    throw new Error('The Rift solver knows no rerolls: see needsRepairSolver');
 
   const limit = opts.stateLimit ?? RIFT_STATE_LIMIT;
   const limits = damagedLimits(battle, opts);

@@ -8,7 +8,7 @@ import { solveInSteps } from '../src/combat/steps';
 import { TooLargeError, type Battle, type BattleResult, type CombatProfile, type DiceCounts, type Group, type Side } from '../src/combat/types';
 import { ship } from './testkit';
 
-type Kind = 'plain' | 'shields' | 'missiles' | 'splitter' | 'lyra' | 'neutral' | 'Rift' | 'repair' | 'Rift and repair' | 'Rift against neutrals';
+type Kind = 'plain' | 'shields' | 'missiles' | 'splitter' | 'lyra' | 'neutral' | 'Rift' | 'repair' | 'Rift and repair' | 'Rift against neutrals' | 'Rift and lyra';
 
 /** Random battles, the same every time, of a size that can be solved exactly in little time. */
 function randomBattles(kind: Kind, seed: number, n: number): Battle[] {
@@ -48,7 +48,7 @@ function randomBattles(kind: Kind, seed: number, n: number): Battle[] {
     isNeutral: false,
     groups: [group(2, 4, [0, 2], 1), group(4, 3, [1, 4], 2), group(5, 2, [2, 6], 3)].filter((g) => g.count > 0).map(expansion),
     antimatterSplitter: kind === 'splitter' && random() < 0.7,
-    rerolls: kind === 'lyra' ? int(0, 1) : 0,
+    rerolls: kind.includes('lyra') ? int(0, 2) : 0,
   });
   const neutral = (): Side => ({
     isNeutral: true,
@@ -68,7 +68,7 @@ function randomBattles(kind: Kind, seed: number, n: number): Battle[] {
   return out;
 }
 
-const KINDS: Kind[] = ['plain', 'shields', 'missiles', 'splitter', 'lyra', 'neutral', 'Rift', 'repair', 'Rift and repair', 'Rift against neutrals'];
+const KINDS: Kind[] = ['plain', 'shields', 'missiles', 'splitter', 'lyra', 'neutral', 'Rift', 'repair', 'Rift and repair', 'Rift against neutrals', 'Rift and lyra'];
 const median = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 
 function expectSurvivorsToMatch(r: BattleResult) {
