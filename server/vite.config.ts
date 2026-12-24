@@ -23,5 +23,5 @@ export default defineConfig({
   root,
   publicDir: false,
   plugins: [files()],
-  build: { ssr: true, target: 'node22', outDir: out, emptyOutDir: true, rollupOptions: { input: [join(root, 'server/main.ts'), join(root, 'server/draw.ts')] } },
+  build: { ssr: true, target: 'node24', outDir: out, emptyOutDir: true, rollupOptions: { input: [join(root, 'server/main.ts'), join(root, 'server/draw.ts')] } },
 });

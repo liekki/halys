@@ -1,6 +1,6 @@
 # Builds the site and serves it with nginx, beside a small Node service that makes link previews for shared
 # battles (see server/). Deployed to Dokku; see README.md.
-FROM node:22-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

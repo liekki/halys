@@ -68,6 +68,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
   const [area, setArea] = useState<HTMLDivElement | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [byKey, setByKey] = useState(false);
   const close = useCallback(() => setSel(null), []);
 
   const available = speciesAvailable(battle).map((s) => s.id);
@@ -120,10 +121,16 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
     else if (sel !== null) dispatch({ type: 'setPart', ref: refG, slot: sel, part: id });
     setSel(null);
   };
-  const tap = (s: Sel, el: HTMLElement) => {
+  const tap = (s: Sel, el: HTMLElement, key = false) => {
     setAnchor(el);
+    setByKey(key);
     if (draft && typeof s === 'number') scan.seen(s);
     setSel((cur) => (cur === s ? null : s));
+  };
+  const press = (s: Sel, e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault(); // or it would also press the part that gets the focus
+    if (!e.repeat) tap(s, e.currentTarget, true);
   };
   const current = sel === 'out' ? (bp.outside[0] ?? null) : sel !== null ? bp.slots[sel] : null;
   let options = sel === 'out' ? OUTSIDE_PARTS : sel !== null ? pickerOrder(template, current, state.expansions) : [];
@@ -191,7 +198,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
                     tabIndex={0}
                     aria-label={`Slot: ${bp.slots[n.slot] ? PART_BY_ID[bp.slots[n.slot]!].name : 'empty'}${draft?.unsure.includes(n.slot) ? ', check this' : ''}`}
                     onClick={(e) => tap(n.slot, e.currentTarget)}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap(n.slot, e.currentTarget)}
+                    onKeyDown={(e) => press(n.slot, e)}
                   >
                     <PartTile id={bp.slots[n.slot]} />
                   </div>
@@ -250,7 +257,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
               tabIndex={0}
               aria-label="Part outside the grid"
               onClick={(e) => tap('out', e.currentTarget)}
-              onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && tap('out', e.currentTarget)}
+              onKeyDown={(e) => press('out', e)}
             >
               {bp.outside.length ? <PartTile id={bp.outside[0]} /> : <span className="outside-hint">OUTSIDE</span>}
             </div>
@@ -278,6 +285,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
           current={current}
           anchor={anchor}
           container={panel}
+          focus={byKey}
           onPick={pick}
           onClose={close}
           baseline={toBattle(state)}

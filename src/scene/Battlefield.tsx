@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { sameRef, type GroupRef, type SideId } from '../state/battle';
 import type { GroupInfo } from '../state/toBattle';
-import { Bookmark, NoPower, Plus, Undo } from '../ui/board/Icons';
+import { Bookmark, NoPower, Plus, Redo, Undo } from '../ui/board/Icons';
 import type { Look } from './looks';
 import { loadScene } from './lazy';
 import type { FleetSpec, Stage, StageLayout } from './stage';
@@ -20,6 +20,8 @@ interface Props {
   onAdd: (side: SideId) => void;
   /** Takes back the last change; null when there is none. */
   onUndo: (() => void) | null;
+  /** Makes the last undone change again; null when there is none. */
+  onRedo: (() => void) | null;
   /** Opens sharing and saved battles. */
   onBattles: () => void;
   /** Overlays drawn on the field (the odds bar). */
@@ -74,7 +76,7 @@ function buttonPlaces(view: View, safeTop: number) {
   return { attacker, defender };
 }
 
-export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onUndo, onBattles, children }: Props) {
+export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onUndo, onRedo, onBattles, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -211,7 +213,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
               </div>
             );
           })}
-          <BattleTools className="flat" onUndo={onUndo} onBattles={onBattles} />
+          <BattleTools className="flat" onUndo={onUndo} onRedo={onRedo} onBattles={onBattles} />
         </div>
       </div>
     );
@@ -259,7 +261,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
           <AddButton side="attacker" style={places.attacker} onAdd={onAdd} />
           <AddButton side="defender" style={places.defender} onAdd={onAdd} />
           {/* Opposite the lower fleet's +, reaching outward from the hex where the window has room. */}
-          <BattleTools style={{ right: Math.max(Math.min(EDGE, places.attacker.left), places.attacker.left - TOOL_W), top: places.attacker.top }} onUndo={onUndo} onBattles={onBattles} />
+          <BattleTools style={{ right: Math.max(Math.min(EDGE, places.attacker.left), places.attacker.left - TOOL_W), top: places.attacker.top }} onUndo={onUndo} onRedo={onRedo} onBattles={onBattles} />
         </>
       )}
       {children}
@@ -301,8 +303,8 @@ const LABEL_GAP = 8;
 /** From a group's ships to the middle of its no-power mark. */
 const MARK_GAP = 20;
 
-/** Width of one of the battle's tools, and how near the window's side they may come. */
-const TOOL_W = 36, EDGE = 12;
+/** How far the battle's tools reach past the first of them, and how near the window's side they may come. */
+const TOOL_W = 68, EDGE = 12;
 
 /** The fleet's + button, behind it: lower left for the lower fleet, upper right for the upper. */
 function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {
@@ -320,12 +322,17 @@ const AddFace = () => (
   </span>
 );
 
-/** What concerns the whole battle, joined on one dark plate. Undo stays when there is nothing to undo, so that nothing moves. */
-const BattleTools = ({ className = '', style, onUndo, onBattles }: { className?: string; style?: React.CSSProperties; onUndo: (() => void) | null; onBattles: () => void }) => (
+/** What concerns the whole battle, joined on one dark plate. Undo and redo stay when there is nothing for them to do, so that nothing moves. */
+const BattleTools = ({ className = '', style, onUndo, onRedo, onBattles }: { className?: string; style?: React.CSSProperties; onUndo: (() => void) | null; onRedo: (() => void) | null; onBattles: () => void }) => (
   <div className={'battle-tools ' + className} style={style} role="group" aria-label="Battle">
     <button className="fbtn undo" data-tip="Undo" aria-label="Undo the last change" disabled={!onUndo} onClick={() => onUndo?.()}>
       <span className="fbtn-face">
         <Undo />
+      </span>
+    </button>
+    <button className="fbtn redo" data-tip="Redo" aria-label="Redo the last undone change" disabled={!onRedo} onClick={() => onRedo?.()}>
+      <span className="fbtn-face">
+        <Redo />
       </span>
     </button>
     <button className="fbtn battles" data-tip="Battles" aria-label="Share, save and open battles" onClick={onBattles}>

@@ -1,17 +1,32 @@
-// Bottom sheet: closes on a tap outside, Escape, or dragging the handle down.
-import { useEffect, useRef, type ReactNode } from 'react';
+// Bottom sheet: closes on a tap outside, Escape, or dragging the handle down. A modal <dialog>, so the browser keeps
+// the focus off the page behind it, and gives it back to what opened the sheet.
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const startY = useRef<number | null>(null);
   const body = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [onClose]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    // The sheet itself, not its first button: that may be at the very end.
+    body.current!.focus({ preventScroll: true });
+    return () => el.close(); // while still in the page: only then does the focus go back
+  }, []);
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div ref={body} className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+    <dialog
+      ref={dialog}
+      className="sheet-backdrop"
+      aria-label={title}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      // Closed by the browser alone. The event comes late: by then the sheet may be gone, or open again.
+      onClose={() => dialog.current && !dialog.current.open && onClose()}
+    >
+      <div ref={body} className="sheet" tabIndex={-1}>
         <div
           className="sheet-handle"
           onPointerDown={(e) => {
@@ -34,6 +49,6 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         <h3 className="sheet-title">{title}</h3>
         {children}
       </div>
-    </div>
+    </dialog>
   );
 }
