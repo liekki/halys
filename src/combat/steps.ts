@@ -3,13 +3,19 @@
 import { solveHybrid } from './hybrid';
 import { hasRepair, needsRepairSolver, REPAIR_STATE_LIMIT } from './repair';
 import { hasRift, RIFT_STATE_LIMIT } from './rift';
-import { DEFAULT_STATE_LIMIT, exactIsSlow, focusedSize, solveBattle, solveFocused, type SolveOptions } from './solver';
+import { DEFAULT_STATE_LIMIT, exactIsSlow, focusedSize, hasRerolls, solveBattle, solveFocused, type SolveOptions } from './solver';
 import { TooLargeError, type Battle, type BattleResult } from './types';
 
 /** The most states for each focused solve, the same on every device, and for previews, which are solved by the dozen. */
 function focusLimits(battle: Battle): { close: number; closer: number; preview: number } {
   const rift = hasRift(battle);
-  if (!rift && !hasRepair(battle)) return { close: DEFAULT_STATE_LIMIT, closer: DEFAULT_STATE_LIMIT, preview: DEFAULT_STATE_LIMIT / 4 };
+  if (!rift && !hasRepair(battle)) {
+    return {
+      close: DEFAULT_STATE_LIMIT,
+      closer: DEFAULT_STATE_LIMIT,
+      preview: hasRerolls(battle) ? 2_000_000 : DEFAULT_STATE_LIMIT / 4,
+    };
+  }
   const close = needsRepairSolver(battle) ? REPAIR_STATE_LIMIT : RIFT_STATE_LIMIT;
   // With Rift weapons, the closer odds would take minutes at the full limit.
   return { close, closer: rift ? close / 4 : close, preview: close / 4 };
@@ -65,8 +71,8 @@ export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResu
   const closerFits = focusedSize(battle, 2).states <= closerLimit;
   if (!closerFits && !slow) return close;
   onEstimate?.(close);
-  // Slow battles with Rift weapons or repair mostly do get exact odds in the end; others that are slow mostly don't.
-  if (slow && (hasRift(battle) || hasRepair(battle) || !closerFits)) {
+  // Slow battles with Rift weapons, repair, or rerolls mostly do get exact odds in the end; others that are slow mostly don't.
+  if (slow && (hasRift(battle) || hasRepair(battle) || hasRerolls(battle) || !closerFits)) {
     const result = exact();
     if (result) return result;
   }

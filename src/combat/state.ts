@@ -720,11 +720,13 @@ export class SideCodec {
   }
 }
 
-interface TrieNode {
+export interface HitTrieNode {
   raw: Int32Array;
   final: Int32Array | null;
-  children: Map<number, TrieNode> | null;
+  children: Map<number, HitTrieNode> | null;
 }
+
+type TrieNode = HitTrieNode;
 
 export interface HitType {
   damage: number;
@@ -972,6 +974,25 @@ export class HitEngine {
       node.children.set(key, next);
     }
     return next;
+  }
+
+  rootNode(enemyIdx: number): HitTrieNode {
+    return this.getRoot(enemyIdx);
+  }
+
+  stepHit(node: HitTrieNode, damage: number, maxShield: number, key: number, times: number): HitTrieNode {
+    let cur = node;
+    for (let i = 0; i < times; i++) {
+      const next = this.stepNode(cur, damage, maxShield, key);
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
+  }
+
+  finalizeNode(node: HitTrieNode): Int32Array {
+    if (!node.final) node.final = this.finalize(node.raw);
+    return node.final;
   }
 
   resolveHitCounts(enemyIdx: number, hitTypes: HitType[], hitCounts: Int32Array): Int32Array {

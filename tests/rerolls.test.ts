@@ -126,3 +126,23 @@ describe('estimates with Rift weapons and rerolls', () => {
     expect(Math.abs(rough.attackerWin - exact.attackerWin)).toBeLessThan(0.05);
   });
 });
+
+describe('multi-color, multi-shield, and mirror rerolls agree across solvers', () => {
+  it('matches repair solver on multi-color cannons vs multi-shield and Lyra mirror', () => {
+    const int = ship({ label: 'I', cannons: { yellow: 1 }, initiative: 3, size: 2 });
+    const cru = ship({ label: 'C', cannons: { orange: 1 }, computer: 1, initiative: 2, hull: 1, shield: 1, size: 4 });
+    const dre = ship({ label: 'D', cannons: { yellow: 1, orange: 1, red: 1 }, computer: 2, initiative: 1, hull: 2, shield: 2, size: 5 });
+    const multi: Battle = { attacker: side([[dre, 2]], { rerolls: 4 }), defender: side([[int, 1], [cru, 1], [dre, 1]]) };
+    const rMulti = solveBattle(multi);
+    expectSurvivorsToMatch(rMulti);
+    expect(rMulti.attackerWin).toBeCloseTo(solveRepairBattle(multi, { oddsOnly: true }).attackerWin, 10);
+
+    const mirror: Battle = {
+      attacker: side([[int, 4], [cru, 1]], { rerolls: 3 }),
+      defender: side([[int, 4], [cru, 1]], { rerolls: 3 }),
+    };
+    const rMirror = solveBattle(mirror);
+    expectSurvivorsToMatch(rMirror);
+    expect(rMirror.attackerWin).toBeCloseTo(solveRepairBattle(mirror, { oddsOnly: true }).attackerWin, 10);
+  });
+});

@@ -535,6 +535,12 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       if (!caps) break;
       endgame = buildRepairEndgame(battle, caps, size, ENDGAME_RIFT_WORK).plain;
     }
+  } else if (initR0 > 0 || initR1 > 0) {
+    for (let size = ENDGAME_STATE_BUDGET; !endgame && size >= ENDGAME_REPAIR_SMALLEST; size /= 8) {
+      const caps = chooseEndgameCaps(battle, size, false, false);
+      if (!caps) break;
+      endgame = buildEndgameTable(battle, caps, size, ENDGAME_RIFT_WORK);
+    }
   } else {
     const caps = chooseEndgameCaps(battle, ENDGAME_STATE_BUDGET, false, false);
     if (caps) endgame = buildEndgameTable(battle, caps, ENDGAME_STATE_BUDGET);

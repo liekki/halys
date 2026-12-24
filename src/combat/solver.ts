@@ -42,9 +42,9 @@ import {
 import { DIE_COLOURS, DIE_DAMAGE, TooLargeError, type Battle, type BattleResult, type CombatProfile, type Side, type SurvivorOutcome } from './types';
 import { solveHybrid } from './hybrid';
 import { hasRift, riftDice, solveRiftBattle } from './rift';
-import { damagedLimits, limitedMultisetCount, type FocusRule } from './focus';
+import { damagedLimits, limitedMultisetCount, Work, type FocusRule } from './focus';
 import { hasRepair, needsRepairSolver, solveRepairBattle } from './repair';
-import { RerollTrees, RerollValues, type RerollTree } from './rerolls';
+import { RerollStepper, RerollTrees, RerollValues, type RerollTree } from './rerolls';
 
 export const DEFAULT_STATE_LIMIT = 24_000_000;
 /** Use dense Float64Arrays when the engagement value table fits in this many slots. */
@@ -74,7 +74,13 @@ export interface SolveOptions {
 interface SolverOptions extends SolveOptions {
   /** Use dense arrays up to this many slots, instead of the usual limits. */
   denseSlots?: number;
+  /** Optional work cap (see Work): stops expensive reroll solves early with TooLargeError. */
+  workLimit?: number;
 }
+
+/** Approximate work units (ns-scale on M1 Pro) for building/stepping reroll trees when a workLimit is set. */
+const WORK_PER_REROLL_BUILD = 100;
+const WORK_PER_REROLL_STEP = 5;
 
 export interface EndgameTable {
   /** Max ship counts included in the pre-solved exact table, per original group index on each side. */
@@ -96,6 +102,7 @@ export function buildEndgameTable(
   battle: Battle,
   caps: [number[], number[]],
   stateBudget: number,
+  workLimit?: number,
 ): EndgameTable | null {
   const capped: Battle = {
     attacker: {
@@ -129,7 +136,8 @@ export function buildEndgameTable(
     new HitEngine(codecs[1], capped.attacker.isNeutral),
     new HitEngine(codecs[0], capped.defender.isNeutral),
   ];
-  const shared = new TreeStore(groups, codecs, engines, [capped.attacker, capped.defender]);
+  const work = workLimit !== undefined ? new Work(workLimit) : null;
+  const shared = new TreeStore(groups, codecs, engines, [capped.attacker, capped.defender], work);
 
   // Canonical initiative order (defender wins ties; listed order within each side).
   const aOrder = groups.map((g, i) => ({ g, i })).filter((x) => x.g.side === 0).sort((a, b) => b.g.profile.initiative - a.g.profile.initiative || a.i - b.i).map((x) => x.i);
@@ -138,8 +146,14 @@ export function buildEndgameTable(
   const eOrd = order.filter((g) => hasDice(groups[g].profile.cannons));
   if (eOrd.length === 0) return null;
 
-  const solver = new Solver(capped, groups, codecs, shared, [], eOrd, true, { stateLimit: stateBudget });
-  const dense = solver.solveEngagementOnly();
+  const solver = new Solver(capped, groups, codecs, shared, [], eOrd, true, { stateLimit: stateBudget, workLimit }, work);
+  let dense: { val: Float64Array[]; prevShooter: Int8Array; states: number } | null;
+  try {
+    dense = solver.solveEngagementOnly();
+  } catch (err) {
+    if (err instanceof TooLargeError) return null;
+    throw err;
+  }
   if (!dense) return null;
 
   const { val, prevShooter, states } = dense;
@@ -365,15 +379,49 @@ const isArmed = (p: CombatProfile, kind: 'missiles' | 'cannons') => hasDice(p[ki
 const RIFT_SLOW_STATES = 10_000;
 /** Battles with repair (Morph Shield) take longer per state than plain battles: show a quick estimate first above this. */
 const REPAIR_SLOW_STATES = 250_000;
+/** Battles with Lyra rerolls do more work per state than plain battles: show a quick estimate first above this. */
+const REROLL_SLOW_STATES = 3_000_000;
+/** States times max group roll space above which a reroll battle takes long enough to show an estimate first. */
+const REROLL_SLOW_WORK = 1_000_000_000;
+
+export const hasRerolls = (battle: Battle): boolean =>
+  (battle.attacker.rerolls ?? 0) > 0 || (battle.defender.rerolls ?? 0) > 0;
+
+/** Upper bound on distinct cannon rolls for the largest group on any side that has rerolls. */
+function maxRerollGroupRolls(battle: Battle): number {
+  let maxRolls = 1;
+  for (const s of [0, 1] as const) {
+    const side = s === 0 ? battle.attacker : battle.defender;
+    if ((side.rerolls ?? 0) === 0) continue;
+    const enemy = s === 0 ? battle.defender : battle.attacker;
+    const shields = new Set<number>();
+    for (const g of enemy.groups) if (g.count > 0) shields.add(g.profile.shield);
+    const faces = 1 + shields.size;
+    for (const g of side.groups) {
+      if (g.count <= 0) continue;
+      let rolls = 1;
+      for (const col of DIE_COLOURS) {
+        const n = g.count * g.profile.cannons[col];
+        if (n > 0) rolls *= multisetCount(n, faces - 1);
+      }
+      if (rolls > maxRolls) maxRolls = rolls;
+    }
+  }
+  return maxRolls;
+}
 
 /**
  * Whether an exact solve would take long, often only to find that the battle has too many states. Battles with Rift
- * weapons or large repair battles are slow by nature. Others are when their tables would be too big, so that states are looked up one by one.
+ * weapons, large repair battles, or large/high-branching reroll battles are slow by nature. Others are when their
+ * tables would be too big, so that states are looked up one by one.
  */
 export function exactIsSlow(battle: Battle): boolean {
   const { states, orders } = focusedSize(battle, Infinity);
   if (hasRift(battle)) return states > RIFT_SLOW_STATES;
   if (hasRepair(battle)) return states > REPAIR_SLOW_STATES;
+  if (hasRerolls(battle) && (states > REROLL_SLOW_STATES || states * Math.min(maxRerollGroupRolls(battle), 50_000) > REROLL_SLOW_WORK)) {
+    return true;
+  }
   const missileOnly = ([battle.attacker, battle.defender] as const).some((side, s) => {
     const damages = sideHitDamages(side, 'all'), byCannon = sideHitDamages(side, 'cannons');
     const enemy = s === 0 ? battle.defender : battle.attacker;
@@ -430,6 +478,7 @@ export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, work
     ...opts,
     stateLimit: limit,
     denseSlots: limit,
+    workLimit,
   }));
 }
 
@@ -459,7 +508,8 @@ function solveOrders(
   cannonGeneratesAll: boolean,
   opts: SolverOptions,
 ): BattleResult {
-  const shared = new TreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
+  const work = opts.workLimit !== undefined ? new Work(opts.workLimit) : null;
+  const shared = new TreeStore(groups, codecs, engines, [battle.attacker, battle.defender], work);
   const { aOrders, dOrders } = ordersToTry(battle, groups);
 
   // Defender commits to a tie order first; the attacker responds.
@@ -474,7 +524,7 @@ function solveOrders(
       const key = orderKey(groups, order);
       let r = orderCache.get(key);
       if (!r) {
-        r = new Solver(battle, groups, codecs, shared, mOrd, eOrd, cannonGeneratesAll, opts).run();
+        r = new Solver(battle, groups, codecs, shared, mOrd, eOrd, cannonGeneratesAll, opts, work).run();
         orderCache.set(key, r);
       }
       if (!bestForAttacker || r.attackerWin > bestForAttacker.attackerWin) bestForAttacker = r;
@@ -500,16 +550,14 @@ export class TreeStore {
   private fastMissileRows: (((FastTree | undefined)[] | Map<number, FastTree>)[] | null)[];
   private bySig = new Map<string, (FastTree | undefined)[] | Map<number, FastTree>>();
   readonly rerolls: RerollTrees;
-  /** Cannon reroll trees: [group][alive * (max rerolls + 1) + rerolls][enemy]. */
-  private rerollRows: (RerollTree | undefined)[][][] = [];
   private oneHitGraphs: (OneHitGraph | undefined)[][] = [[], []];
 
-  constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side]) {
+  constructor(groups: FlatGroup[], codecs: [SideCodec, SideCodec], engines: [HitEngine, HitEngine], sides: [Side, Side], work?: Work | null) {
     this.groups = groups;
     this.codecs = codecs;
     this.engines = engines;
     this.sides = sides;
-    this.rerolls = new RerollTrees(groups, codecs, engines, sides);
+    this.rerolls = new RerollTrees(groups, codecs, engines, sides, work ? (size) => work.add(size * WORK_PER_REROLL_BUILD) : undefined);
     const makeArenaRows = (kind: 'cannons' | 'missiles') =>
       groups.map((g) => {
         const d = g.profile[kind];
@@ -619,12 +667,6 @@ export class TreeStore {
     }
     return t;
   }
-
-  /** Cannon reroll trees by enemy state for one (group, alive, rerolls), to be filled from `rerolls`. */
-  rerollRow(g: number, alive: number, rerolls: number, maxRerolls: number): (RerollTree | undefined)[] {
-    const rows = (this.rerollRows[g] ??= []);
-    return (rows[alive * (maxRerolls + 1) + rerolls] ??= new Array(this.codecs[1 - this.groups[g].side].size));
-  }
 }
 
 /** All orderings a side may choose for its groups that are tied on initiative. */
@@ -666,48 +708,6 @@ export function firingOrder(groups: { profile: CombatProfile }[], aOrder: number
 }
 
 // ---------- FastTree evaluation helpers (monomorphic, zero-allocation) ----------
-
-function evalFastMax(t: FastTree, V: Float64Array, base: number): number {
-  let a = 0;
-  const fp = t.forcedProb;
-  const fe = t.forcedEnemy;
-  for (let i = 0; i < fp.length; i++) a += fp[i] * V[base + fe[i]];
-  const cp = t.choiceProb;
-  const co = t.choiceOffsets;
-  const ce = t.choiceEnemies;
-  for (let i = 0; i < cp.length; i++) {
-    let k = co[i];
-    const end = co[i + 1];
-    let best = V[base + ce[k]];
-    for (k++; k < end; k++) {
-      const v = V[base + ce[k]];
-      if (v > best) best = v;
-    }
-    a += cp[i] * best;
-  }
-  return a;
-}
-
-function evalFastMin(t: FastTree, V: Float64Array, base: number): number {
-  let a = 0;
-  const fp = t.forcedProb;
-  const fe = t.forcedEnemy;
-  for (let i = 0; i < fp.length; i++) a += fp[i] * V[base + fe[i]];
-  const cp = t.choiceProb;
-  const co = t.choiceOffsets;
-  const ce = t.choiceEnemies;
-  for (let i = 0; i < cp.length; i++) {
-    let k = co[i];
-    const end = co[i + 1];
-    let best = V[base + ce[k]];
-    for (k++; k < end; k++) {
-      const v = V[base + ce[k]];
-      if (v < best) best = v;
-    }
-    a += cp[i] * best;
-  }
-  return a;
-}
 
 function evalTreeFn(t: FastTree, shooter: SideIdx, valOf: (e: number) => number): number {
   let a = 0;
@@ -813,6 +813,7 @@ class Solver {
   private useDense: boolean;
   private limit: number;
   private opts: SolverOptions;
+  private work: Work | null;
 
   // Engagement value storage (either dense unit-stride arrays or sparse map)
   private denseVal: Float64Array[] | null = null;
@@ -831,7 +832,9 @@ class Solver {
     engageOrder: number[],
     cannonGeneratesAll: boolean,
     opts: SolverOptions,
+    work: Work | null = null,
   ) {
+    this.work = work;
     this.groups = groups;
     this.codecs = codecs;
     this.shared = shared;
@@ -2159,7 +2162,7 @@ class Solver {
     }
   }
 
-  /** Reroll layers: r0 + r1 > 0. Each tree is evaluated once; Newton runs on scalars only. */
+  /** Reroll layers: r0 + r1 > 0. Loops (s0, s1) outer and advances each reroll tree by 1 layer per increment of r. */
   private solveDenseRerolls(val: Float64Array[]) {
     const ne = this.engageOrder.length;
     const S0 = this.S0;
@@ -2181,39 +2184,80 @@ class Solver {
     const nextIdx = this.nextIdx;
     const prevShooter = this.prevShooter;
     const shared = this.shared;
+    const arena = shared.arena;
     const onProgress = this.opts.onProgress;
+    const work = this.work;
 
     const aa = new Float64Array(ne);
     const bb = new Float64Array(ne);
     const rowAlive0 = new Uint8Array(ne);
+    const curAlive = new Uint8Array(ne);
+    const arenaIds = new Int32Array(ne);
+    const rTrees: (RerollTree | null)[] = new Array(ne).fill(null);
     const hitExp = new Float64Array(ne);
     const pMissArr = new Float64Array(ne);
     const missRerollArr = new Float64Array(ne);
     const r0Stride = R0 + 1;
-    const values = new RerollValues();
-    /** V offset of the shooter's row by rerolls left. */
-    const bases = new Int32Array(Math.max(R0, R1) + 1);
 
-    for (let r1 = 0; r1 <= R1; r1++) {
-      for (let r0 = 0; r0 <= R0; r0++) {
-        if (r0 === 0 && r1 === 0) continue;
-        const rl = r1 * r0Stride + r0;
-        const lOff = rl * layerSize;
-        for (let s0 = 1; s0 < S0; s0++) {
-          const hc0 = hasC0[s0];
-          const aBase0 = s0 * ng0;
-          for (let j = 0; j < ne; j++) {
-            if (engageSide[j] === 0) rowAlive0[j] = alive0[aBase0 + engageLocal[j]];
+    // Side-0 steppers (one per side-0 group, reused for r0 = 1..R0 at each r1).
+    const step0: (RerollStepper | null)[] = new Array(ne).fill(null);
+    // Side-1 steppers (one per side-1 group and r0, reused as r1 = 1..R1 increments).
+    const step1: (RerollStepper[] | null)[] = new Array(ne).fill(null);
+    for (let j = 0; j < ne; j++) {
+      if (engageSide[j] === 0 && R0 > 0) step0[j] = new RerollStepper();
+      else if (engageSide[j] === 1 && R1 > 0) step1[j] = Array.from({ length: r0Stride }, () => new RerollStepper());
+    }
+
+    for (let s0 = 1; s0 < S0; s0++) {
+      const hc0 = hasC0[s0];
+      const aBase0 = s0 * ng0;
+      for (let j = 0; j < ne; j++) {
+        if (engageSide[j] === 0) rowAlive0[j] = alive0[aBase0 + engageLocal[j]];
+      }
+      const s0S1 = s0 * S1;
+      for (let s1 = 1; s1 < S1; s1++) {
+        if ((hc0 | hasC1[s1]) === 0) continue;
+        const aBase1 = s1 * ng1;
+        const s1S0 = s1 * S0;
+
+        // Pre-fetch trees and arena IDs once for this (s0, s1) across all (r1, r0) layers.
+        for (let j = 0; j < ne; j++) {
+          const side = engageSide[j] as SideIdx;
+          const alive = side === 0 ? rowAlive0[j] : alive1[aBase1 + engageLocal[j]];
+          curAlive[j] = alive;
+          if (alive === 0) {
+            rTrees[j] = null;
+            arenaIds[j] = 0;
+            continue;
           }
-          const s0S1 = s0 * S1;
-          for (let s1 = 1; s1 < S1; s1++) {
-            if ((hc0 | hasC1[s1]) === 0) continue;
-            const aBase1 = s1 * ng1;
-            const s1S0 = s1 * S0;
+          const g = engageOrder[j];
+          const enemyIdx = side === 0 ? s1 : s0;
+          const maxR = side === 0 ? R0 : R1;
+          rTrees[j] = maxR > 0 ? shared.rerolls.get(g, 'cannons', alive, enemyIdx) : null;
+          arenaIds[j] = shared.getArenaId(g, 'cannons', alive, enemyIdx);
+        }
+
+        // Snapshot arena typed-array refs AFTER getArenaId may have grown the arena.
+        const arPStay = arena.pStay;
+        const arFStart = arena.fStart;
+        const arFEnd = arena.fEnd;
+        const arFP = arena.forcedProb;
+        const arFE = arena.forcedEnemy;
+        const arCStart = arena.cStart;
+        const arCEnd = arena.cEnd;
+        const arCP = arena.choiceProb;
+        const arCO = arena.choiceOff;
+        const arCE = arena.choiceEnemy;
+
+        for (let r1 = 0; r1 <= R1; r1++) {
+          for (let r0 = 0; r0 <= R0; r0++) {
+            if (r0 === 0 && r1 === 0) continue;
+            const rl = r1 * r0Stride + r0;
+            const lOff = rl * layerSize;
 
             for (let j = 0; j < ne; j++) {
               const side = engageSide[j] as SideIdx;
-              const alive = side === 0 ? rowAlive0[j] : alive1[aBase1 + engageLocal[j]];
+              const alive = curAlive[j];
               if (alive === 0) {
                 hitExp[j] = 0;
                 pMissArr[j] = 1;
@@ -2226,24 +2270,52 @@ class Solver {
               const rShooter = side === 0 ? r0 : r1;
 
               if (rShooter === 0) {
-                const tree = shared.getFast(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
-                pMissArr[j] = tree.pStay;
-                hitExp[j] = side === 0 ? evalFastMax(tree, V, lOff + rowBase) : evalFastMin(tree, V, lOff + rowBase);
-                missRerollArr[j] = side === 0 ? -Infinity : Infinity;
-              } else {
-                const enemyIdx = side === 0 ? s1 : s0;
-                const g = engageOrder[j];
-                const maxR = side === 0 ? R0 : R1;
-                const row = shared.rerollRow(g, alive, rShooter, maxR);
-                const tree = (row[enemyIdx] ??= shared.rerolls.get(g, 'cannons', alive, enemyIdx, rShooter));
-                for (let left = 0; left <= rShooter; left++) {
-                  bases[left] = (side === 0 ? r1 * r0Stride + left : left * r0Stride + r0) * layerSize + rowBase;
+                const id = arenaIds[j];
+                const base = lOff + rowBase;
+                let a = 0;
+                for (let fi = arFStart[id], feEnd = arFEnd[id]; fi < feEnd; fi++) a += arFP[fi] * V[base + arFE[fi]];
+                if (side === 0) {
+                  for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                    let k = arCO[ci];
+                    const end = arCO[ci + 1];
+                    let best = V[base + arCE[k]];
+                    for (k++; k < end; k++) {
+                      const v = V[base + arCE[k]];
+                      if (v > best) best = v;
+                    }
+                    a += arCP[ci] * best;
+                  }
+                  missRerollArr[j] = -Infinity;
+                } else {
+                  for (let ci = arCStart[id], ceEnd = arCEnd[id]; ci < ceEnd; ci++) {
+                    let k = arCO[ci];
+                    const end = arCO[ci + 1];
+                    let best = V[base + arCE[k]];
+                    for (k++; k < end; k++) {
+                      const v = V[base + arCE[k]];
+                      if (v < best) best = v;
+                    }
+                    a += arCP[ci] * best;
+                  }
+                  missRerollArr[j] = Infinity;
                 }
-                values.fromTable(tree, side, V, bases);
-                const miss = values.bestMiss(tree, side);
-                missRerollArr[j] = miss >= 0 ? values.gamble[miss] : side === 0 ? -Infinity : Infinity;
+                pMissArr[j] = arPStay[id];
+                hitExp[j] = a;
+              } else {
+                const tree = rTrees[j]!;
+                const st = side === 0 ? step0[j]! : step1[j]![r0];
+                if (rShooter === 1) {
+                  const base0 = (side === 0 ? r1 * r0Stride : r0) * layerSize + rowBase;
+                  st.initZero(tree, side, V, base0);
+                } else {
+                  const prevBase = (side === 0 ? r1 * r0Stride + (r0 - 1) : (r1 - 1) * r0Stride + r0) * layerSize + rowBase;
+                  st.patchMiss(V[prevBase + (side === 0 ? s1 : s0)], side);
+                }
+                st.step(tree, side, V, lOff + rowBase);
+                if (work) work.add(tree.template.layerWork * WORK_PER_REROLL_STEP);
                 pMissArr[j] = tree.pMiss;
-                hitExp[j] = values.hits(tree);
+                hitExp[j] = st.hits;
+                missRerollArr[j] = st.missVal;
               }
             }
 
@@ -2344,13 +2416,13 @@ class Solver {
         );
         missRerollArr[j] = side === 0 ? -Infinity : Infinity;
       } else {
-        const tree = this.shared.rerolls.get(g, 'cannons', alive, enemyIdx, rShooter);
+        const tree = this.shared.rerolls.get(g, 'cannons', alive, enemyIdx);
         const values = new RerollValues();
-        values.fromFunction(tree, side, (e, left) => (side === 0 ? this.engageValue(s0, e, left, r1, nj) : this.engageValue(e, s1, r0, left, nj)));
-        const miss = values.bestMiss(tree, side);
-        missRerollArr[j] = miss >= 0 ? values.gamble[miss] : side === 0 ? -Infinity : Infinity;
+        values.fromFunction(tree, rShooter, side, (e, left) => (side === 0 ? this.engageValue(s0, e, left, r1, nj) : this.engageValue(e, s1, r0, left, nj)));
+        if (this.work) this.work.add(rShooter * tree.template.layerWork * WORK_PER_REROLL_STEP);
+        missRerollArr[j] = values.missVal;
         pMissArr[j] = tree.pMiss;
-        hitExp[j] = values.hits(tree);
+        hitExp[j] = values.hitExp;
       }
     }
 
@@ -2415,14 +2487,15 @@ class Solver {
       );
       v = hitV + (tree.pStay > 0 ? tree.pStay * this.missileValue(s0, s1, r0, r1, idx + 1) : 0);
     } else {
-      const tree = this.shared.rerolls.get(g, 'missiles', alive, enemyIdx, rShooter);
-      const values = this.missileRerolls(tree, side, s0, s1, r0, r1, idx + 1);
-      v = values.hits(tree);
+      const tree = this.shared.rerolls.get(g, 'missiles', alive, enemyIdx);
+      const values = this.missileRerolls(tree, rShooter, side, s0, s1, r0, r1, idx + 1);
+      if (this.work) this.work.add(rShooter * tree.template.layerWork * WORK_PER_REROLL_STEP);
+      v = values.hitExp;
       if (tree.pMiss > 0) {
         const keep = this.missileValue(s0, s1, r0, r1, idx + 1);
-        const miss = values.bestMiss(tree, side);
-        const take = miss >= 0 && (side === 0 ? values.gamble[miss] > keep : values.gamble[miss] < keep);
-        v += tree.pMiss * (take ? values.gamble[miss] : keep);
+        const mv = values.missVal;
+        const take = side === 0 ? mv > keep : mv < keep;
+        v += tree.pMiss * (take ? mv : keep);
       }
     }
 
@@ -2432,9 +2505,9 @@ class Solver {
   }
 
   /** What missiles with rerolls are worth to `side`, when `next` is the activation after them. */
-  private missileRerolls(tree: RerollTree, side: SideIdx, s0: number, s1: number, r0: number, r1: number, next: number): RerollValues {
+  private missileRerolls(tree: RerollTree, rerolls: number, side: SideIdx, s0: number, s1: number, r0: number, r1: number, next: number): RerollValues {
     const values = new RerollValues();
-    values.fromFunction(tree, side, (e, left) =>
+    values.fromFunction(tree, rerolls, side, (e, left) =>
       side === 0 ? this.missileValue(s0, e, left, r1, next) : this.missileValue(e, s1, r0, left, next),
     );
     return values;
@@ -2516,15 +2589,16 @@ class Solver {
           if (tree.pStay > 0) addTo(next, s0, s1, r0, r1, m * tree.pStay);
           pushChance(tree, m, r0, r1);
         } else {
-          const tree = this.shared.rerolls.get(g, 'missiles', alive, enemyIdx, rShooter);
-          const values = this.missileRerolls(tree, side, s0, s1, r0, r1, k + 1);
-          let miss = values.bestMiss(tree, side);
+          const tree = this.shared.rerolls.get(g, 'missiles', alive, enemyIdx);
+          const values = this.missileRerolls(tree, rShooter, side, s0, s1, r0, r1, k + 1);
+          let takeMiss = false;
           if (tree.pMiss > 0) {
             const keep = this.missileValue(s0, s1, r0, r1, k + 1);
-            if (miss >= 0 && !(side === 0 ? values.gamble[miss] > keep + 1e-15 : values.gamble[miss] < keep - 1e-15)) miss = -1;
-            if (miss < 0) addTo(next, s0, s1, r0, r1, m * tree.pMiss);
+            const mv = values.missVal;
+            takeMiss = side === 0 ? mv > keep + 1e-15 : mv < keep - 1e-15;
+            if (!takeMiss) addTo(next, s0, s1, r0, r1, m * tree.pMiss);
           }
-          values.play(tree, side, m, miss, (e, left, dm) =>
+          values.play(tree, rShooter, side, m, takeMiss, (e, left, dm) =>
             side === 0 ? addTo(next, s0, e, left, r1, dm) : addTo(next, e, s1, r0, left, dm),
           );
         }
@@ -2658,17 +2732,19 @@ class Solver {
     const u = new Float64Array(ne);
     const M = new Float64Array(ne);
     const treeIds = new Int32Array(ne);
-    /** Gamble to take after a first roll that does nothing, or -1. */
-    const missGambles = new Int32Array(ne);
-    const values = new RerollValues();
+    /** Whether a first roll that does nothing takes its best gamble (1) or is kept (0). */
+    const takeMiss = new Uint8Array(ne);
+    const rerollValues = Array.from({ length: ne }, () => new RerollValues());
+    const rerollTrees: (RerollTree | null)[] = new Array(ne).fill(null);
     const bases = new Int32Array(Math.max(R0, R1) + 1);
     const evaluate = (j: number, alive: number, s0: number, s1: number, r0: number, r1: number): RerollTree => {
       const side = engageSide[j] as SideIdx;
       const rShooter = side === 0 ? r0 : r1;
-      const tree = shared.rerolls.get(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0, rShooter);
+      const tree = shared.rerolls.get(engageOrder[j], 'cannons', alive, side === 0 ? s1 : s0);
       for (let left = 0; left <= rShooter; left++)
         bases[left] = (side === 0 ? r1 * r0Stride + left : left * r0Stride + r0) * layerSize + (side === 0 ? s0 * S1 : s1 * S0);
-      values.fromTable(tree, side, val[nextIdx[j]], bases);
+      rerollValues[j].fromTable(tree, rShooter, side, val[nextIdx[j]], bases);
+      rerollTrees[j] = tree;
       return tree;
     };
 
@@ -2807,7 +2883,7 @@ class Solver {
               for (let j = 0; j < ne; j++) {
                 const side = engageSide[j] as SideIdx;
                 const alive = side === 0 ? alive0[aBase0 + engageLocal[j]] : alive1[aBase1 + engageLocal[j]];
-                missGambles[j] = -1;
+                takeMiss[j] = 0;
                 if (alive === 0) {
                   u[j] = 1;
                   continue;
@@ -2821,10 +2897,10 @@ class Solver {
                   const tree = evaluate(j, alive, s0, s1, r0, r1);
                   const nj = nextIdx[j];
                   const keep = val[nj][lOff + (prevShooter[nj] === 0 ? s0S1 + s1 : s1S0 + s0)];
-                  const miss = values.bestMiss(tree, side);
-                  if (miss >= 0 && (side === 0 ? values.gamble[miss] > keep + 1e-15 : values.gamble[miss] < keep - 1e-15)) {
+                  const mv = rerollValues[j].missVal;
+                  if (side === 0 ? mv > keep + 1e-15 : mv < keep - 1e-15) {
                     u[j] = 0;
-                    missGambles[j] = miss;
+                    takeMiss[j] = 1;
                   } else {
                     u[j] = tree.pMiss;
                   }
@@ -2856,8 +2932,7 @@ class Solver {
                 if (rShooter === 0) {
                   pushArena(treeIds[j], mj, side, V, lOff + rowBase, 1, s0, s1, rl, nj);
                 } else {
-                  const tree = evaluate(j, alive, s0, s1, r0, r1);
-                  values.play(tree, side, mj, missGambles[j], (e, left, dm) => {
+                  rerollValues[j].play(rerollTrees[j]!, rShooter, side, mj, takeMiss[j] === 1, (e, left, dm) => {
                     if (side === 0) addMass(s0, e, r1 * r0Stride + left, nj, dm);
                     else addMass(e, s1, left * r0Stride + r0, nj, dm);
                   });
@@ -2945,8 +3020,8 @@ class Solver {
 
     const u = new Float64Array(ne);
     const M = new Float64Array(ne);
-    /** Gamble to take after a first roll that does nothing, or -1. */
-    const missGambles = new Int32Array(ne);
+    /** Whether a first roll that does nothing takes its best gamble (1) or is kept (0). */
+    const takeMiss = new Uint8Array(ne);
     const rerollValues: (RerollValues | null)[] = new Array(ne).fill(null);
 
     while (buckets.size > 0) {
@@ -2968,7 +3043,7 @@ class Solver {
           const g = this.engageOrder[j];
           const side = this.engageSide[j] as SideIdx;
           const alive = this.codecs[side].aliveIn(side === 0 ? s0 : s1, this.engageLocal[j]);
-          missGambles[j] = -1;
+          takeMiss[j] = 0;
           if (alive === 0) {
             u[j] = 1;
             continue;
@@ -2978,17 +3053,17 @@ class Solver {
           if (rShooter === 0) {
             u[j] = this.shared.getFast(g, 'cannons', alive, enemyIdx).pStay;
           } else {
-            const tree = this.shared.rerolls.get(g, 'cannons', alive, enemyIdx, rShooter);
+            const tree = this.shared.rerolls.get(g, 'cannons', alive, enemyIdx);
             const nj = this.nextIdx[j];
             const values = (rerollValues[j] = new RerollValues());
-            values.fromFunction(tree, side, (en, left) =>
+            values.fromFunction(tree, rShooter, side, (en, left) =>
               side === 0 ? this.engageValue(s0, en, left, r1, nj) : this.engageValue(en, s1, r0, left, nj),
             );
             const keep = this.engageValue(s0, s1, r0, r1, nj);
-            const miss = values.bestMiss(tree, side);
-            if (miss >= 0 && (side === 0 ? values.gamble[miss] > keep + 1e-15 : values.gamble[miss] < keep - 1e-15)) {
+            const mv = values.missVal;
+            if (side === 0 ? mv > keep + 1e-15 : mv < keep - 1e-15) {
               u[j] = 0;
-              missGambles[j] = miss;
+              takeMiss[j] = 1;
             } else {
               u[j] = tree.pMiss;
             }
@@ -3039,8 +3114,8 @@ class Solver {
           if (rShooter === 0) {
             pushChanceSparse(this.shared.getFast(g, 'cannons', alive, enemyIdx), mj, r0, r1);
           } else {
-            const tree = this.shared.rerolls.get(g, 'cannons', alive, enemyIdx, rShooter);
-            rerollValues[j]!.play(tree, side, mj, missGambles[j], (en, left, dm) => {
+            const tree = this.shared.rerolls.get(g, 'cannons', alive, enemyIdx);
+            rerollValues[j]!.play(tree, rShooter, side, mj, takeMiss[j] === 1, (en, left, dm) => {
               if (side === 0) addEngage(s0, en, left, r1, nj, dm);
               else addEngage(en, s1, r0, left, nj, dm);
             });
