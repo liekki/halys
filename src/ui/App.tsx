@@ -167,6 +167,8 @@ export default function App() {
   const looks = fleetLooks(state.attacker.species, state.defender.kind === 'neutral' ? null : state.defender.species);
   const colors = { attacker: looks.attacker.glow, defender: looks.defender.glow };
   const names = { attacker: fleetName(state.attacker), defender: fleetName(state.defender) };
+  const rerollsOf = (sd: BattleState['defender']) => (sd.kind === 'player' && sd.species === 'lyra' ? sd.rerolls : null);
+  const rerolls = { attacker: rerollsOf(state.attacker), defender: rerollsOf(state.defender) };
   const groups = useMemo(() => ({ attacker: groupInfos(state, 'attacker'), defender: groupInfos(state, 'defender') }), [state]);
   const built = useMemo(() => toBattle(state), [state]);
   const { status, last } = useSolver(built);
@@ -178,13 +180,14 @@ export default function App() {
       <Battlefield
         attacker={{ look: looks.attacker, groups: groups.attacker }}
         defender={{ look: looks.defender, groups: groups.defender }}
+        upperRerolls={rerolls.defender !== null}
         selected={sel}
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
         onUndo={step ? undo : null}
         onBattles={() => setSheet({ kind: 'battles' })}
       >
-        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s, since: history.made })}
+        <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} rerolls={rerolls} onRerolls={(s, value) => dispatch({ type: 'setSideOption', side: s, option: 'rerolls', value })} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s, since: history.made })}
           onInstall={offer === 'button' ? () => (install === 'dialog' ? void showInstallDialog() : setSheet({ kind: 'install' })) : null}
           onUpdate={updateReady ? applyUpdate : null} />
       </Battlefield>

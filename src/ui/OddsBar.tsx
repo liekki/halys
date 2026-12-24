@@ -2,10 +2,11 @@
 // upper fleet's in the top-right, the logo between them, and the split as a flat bar along
 // the top edge. Each fleet's odds are a framed plate with its name on a pointed tab, like the board's part
 // tiles. A draw (both fleets destroyed, Rift weapons only) is the dark gap left between the two fills; the odds sheet gives its number. The header opens the odds sheet, except the name under
-// each fleet's odds, which opens that fleet's settings (species, neutral or player).
+// each fleet's odds, which opens that fleet's settings (species, neutral or player), and under it the rerolls of a Lyra fleet.
 import type { BattleResult } from '../combat/types';
-import type { SideId } from '../state/battle';
+import { MAX_REROLLS, type SideId } from '../state/battle';
 import { TabEdge } from './board/Icons';
+import { Count } from './Count';
 import { Logo } from './Logo';
 import { pct } from './pct';
 import type { SolveStatus } from './useSolver';
@@ -17,6 +18,9 @@ interface Props {
   colors: { attacker: string; defender: string };
   /** Who each fleet belongs to: a species, or "Neutrals". */
   names: Record<SideId, string>;
+  /** Each fleet's rerolls; null when it isn't Lyra's. */
+  rerolls: Record<SideId, number | null>;
+  onRerolls: (side: SideId, n: number) => void;
   onOpen: () => void;
   onSide: (side: SideId) => void;
   /** Installs the app; null where it can't be, or already is. */
@@ -25,7 +29,7 @@ interface Props {
   onUpdate: (() => void) | null;
 }
 
-export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall, onUpdate }: Props) {
+export function OddsBar({ status, last, colors, names, rerolls, onRerolls, onOpen, onSide, onInstall, onUpdate }: Props) {
   const result = status.kind === 'done' || status.kind === 'refining' ? status.result : status.kind === 'running' ? last : null;
   const message = status.kind === 'idle' || status.kind === 'error' ? status.message : null;
   const approx = result?.approximate ? '≈' : '';
@@ -51,6 +55,7 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
           {result ? pct(a) : '…'}
         </b>
         <Who side="attacker" name={names.attacker} onSide={onSide} />
+        <Rerolls side="attacker" n={rerolls.attacker} onRerolls={onRerolls} />
       </span>
       <span className="odds-mid">
         <Logo />
@@ -76,6 +81,7 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
           {result ? pct(d) : '…'}
         </b>
         <Who side="defender" name={names.defender} onSide={onSide} />
+        <Rerolls side="defender" n={rerolls.defender} onRerolls={onRerolls} />
       </span>
     </div>
   );
@@ -90,6 +96,18 @@ function Who({ side, name, onSide }: { side: SideId; name: string; onSide: (side
         <path d="M1 1l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
     </button>
+  );
+}
+
+/** Lyra's unused Colony Ships. Hangs below the header, over the battlefield. */
+function Rerolls({ side, n, onRerolls }: { side: SideId; n: number | null; onRerolls: Props['onRerolls'] }) {
+  if (n === null) return null;
+  const fleet = side === 'attacker' ? 'Lower' : 'Upper';
+  return (
+    <span className="rerolls" role="group" aria-label={`${fleet} fleet: rerolls`}>
+      Rerolls
+      <Count n={n} min={0} max={MAX_REROLLS} onChange={(to) => onRerolls(side, to)} less="One reroll fewer" more="One reroll more" />
+    </span>
   );
 }
 

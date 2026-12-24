@@ -1,14 +1,14 @@
 // Undo: the battle, and the battles before it that the player can go back to. Wraps `reduce`, whose actions
 // pass through unchanged. Kept in memory only; just the battle itself is saved.
-import { countOf, reduce, sameRef, type Action, type BattleState, type GroupRef } from './battle';
+import { countOf, reduce, type Action, type BattleState, type GroupRef } from './battle';
 
 /** One change the player can take back. */
 export interface Step {
   before: BattleState;
   /** The group it changed, if just one: opened again by undo. */
   ref: GroupRef | null;
-  /** Whether it changed the number of ships. Further count changes to the same group join it. */
-  count: boolean;
+  /** The number it changed, a group's ships or a fleet's rerolls: further changes to the same one join it. Null for other changes. */
+  count: string | null;
   /** Rises with every step made, and is never used again. */
   n: number;
 }
@@ -48,6 +48,9 @@ function byKey(v: object): Record<string, unknown> {
   return v as Record<string, unknown>;
 }
 
+const countIn = (a: HistoryAction): string | null =>
+  a.type === 'setCount' ? `${a.ref.side}:${a.ref.key}` : a.type === 'setSideOption' && a.option === 'rerolls' ? `${a.side} rerolls` : null;
+
 export function reduceHistory(h: History, a: HistoryAction): History {
   const last = lastStep(h);
   if (a.type === 'undo') {
@@ -60,8 +63,8 @@ export function reduceHistory(h: History, a: HistoryAction): History {
   const battle = a.type === 'replace' ? a.battle : reduce(h.battle, a);
   if (same(battle, h.battle)) return h;
   if (a.type === 'prune') return { ...h, battle };
-  const count = a.type === 'setCount', ref = 'ref' in a ? a.ref : null;
-  if (count && last?.count && sameRef(last.ref, ref)) {
+  const count = countIn(a), ref = 'ref' in a ? a.ref : null;
+  if (count && last?.count === count) {
     // Back at the count it started from: nothing left to undo.
     return { ...h, battle, past: same(battle, last.before) ? h.past.slice(0, -1) : h.past };
   }

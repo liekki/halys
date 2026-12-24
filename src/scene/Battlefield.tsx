@@ -15,6 +15,8 @@ export interface FleetProps {
 interface Props {
   attacker: FleetProps;
   defender: FleetProps;
+  /** The upper fleet's rerolls are shown under its name: its + button goes below them. */
+  upperRerolls: boolean;
   selected: GroupRef | null;
   onSelect: (ref: GroupRef | null) => void;
   onAdd: (side: SideId) => void;
@@ -53,15 +55,17 @@ const BTN_BOTTOM = 16;
 const COLUMN = 460;
 /** The + buttons sit outside the hex's slanted sides: in the screen's corners on phones, beside the hex on wider windows. */
 const BTN = 36, BTN_EDGE = 12, BTN_GAP = 12;
+/** Room for the rerolls under a fleet's name (CSS .rerolls): height, and width from the window's side. */
+const REROLLS = 38, REROLLS_W = 156;
 const ODDS_BAR = 76; // the header (odds and logo) over the top of the field, until it can be measured
 
 /** Left and right margin outside the app column. */
 const columnEdge = (W: number) => Math.max(0, (W - COLUMN) / 2);
 
 /** Where the + buttons go: the attacker's from the left, the defender's from the right. */
-function buttonPlaces(view: View, safeTop: number) {
+function buttonPlaces(view: View, safeTop: number, upperRerolls: boolean) {
   const { W, H } = view;
-  const attacker = { left: BTN_EDGE, top: H - UNDER - BTN_BOTTOM - BTN }, defender = { right: BTN_EDGE, top: safeTop };
+  const attacker = { left: BTN_EDGE, top: H - UNDER - BTN_BOTTOM - BTN }, defender = { right: BTN_EDGE, top: safeTop + (upperRerolls ? REROLLS : 0) };
   if (W <= COLUMN) return { attacker, defender };
   const tile = sectorTile(view), corner = tile.project(-1, 0)[0];
   /** Beside the hex, clear of it at height y: the button's edge nearest the hex's middle, where the hex is widest. */
@@ -71,10 +75,14 @@ function buttonPlaces(view: View, safeTop: number) {
   attacker.top = Math.min(attacker.top, tile.project(0, Math.sqrt(3) / 2)[1] - BTN);
   attacker.left = beside(attacker.top);
   defender.right = beside(defender.top + BTN);
+  if (upperRerolls && defender.right < REROLLS_W && defender.top < safeTop + REROLLS) {
+    defender.top = safeTop + REROLLS;
+    defender.right = beside(defender.top + BTN);
+  }
   return { attacker, defender };
 }
 
-export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onUndo, onBattles, children }: Props) {
+export function Battlefield({ attacker, defender, upperRerolls, selected, onSelect, onAdd, onUndo, onBattles, children }: Props) {
   const field = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -187,7 +195,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
 
   const groups = [...attacker.groups, ...defender.groups];
   const W = size?.W ?? 0, H = size?.H ?? 0;
-  const places = sized && buttonPlaces(viewOf(W, H), safeTop());
+  const places = sized && buttonPlaces(viewOf(W, H), safeTop(), upperRerolls);
 
   if (scene === 'none') {
     return (

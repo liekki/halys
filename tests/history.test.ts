@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countOf, defaultBattle, playerSide, reduce, type BattleState, type GroupRef } from '../src/state/battle';
+import { countOf, defaultBattle, playerSide, reduce, type BattleState, type GroupRef, type SideId } from '../src/state/battle';
 import { lastStep, MAX_STEPS, newHistory, reduceHistory, type History, type HistoryAction } from '../src/state/history';
 
 const INT: GroupRef = { side: 'attacker', key: 'interceptor' };
@@ -72,6 +72,16 @@ describe('undo', () => {
     expect(run(h, part(0, null), count(6)).past).toHaveLength(3);
     // Back where it began: no step.
     expect(run(h, count(2)).past).toHaveLength(0);
+  });
+
+  it('takes back a run of reroll changes at once, for one fleet at a time', () => {
+    const rerolls = (side: SideId, value: number): HistoryAction => ({ type: 'setSideOption', side, option: 'rerolls', value });
+    const h0 = newHistory({ ...start(), attacker: playerSide('lyra', { interceptor: 2 }), defender: playerSide('lyra', { interceptor: 2 }) });
+    const h = run(h0, rerolls('attacker', 1), rerolls('attacker', 2), rerolls('defender', 1));
+    expect(h.past).toHaveLength(2);
+    expect(run(h, undo()).battle.attacker.rerolls).toBe(2);
+    expect(run(h, undo(), undo()).battle).toEqual(h0.battle);
+    expect(run(h0, rerolls('attacker', 1), rerolls('attacker', 0)).past).toHaveLength(0);
   });
 
   it('removes emptied groups without a step, and brings them back', () => {

@@ -107,6 +107,25 @@ test('resetting the battle can be undone, and Undo is disabled when there is not
   await expect(slot(page, 'empty')).toHaveCount(empty + 1);
 });
 
+test('a Lyra fleet has its rerolls under its name, and they change the odds', async ({ page }) => {
+  await page.goto('/');
+  const rerolls = page.getByRole('group', { name: 'Lower fleet: rerolls' });
+  await expect(odds(page)).toBeVisible();
+  await expect(rerolls).toHaveCount(0);
+  await lowerFleet(page).click();
+  await page.getByRole('radio', { name: 'Enlightened of Lyra' }).click();
+  await page.keyboard.press('Escape');
+  await expect(rerolls).toContainText('0');
+  await expect(rerolls.getByRole('button', { name: 'One reroll fewer' })).toBeDisabled();
+  await expect(odds(page)).toBeVisible();
+  const before = await odds(page).getAttribute('aria-label');
+  await rerolls.getByRole('button', { name: 'One reroll more' }).click();
+  await expect(rerolls).toContainText('1');
+  await expect(odds(page)).not.toHaveAttribute('aria-label', before!);
+  await page.reload();
+  await expect(rerolls).toContainText('1');
+});
+
 test('a damaged link leaves the battle alone', async ({ page }) => {
   await page.goto(LINK.slice(0, -5));
   await expect(page.locator('.notice')).toContainText('damaged or incomplete');

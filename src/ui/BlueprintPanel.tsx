@@ -10,13 +10,14 @@ import { SHIP_TYPE_NAMES, type Blueprint, type ShipType } from '../data/types';
 import { convert, countOf, discoveriesInUse, isDefaultBlueprint, MAX_COUNT, minCount, reduce, SHIP_ORDER, sameRef, sideOf, speciesAvailable, type Action, type BattleState, type GroupRef } from '../state/battle';
 import { toBattle } from '../state/toBattle';
 import { BuiltIn, platePlace } from './board/BuiltIn';
-import { CameraIcon, Minus, NoDrive, Plus, Reset } from './board/Icons';
+import { CameraIcon, NoDrive, Reset } from './board/Icons';
 import { InitBracket } from './board/InitBracket';
 import { PartTile } from './board/PartTile';
 import { pickerOrder } from './board/parts';
 import { Tally } from './board/Tally';
 import { boardOf } from '../scan/geometry';
 import { checkSpecies } from '../scan/species';
+import { Count } from './Count';
 import { PartPicker } from './PartPicker';
 import { CameraView } from './scan/CameraView';
 import { CornerEditor } from './scan/CornerEditor';
@@ -28,17 +29,7 @@ export function Stepper({ state, refG, dispatch }: { state: BattleState; refG: G
   const n = countOf(state, refG) ?? 0;
   const min = minCount(state, refG), max = MAX_COUNT[refG.key] ?? 8;
   return (
-    <span className="count">
-      <button disabled={n <= min} onClick={() => dispatch({ type: 'setCount', ref: refG, count: n - 1 })} aria-label="One ship fewer">
-        <Minus />
-      </button>
-      <b className={n ? '' : 'zero'} aria-live="polite">
-        {n}
-      </b>
-      <button disabled={n >= max} onClick={() => dispatch({ type: 'setCount', ref: refG, count: n + 1 })} aria-label="One ship more">
-        <Plus />
-      </button>
-    </span>
+    <Count n={n} min={min} max={max} onChange={(count) => dispatch({ type: 'setCount', ref: refG, count })} less="One ship fewer" more="One ship more" />
   );
 }
 

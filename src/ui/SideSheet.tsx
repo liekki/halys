@@ -1,5 +1,5 @@
-// Fleet settings: who it is (a species or, for the upper fleet, neutral ships), Antimatter Splitter, Lyra rerolls; plus the
-// global expansion switches.
+// Fleet settings: who it is (a species or, for the upper fleet, neutral ships), Antimatter Splitter; plus the global
+// expansion switches.
 import type { Dispatch } from 'react';
 import { SPECIES } from '../data/blueprints';
 import { sideOf, speciesAvailable, type Action, type BattleState, type SideId } from '../state/battle';
@@ -44,6 +44,7 @@ export function SideSheet({ state, side, dispatch, onUndo, onClose }: Props) {
           </button>
         )}
       </div>
+      {who === 'lyra' && <p className="muted small">Each unused Colony Ship rerolls one die, and the same die can be rerolled again. Set the number of rerolls under the fleet’s name.</p>}
       {sd.kind === 'player' && (
         <>
           <label className="field-row check">
@@ -54,18 +55,6 @@ export function SideSheet({ state, side, dispatch, onUndo, onClose }: Props) {
             />
             <span>Antimatter Splitter</span>
           </label>
-          {sd.species === 'lyra' && (
-            <label className="field-row">
-              <span>Rerolls (unused Colony Ships)</span>
-              <input
-                type="number"
-                min={0}
-                max={6}
-                value={sd.rerolls}
-                onChange={(e) => dispatch({ type: 'setSideOption', side, option: 'rerolls', value: Number(e.target.value) })}
-              />
-            </label>
-          )}
         </>
       )}
       <h4>Expansions</h4>
