@@ -73,6 +73,25 @@ for (const back of ['Go back', 'Undo the last change'])
     await expect(page.getByText('None yet.')).toBeVisible();
   });
 
+test('Share gives a link that opens the battle, and its address is out of sight at once', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // As on a computer: a phone would open its share menu.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'share', { value: undefined }));
+  await page.goto(LINK);
+  await expect(lowerFleet(page)).toContainText('Lyra');
+  await page.getByRole('button', { name: 'Share, save and open battles' }).click();
+  await page.getByRole('button', { name: 'Share', exact: true }).click();
+  await expect(page.getByText('Link copied.')).toBeVisible();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  expect(new URL(link).pathname).toBe('/b/' + LINK.slice('/#b='.length));
+
+  await page.evaluate(() => localStorage.clear());
+  await page.goto('about:blank');
+  await page.goto(link);
+  await expect(lowerFleet(page)).toContainText('Lyra');
+  await expect(page).toHaveURL('/');
+});
+
 test('resetting the battle can be undone, and Undo is disabled when there is nothing to undo', async ({ page }) => {
   await page.goto('/');
   const undo = page.getByRole('button', { name: 'Undo the last change' });

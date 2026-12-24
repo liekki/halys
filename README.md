@@ -23,7 +23,8 @@ offline.
 - **See the odds:** each side's chance to win, and which ships are likely to survive. The part picker
   shows how much your odds would change with each part fitted.
 - **Save and share battles:** keep several on your device, or send someone a link that opens the same battle.
-  The battle is in the link itself and is never sent to the server.
+  Shared links show a picture of the fight and its odds in chats. The battle is in the link itself: the server reads
+  it from there to draw the picture, and keeps no list of battles.
 - **Scan a blueprint:** point your camera at a real blueprint, and an ML model running locally on your phone
   (or other device) detects it and reads its configuration. **Nothing you scan leaves your device**, so your
   pictures are never used to train the model.
@@ -74,6 +75,7 @@ It's built with React, TypeScript, three.js and Vite.
 | `src/scan/` | reading a photographed blueprint |
 | `src/state/` | the battle being planned |
 | `src/ui/` | the rest of the interface |
+| `server/` | link previews for shared battles |
 | `ml/` | training the blueprint scanner's models |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
 
@@ -85,6 +87,14 @@ Every push to `main` is linted, tested and deployed to https://halys.app (see
 `npm run build` also writes `dist/sw.js`, a service worker that stores the whole build on the device. To try it,
 run `npm run preview` after a build; the development server doesn't have it. A new deploy downloads in the
 background, and the "Update" button switches to it.
+
+### Link previews
+
+A shared battle's link is `/b/<code>`. A small Node service beside nginx (`server/`) answers it with the app's page and
+the battle's own preview, and draws the picture at `/b/<code>.jpg`. It needs no browser or graphics card: ships and skies are drawn
+ahead of time into `server/art/` by `npm run share-art`, and only put together on the server. Run that and commit the
+result after changing how ships or the sector look; a test fails until then. The development server shows links
+without their previews.
 
 ### Blueprint scanner
 

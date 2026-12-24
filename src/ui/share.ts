@@ -1,4 +1,5 @@
-// Links that hold a battle, in the part of the address after #, which browsers don't send to the server.
+// Links that hold a battle: /b/<code>, for which the server makes a page with the battle's own link preview (see server/).
+// Older links have it after the #, as /#b=<code>, and must keep working.
 
 import type { Problem } from '../state/battleCode';
 
@@ -7,11 +8,11 @@ export const PROBLEM: Record<Problem, string> = {
   newer: 'This link needs a newer version of Halys.',
 };
 
-export const linkTo = (code: string) => `${location.origin}/#b=${code}`;
+export const linkTo = (code: string) => `${location.origin}/b/${code}`;
 
 /** The battle's code in an address or in pasted text: a link, words around it, or only the code. Null when there's none. */
 export function codeIn(text: string): string | null {
-  const found = /#b=([0-9A-Za-z.-]*)/.exec(text)?.[1] ?? /^\s*([0-9A-Za-z.-]+)\s*$/.exec(text)?.[1];
+  const found = /(?:#b=|\/b\/)([0-9A-Za-z.-]*)/.exec(text)?.[1] ?? /^\s*([0-9A-Za-z.-]+)\s*$/.exec(text)?.[1];
   // A sentence's full stop isn't part of it.
   return found === undefined ? null : found.replace(/[.-]+$/, '');
 }

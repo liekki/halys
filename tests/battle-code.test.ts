@@ -180,7 +180,7 @@ describe('bad links', () => {
 
 describe('finding a code in text', () => {
   const [code] = OLD_LINKS;
-  it.each([`https://halys.app/#b=${code}`, `#b=${code}`, code, ` ${code}\n`, `Look: https://halys.app/#b=${code}. Nice!`, `(http://10.0.0.5:5173/#b=${code})`])('%s', (text) => expect(codeIn(text)).toBe(code));
+  it.each([`https://halys.app/b/${code}`, `Look: https://halys.app/b/${code}. Nice!`, `https://halys.app/#b=${code}`, `#b=${code}`, code, ` ${code}\n`, `Look: https://halys.app/#b=${code}. Nice!`, `(http://10.0.0.5:5173/#b=${code})`])('%s', (text) => expect(codeIn(text)).toBe(code));
   it('finds none', () => {
     for (const x of ['', 'no link here', 'https://halys.app/#other thing']) expect(codeIn(x)).toBeNull();
   });

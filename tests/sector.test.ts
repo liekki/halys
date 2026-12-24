@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { sectorTile } from '../src/scene/tile';
-import { pct } from '../src/ui/OddsBar';
+import { pct } from '../src/ui/pct';
 
 it.each([
   [320, 290, 5],

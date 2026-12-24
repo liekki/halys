@@ -28,7 +28,9 @@ async function takeOver() {
 }
 
 async function answer(request, path) {
-  const file = path === '/' ? '/' : request.url, how = { ignoreVary: true };
+  // A shared battle's link opens the same page, which reads the battle from the address. Its picture is the server's.
+  const page = path === '/' || (path.startsWith('/b/') && !path.endsWith('.jpg'));
+  const file = page ? '/' : request.url, how = { ignoreVary: true };
   return (await caches.match(file, { ...how, cacheName: NAME })) ?? (await caches.match(file, how)) ?? fetch(request);
 }
 

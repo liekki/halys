@@ -4,6 +4,7 @@
 *.local
 node_modules
 dist
+dist-server
 resources
 public/models
 docs

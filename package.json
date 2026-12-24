@@ -6,17 +6,19 @@
   "scripts": {
     "dev": "vite",
     "dev:phone": "vite --config scripts/phone.config.ts",
-    "build": "tsc -b && vite build && node scripts/check-dist.mjs && node scripts/service-worker.mjs",
+    "build": "tsc -b && vite build && node scripts/check-dist.mjs && node scripts/service-worker.mjs && vite build --config server/vite.config.ts",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
     "test:browser": "npm run build && playwright test",
+    "share-art": "node scripts/share-art.mjs",
     "tiles": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/tile-features.mjs"
   },
   "dependencies": {
     "@fontsource/oxanium": "^5.3.1",
     "@fontsource/rajdhani": "^5.3.1",
     "@fontsource/saira-extra-condensed": "^5.3.1",
+    "@napi-rs/canvas": "^1.2.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0"
