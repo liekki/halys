@@ -13,7 +13,7 @@ Use it at **https://halys.app**, in a browser or installed on a phone or tablet.
 offline.
 
 <p align="center">
-  <img src="images/plasma-turret.gif" width="360" alt="Two Orion Interceptors and a Cruiser against two advanced Ancients: adding a second Cruiser and swapping their Ion Cannons for Plasma Turrets raises the win chance from 36% to 95%">
+  <img src="images/plasma-turret.webp" width="360" alt="Two Orion Interceptors and a Cruiser against two advanced Ancients: adding a second Cruiser and swapping their Ion Cannons for Plasma Turrets raises the win chance from 36% to 95%">
 </p>
 
 - **Plan blueprints:** fit parts to any species' ships and see their energy, initiative, hull and dice.
@@ -30,7 +30,7 @@ offline.
   pictures are never used to train the model.
 
 <p align="center">
-  <img src="images/blueprint-scan.gif" width="360" alt="Two Terran Interceptors and a Dreadnought against the advanced GCDS: pointing the phone at a Lyra Dreadnought's blueprint reads its eight parts, and accepting the scan turns the fleet into the Enlightened of Lyra and raises the win chance from 6% to 96%">
+  <img src="images/blueprint-scan.webp" width="360" alt="Two Orion Interceptors and a Dreadnought against the advanced GCDS: pointing the phone at a Lyra Dreadnought's blueprint reads its eight parts, and accepting the scan turns the fleet into the Enlightened of Lyra and raises the win chance from 22% to 96%">
 </p>
 
 ## How the odds are worked out
