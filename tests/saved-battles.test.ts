@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { changeStore, cleanName, goBack, MAX_AUTO, MAX_NAME, openOver, parseStore, remove, rename, SAVED_ASIDE_KEY, SAVED_KEY, saveNew, update, type Store } from '../src/state/savedBattles';
 
-const empty: Store = { version: 1, open: null, battles: [] };
+const empty: Store = { version: 2, open: null, battles: [] };
 const START = 'start';
 const names = (s: Store) => s.battles.map((b) => b.name);
 /** Opens links one after another, each over an unsaved battle. */
@@ -107,7 +107,7 @@ describe('storage', () => {
     expect(b.m.get(SAVED_KEY)).toBe(before);
   });
   it('puts a list it can’t read aside', () => {
-    for (const raw of ['{', 'null', '[]', '{"version":2,"battles":[]}']) {
+    for (const raw of ['{', 'null', '[]', '{"version":1,"battles":[]}', '{"version":3,"battles":[]}']) {
       const b = box();
       b.m.set(SAVED_KEY, raw);
       expect(changeStore(b, (s) => saveNew(s, 'one', 'a', 1))).toBe(true);
@@ -116,7 +116,7 @@ describe('storage', () => {
     }
   });
   it('keeps entries with something missing', () => {
-    const s = parseStore('{"version":1,"battles":[null,{"id":"x","name":"Rush","code":"zz","at":1e99}]}')!;
+    const s = parseStore('{"version":2,"battles":[null,{"id":"x","name":"Rush","code":"zz","at":1e99}]}')!;
     expect(s.battles).toEqual([
       { id: 'unreadable-0', name: 'Unnamed battle', code: '', at: 0 },
       { id: 'x', name: 'Rush', code: 'zz', at: 0 },

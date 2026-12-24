@@ -49,7 +49,7 @@ test('a battle that cannot be opened leads to a way out, and is kept', async ({ 
   expect(await page.evaluate((key) => localStorage.getItem(key + '/set-aside'), SAVE)).toBe('bad save');
 });
 
-const LINK = '/#b=1-7-ply16.i3.c1pchupcnsecndOmu-pte00.d2.s4-vy';
+const LINK = '/#b=tqDFAeWFaR9qqipayDE';
 const lowerFleet = (page: Page) => page.locator('.odds-side.a .who');
 
 for (const back of ['Go back', 'Undo the last change'])

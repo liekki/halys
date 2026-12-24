@@ -4,7 +4,7 @@ import { SPECIES, templateFor } from '../src/data/blueprints';
 import { NEUTRALS } from '../src/data/neutrals';
 import { PARTS } from '../src/data/parts';
 import { checkBattle, defaultBattle, loadBattle, MAX_COUNT, openGroup, playerSide, reduce, SHIP_ORDER, shipTypesOf, type BattleState, type PlayerSide } from '../src/state/battle';
-import { checksum, decodeBattle, EMPTY, encodeBattle, EXPANSION_BITS, NEUTRAL_CODES, PART_CODES, SHIP_CODES, SPECIES_CODES } from '../src/state/battleCode';
+import { decodeBattle, DIGITS, encodeBattle, EXPANSION_BITS, LIMIT, NEUTRAL_CODES, pack, PART_CODES, SHIP_CODES, SPECIES_CODES, type Entry } from '../src/state/battleCode';
 import { toBattle } from '../src/state/toBattle';
 import { codeIn } from '../src/ui/share';
 
@@ -15,7 +15,6 @@ const read = (code: string): BattleState => {
   if ('problem' in r) throw new Error(`${code}: ${r.problem}`);
   return r.battle;
 };
-const signed = (body: string) => `${body}-${checksum(body)}`;
 const versus = (attacker: PlayerSide, defender: BattleState['defender'] = defaultBattle().defender): BattleState => ({ ...defaultBattle(), attacker, defender });
 /** What the app does with a battle at once. */
 const opens = (s: BattleState) => {
@@ -43,33 +42,36 @@ function randomBattle(rnd: () => number): BattleState {
 describe('codes', () => {
   // Out in people's links. Add to this copy; never change what is in it.
   it('are never changed', () => {
-    expect(SHIP_CODES).toEqual({ interceptor: 'i', cruiser: 'c', dreadnought: 'd', starbase: 's', orbital: 'o' });
+    expect(SHIP_CODES).toEqual({ interceptor: 1, cruiser: 2, dreadnought: 3, starbase: 4, orbital: 5 });
+    expect(DIGITS).toBe('123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz');
+    expect(LIMIT).toEqual({ version: 8, expansions: 32, species: 32, switch: 2, rerolls: 8, ship: 8, count: 10, slots: 16, part: 64, neutral: 16, neutralCount: 8 });
     expect(EXPANSION_BITS).toEqual({ outcasts: 1, seekers: 2, rift: 4 });
-    expect(SPECIES_CODES).toEqual({ terran: 'te', eridani: 'er', hydran: 'hy', planta: 'pl', draco: 'dr', mechanema: 'me', orion: 'or', exiles: 'ex', rho_indi: 'rh', magellan: 'ma', lyra: 'ly' });
-    expect(NEUTRAL_CODES).toEqual({ ancient: 'an', ancient_adv: 'aa', guardian: 'gu', guardian_adv: 'ga', gcds: 'gc', gcds_adv: 'gd' });
+    expect(SPECIES_CODES).toEqual({ terran: 1, eridani: 2, hydran: 3, planta: 4, draco: 5, mechanema: 6, orion: 7, exiles: 8, rho_indi: 9, magellan: 10, lyra: 11 });
+    expect(NEUTRAL_CODES).toEqual({ ancient: 1, ancient_adv: 2, guardian: 3, guardian_adv: 4, gcds: 5, gcds_adv: 6 });
     expect(PART_CODES).toEqual({
-      ion_cannon: 'ic', plasma_cannon: 'pc', soliton_cannon: 'sc', antimatter_cannon: 'ac', plasma_missile: 'pm', rift_cannon: 'rc', flux_missile: 'fm',
-      electron_computer: 'ec', positron_computer: 'po', gluon_computer: 'gl', gauss_shield: 'gs', phase_shield: 'ps', absorption_shield: 'as',
-      hull: 'hu', improved_hull: 'ih', conifold_field: 'cf', sentient_hull: 'sh', nuclear_drive: 'nd', fusion_drive: 'fd', tachyon_drive: 'td', transition_drive: 'tr',
-      nuclear_source: 'ns', fusion_source: 'fs', tachyon_source: 'ts', zero_point_source: 'zp', ion_disruptor: 'id', ion_turret: 'it', plasma_turret: 'pt',
-      soliton_charger: 'sg', ion_missile: 'im', antimatter_missile: 'am', soliton_missile: 'sm', axion_computer: 'ax', flux_shield: 'fl', inversion_shield: 'is',
-      morph_shield: 'mo', shard_hull: 'sd', conformal_drive: 'co', nonlinear_drive: 'nl', jump_drive: 'jd', hypergrid_source: 'hs', ion_turret_exile: 'ie',
-      muon_source: 'mu', rift_conductor: 'rd',
+      ion_cannon: 1, plasma_cannon: 2, soliton_cannon: 3, antimatter_cannon: 4, plasma_missile: 5, rift_cannon: 6, flux_missile: 7,
+      electron_computer: 8, positron_computer: 9, gluon_computer: 10, gauss_shield: 11, phase_shield: 12, absorption_shield: 13, hull: 14,
+      improved_hull: 15, conifold_field: 16, sentient_hull: 17, nuclear_drive: 18, fusion_drive: 19, tachyon_drive: 20, transition_drive: 21,
+      nuclear_source: 22, fusion_source: 23, tachyon_source: 24, zero_point_source: 25, ion_disruptor: 26, ion_turret: 27, plasma_turret: 28,
+      soliton_charger: 29, ion_missile: 30, antimatter_missile: 31, soliton_missile: 32, axion_computer: 33, flux_shield: 34, inversion_shield: 35,
+      morph_shield: 36, shard_hull: 37, conformal_drive: 38, nonlinear_drive: 39, jump_drive: 40, hypergrid_source: 41, ion_turret_exile: 42,
+      muon_source: 43, rift_conductor: 44,
     });
   });
 
   it('exist for everything, once each', () => {
-    const check = (codes: Record<string, string>, ids: string[], length: number) => {
+    const check = (codes: Record<string, number>, ids: string[], limit: number) => {
       expect(Object.keys(codes).sort()).toEqual(ids.slice().sort());
       expect(new Set(Object.values(codes)).size).toBe(ids.length);
-      for (const c of Object.values(codes)) expect(c).toMatch(new RegExp(`^[a-z]{${length}}$`));
+      for (const c of Object.values(codes)) expect(c > 0 && c < limit).toBe(true);
     };
-    check(PART_CODES, PARTS.map((p) => p.id), 2);
-    check(SPECIES_CODES, SPECIES.map((s) => s.id), 2);
-    check(NEUTRAL_CODES, NEUTRALS.map((n) => n.id), 2);
-    check(SHIP_CODES, SHIP_ORDER, 1);
+    check(PART_CODES, PARTS.map((p) => p.id), LIMIT.part);
+    check(SPECIES_CODES, SPECIES.map((s) => s.id), LIMIT.species);
+    check(NEUTRAL_CODES, NEUTRALS.map((n) => n.id), LIMIT.neutral);
+    check(SHIP_CODES, SHIP_ORDER, LIMIT.ship);
+    for (const t of SHIP_ORDER) expect(MAX_COUNT[t]).toBeLessThan(LIMIT.count);
+    for (const n of NEUTRALS) expect(MAX_COUNT[n.id]).toBeLessThan(LIMIT.neutralCount);
     expect(Object.keys(EXPANSION_BITS).sort()).toEqual(Object.keys(defaultBattle().expansions).sort());
-    expect(Object.values(PART_CODES)).not.toContain(EMPTY);
   });
 });
 
@@ -90,12 +92,12 @@ describe('round trip', () => {
     }
   });
 
-  it('random battles, in codes safe to put in a chat', () => {
+  it('random battles, in codes of letters and digits only', () => {
     let seed = 7;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = 0; i < 1000; i++) {
       const s = randomBattle(rnd), code = encodeBattle(s);
-      expect(code).toMatch(/^[0-9A-Za-z.-]+[0-9a-z]$/);
+      expect(code).toMatch(/^[1-9A-HJ-NP-Za-km-z]{5,100}$/);
       expect(bare(read(code))).toEqual(bare(s));
       expect(encodeBattle(read(code))).toBe(code);
     }
@@ -113,73 +115,102 @@ describe('round trip', () => {
 });
 
 // Links as they were first made. They have to open for good: don't change them.
-const OLD_LINKS = ['1-7-por00.i2.c1-n.an2-qb', '1-7-ply16.i3.c1pchupcnsecndOmu-pte00.d2.s4-vy', '1-3-pex00.o2.c0icxxecnspond.i1-n.aa1.gu1.gd1-3r'];
+const LINKS = ['2xFT4BSa4c', 'tqDFAeWFaR9qqipayDE', 'AgAqMj4gfNU3bgis5CnZr'];
+
+const { version, expansions, species, switch: onOff, rerolls, ship, count, slots, part, neutral, neutralCount } = LIMIT;
+const START: Entry[] = [[2, version], [7, expansions]];
+const orion = (...groups: Entry[]): Entry[] => [[SPECIES_CODES.orion, species], [0, onOff], ...groups, [0, ship]];
+const lyra = (n: number): Entry[] => [[SPECIES_CODES.lyra, species], [0, onOff], [n, rerolls], ...TWO, [0, ship]];
+const ships = (type: number, n: number): Entry[] => [[type, ship], [n, count], [0, onOff]];
+const TWO = ships(SHIP_CODES.interceptor, 2);
+/** Two interceptors with these parts and, last, the one outside. */
+const fitted = (length: number, ...parts: number[]): Entry[] => [[SHIP_CODES.interceptor, ship], [2, count], [1, onOff], [length, slots], ...parts.map((p): Entry => [p, part])];
+const neutrals = (...groups: [number, number][]): Entry[] => [[0, species], ...groups.flatMap(([id, n]): Entry[] => [[id, neutral], [n, neutralCount]]), [0, neutral]];
+const ANCIENTS = neutrals([NEUTRAL_CODES.ancient, 2]);
+const { ion_cannon: ion, gauss_shield: gauss, nuclear_source: source, nuclear_drive: drive, muon_source: muon, hull } = PART_CODES;
 
 describe('links already out there', () => {
   it('open', () => {
-    expect(encodeBattle(defaultBattle())).toBe(OLD_LINKS[0]);
-    expect(read(OLD_LINKS[1])).toMatchObject({
+    expect(encodeBattle(defaultBattle())).toBe(LINKS[0]);
+    expect(pack([...START, ...orion(...TWO, ...ships(SHIP_CODES.cruiser, 1)), ...ANCIENTS])).toBe(LINKS[0]);
+    expect(read(LINKS[1])).toMatchObject({
       attacker: { species: 'lyra', antimatterSplitter: true, rerolls: 6, counts: { interceptor: 3, cruiser: 1 }, blueprints: { cruiser: { slots: ['plasma_cannon', 'hull', 'plasma_cannon', 'nuclear_source', 'electron_computer', 'nuclear_drive'], outside: ['muon_source'] } } },
       defender: { species: 'terran', counts: { dreadnought: 2, starbase: 4 } },
     });
-    expect(read(OLD_LINKS[2])).toMatchObject({ expansions: { outcasts: true, seekers: true, rift: false }, attacker: { species: 'exiles', counts: { orbital: 2, interceptor: 1 } } });
+    expect(read(LINKS[2])).toMatchObject({ expansions: { outcasts: true, seekers: true, rift: false }, attacker: { species: 'exiles', counts: { orbital: 2, interceptor: 1 } } });
   });
   it('restart a ship whose board has other slots now', () => {
-    const s = read(signed('1-7-por00.c1ichu-n.an2'));
-    expect(s.attacker.blueprints.cruiser!.slots).toEqual(templateFor('orion', 'cruiser')!.slots);
+    const s = read(pack([...START, ...orion(...fitted(2, ion, hull, 0)), ...ANCIENTS]));
+    expect(s.attacker.blueprints.interceptor!.slots).toEqual(templateFor('orion', 'interceptor')!.slots);
   });
 });
 
 describe('bad links', () => {
-  const [, code] = OLD_LINKS;
-  it('cut off anywhere, or with any one character changed', () => {
-    for (let i = 0; i < code.length; i++) expect(decodeBattle(code.slice(0, i)), code.slice(0, i)).toEqual({ problem: 'damaged' });
-    for (let i = 0; i < code.length; i++)
-      for (const c of '0129abxzAO.-~ ') if (c !== code[i]) expect(decodeBattle(code.slice(0, i) + c + code.slice(i + 1))).toEqual({ problem: 'damaged' });
-  });
-  it.each([
-    ['a later version', '2-whatever-comes'],
-    ['an unknown expansion', '1-8-por00.i2-n.an2'],
-    ['an unknown species', '1-7-pzz00.i2-n.an2'],
-    ['an unknown part', '1-7-por00.i2iczznsnd-n.an2'],
-    ['an unknown neutral', '1-7-por00.i2-n.zz2'],
-    ['an unknown ship', '1-7-por00.z2-n.an2'],
-  ])('newer: %s', (_, body) => expect(decodeBattle(signed(body))).toEqual({ problem: 'newer' }));
-  it.each([
-    ['too many ships', '1-7-por00.i9-n.an2'],
-    ['too many neutrals', '1-7-por00.i2-n.gc2'],
-    ['no ships', '1-7-por00-n.an2'],
-    ['only empty groups', '1-7-por00.i0-n.an2'],
-    ['no defenders', '1-7-por00.i2-n'],
-    ['a neutral attacker', '1-7-n.an2-n.an2'],
-    ['a ship twice', '1-7-por00.i2.i1-n.an2'],
-    ['a neutral twice', '1-7-por00.i2-n.an1.an1'],
-    ['a ship the species lacks', '1-7-por00.o1-n.an2'],
-    ['too many rerolls', '1-7-ply09.i2-n.an2'],
-    ['a part that may not go outside', '1-7-por00.i2icgsnsndOhu-n.an2'],
-    ['two parts outside', '1-7-por00.i2icgsnsndOmumu-n.an2'],
-    ['nothing outside', '1-7-por00.i2icgsnsndOxx-n.an2'],
-    ['half a part', '1-7-por00.i2icgsnsn-n.an2'],
-    ['a side missing', '1-7-por00.i2'],
-    ['a side too many', '1-7-por00.i2-n.an2-n.an2'],
-    ['version 0', '0-7-por00.i2-n.an2'],
-  ])('damaged: %s', (_, body) => expect(decodeBattle(signed(body))).toEqual({ problem: 'damaged' }));
-  it('never throw, and whatever does open works', () => {
-    let seed = 3;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const chars = '0123456789abcdehilmnoprstxOp.-';
-    for (let i = 0; i < 20000; i++) {
-      const body = code.slice(0, -3).split('');
-      for (let n = 0; n < 1 + rnd() * 3; n++) body[Math.floor(rnd() * body.length)] = chars[Math.floor(rnd() * chars.length)];
-      const r = decodeBattle(signed(body.join('')));
-      if ('battle' in r) opens(r.battle);
+  it('with one character changed, two neighbours swapped, or one or two cut off', () => {
+    for (const code of LINKS) {
+      const bad = (x: string) => expect(decodeBattle(x), x).toEqual({ problem: 'damaged' });
+      for (const n of [1, 2]) bad(code.slice(0, -n));
+      for (let i = 0; i < code.length; i++) {
+        for (const c of DIGITS + '0OIl.-~ ') if (c !== code[i]) bad(code.slice(0, i) + c + code.slice(i + 1));
+        if (i && code[i] !== code[i - 1]) bad(code.slice(0, i - 1) + code[i] + code[i - 1] + code.slice(i + 1));
+      }
+      bad(DIGITS[0] + code);
     }
-    for (const x of ['', '-', '__proto__', '#b=', 'é'.repeat(20), 'a'.repeat(1e6)]) expect(decodeBattle(x)).toEqual({ problem: 'damaged' });
+  });
+  it('cut off anywhere', () => {
+    for (const code of LINKS) for (let i = 0; i < code.length; i++) expect(decodeBattle(code.slice(0, i)), code.slice(0, i)).toEqual({ problem: 'damaged' });
+  });
+  it.each<[string, Entry[]]>([
+    ['a later version', [[3, version], [12345, 99999]]],
+    ['an unknown expansion', [[2, version], [8, expansions], ...orion(...TWO), ...ANCIENTS]],
+    ['an unknown species', [...START, [31, species], [0, onOff], ...TWO, [0, ship], ...ANCIENTS]],
+    ['an unknown part', [...START, ...orion(...fitted(4, ion, 63, source, drive, 0)), ...ANCIENTS]],
+    ['an unknown neutral', [...START, ...orion(...TWO), ...neutrals([15, 2])]],
+    ['an unknown ship', [...START, ...orion(...ships(7, 2)), ...ANCIENTS]],
+  ])('newer: %s', (_, entries) => expect(decodeBattle(pack(entries))).toEqual({ problem: 'newer' }));
+  it.each<[string, Entry[]]>([
+    ['too many ships', [...START, ...orion(...ships(SHIP_CODES.interceptor, 9)), ...ANCIENTS]],
+    ['too many neutrals', [...START, ...orion(...TWO), ...neutrals([NEUTRAL_CODES.gcds, 2])]],
+    ['no ships', [...START, ...orion(), ...ANCIENTS]],
+    ['only empty groups', [...START, ...orion(...ships(SHIP_CODES.interceptor, 0)), ...ANCIENTS]],
+    ['no defenders', [...START, ...orion(...TWO), ...neutrals()]],
+    ['a neutral attacker', [...START, ...ANCIENTS, ...ANCIENTS]],
+    ['a ship twice', [...START, ...orion(...TWO, ...TWO), ...ANCIENTS]],
+    ['a neutral twice', [...START, ...orion(...TWO), ...neutrals([1, 1], [1, 1])]],
+    ['a ship the species lacks', [...START, ...orion(...ships(SHIP_CODES.orbital, 1)), ...ANCIENTS]],
+    ['too many rerolls', [...START, ...lyra(7), ...ANCIENTS]],
+    ['a part that may not go outside', [...START, ...orion(...fitted(4, ion, gauss, source, drive, hull)), ...ANCIENTS]],
+    ['a side missing', [...START, ...orion(...TWO)]],
+    ['a side too many', [...START, ...orion(...TWO), ...ANCIENTS, ...ANCIENTS, [1, 2]]],
+    ['the spelled-out version', [[1, version], [7, expansions], ...orion(...TWO), ...ANCIENTS]],
+    ['nothing', []],
+  ])('damaged: %s', (_, entries) => expect(decodeBattle(pack(entries))).toEqual({ problem: 'damaged' }));
+  it('a part that may go outside is no problem', () => {
+    expect(read(pack([...START, ...orion(...fitted(4, ion, gauss, source, drive, muon)), ...ANCIENTS])).attacker.blueprints.interceptor!.outside).toEqual(['muon_source']);
+  });
+  it('never throw, and whatever does open works', () => {
+    let seed = 3, opened = 0;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const whole = [...START, ...lyra(6), ...orion(...fitted(4, ion, gauss, source, drive, muon))];
+    for (let i = 0; i < 20000; i++) {
+      const entries = whole.map((e): Entry => [...e]);
+      for (let n = 0; n < 1 + rnd() * 3; n++) {
+        const e = entries[Math.floor(rnd() * entries.length)];
+        e[0] = Math.floor(rnd() * e[1]);
+      }
+      const r = decodeBattle(pack(entries));
+      if ('battle' in r) {
+        opens(r.battle);
+        opened++;
+      }
+    }
+    expect(opened).toBeGreaterThan(1000);
+    for (const x of ['', '-', '__proto__', '#b=', 'é'.repeat(20), 'a'.repeat(1e6), '1-7-por00.i2.c1-n.an2-qb']) expect(decodeBattle(x)).toEqual({ problem: 'damaged' });
   });
 });
 
 describe('finding a code in text', () => {
-  const [code] = OLD_LINKS;
+  const [code] = LINKS;
   it.each([`https://halys.app/b/${code}`, `Look: https://halys.app/b/${code}. Nice!`, `https://halys.app/#b=${code}`, `#b=${code}`, code, ` ${code}\n`, `Look: https://halys.app/#b=${code}. Nice!`, `(http://10.0.0.5:5173/#b=${code})`])('%s', (text) => expect(codeIn(text)).toBe(code));
   it('finds none', () => {
     for (const x of ['', 'no link here', 'https://halys.app/#other thing']) expect(codeIn(x)).toBeNull();

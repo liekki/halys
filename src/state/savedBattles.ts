@@ -13,7 +13,8 @@ export interface Saved {
 }
 
 export interface Store {
-  version: 1;
+  /** 1 had codes that are no longer read. */
+  version: 2;
   /** The saved battle last opened or saved. */
   open: string | null;
   battles: Saved[];
@@ -32,10 +33,10 @@ export const cleanName = (name: string) => name.trim().replace(/\s+/g, ' ').slic
 
 /** The list in stored text; null when it can't be read. An entry with something missing stays, as far as it goes. */
 export function parseStore(raw: string | null): Store | null {
-  if (raw === null) return { version: 1, open: null, battles: [] };
+  if (raw === null) return { version: 2, open: null, battles: [] };
   try {
     const s = JSON.parse(raw) as Partial<Store> | null;
-    if (s?.version !== 1 || !Array.isArray(s.battles)) return null;
+    if (s?.version !== 2 || !Array.isArray(s.battles)) return null;
     const battles = (s.battles as unknown[]).map((x, i): Saved => {
       const b = (typeof x === 'object' && x ? x : {}) as Partial<Record<keyof Saved, unknown>>;
       return {
@@ -47,7 +48,7 @@ export function parseStore(raw: string | null): Store | null {
         ...(b.auto === true && { auto: true }),
       };
     });
-    return { version: 1, open: typeof s.open === 'string' ? s.open : null, battles };
+    return { version: 2, open: typeof s.open === 'string' ? s.open : null, battles };
   } catch {
     return null;
   }
