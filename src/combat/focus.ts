@@ -1,5 +1,5 @@
 // The rule that makes battles too big for exact odds solvable: a player's shots leave at most so many damaged ships
-// in each enemy group. See docs/specs/2026-12-24-focus-fire-design.md.
+// in each enemy group.
 import { TooLargeError, type Battle } from './types';
 
 export interface FocusRule {

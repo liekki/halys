@@ -1,5 +1,4 @@
-// A battle as a short text, for links and saved battles. The format is described in
-// docs/specs/2026-12-24-share-saved-battles-design.md.
+// A battle as a short text, for links and saved battles.
 //
 // Codes are out in people's links, so NEVER change or reuse one. New parts, species, neutrals and ship types
 // get a new code here (the tests fail without it).

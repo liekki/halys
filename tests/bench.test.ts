@@ -12,7 +12,7 @@ t('8 int vs 3 ancients', { attacker: S([[interceptor, 8]]), defender: S([[ancien
 t('2 cru vs 2 ancients', { attacker: S([[cruiser, 2]]), defender: S([[ancient, 2]], { isNeutral: true }) });
 t('mixed 4i2c1d vs 3i2c1d', { attacker: S([[interceptor, 4], [cruiser, 2], [dread, 1]]), defender: S([[interceptor, 3], [cruiser, 2], [dread, 1]]) });
 t('big 6i4c2d vs 6i4c2d', { attacker: S([[interceptor, 6], [cruiser, 4], [dread, 2]]), defender: S([[interceptor, 6], [cruiser, 4], [dread, 2]]) });
-// Too big to solve exactly: see docs/specs/2026-12-24-focus-fire-design.md.
+// Too big to solve exactly.
 const fleet = (hulls: number[], counts: number[], initiative: number) => S([
   [ship({ label: 'I', cannons: { yellow: 1 }, computer: 1, initiative: initiative + 3, hull: hulls[0], size: 2 }), counts[0]],
   [ship({ label: 'C', cannons: { yellow: 1, orange: 1 }, computer: 1, initiative: initiative + 2, hull: hulls[1], size: 4 }), counts[1]],

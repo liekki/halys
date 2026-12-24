@@ -1,5 +1,5 @@
 // The battle written out as a finite-state machine: every reachable state and every transition the rules
-// allow. See docs/specs/2026-12-22-fight-automaton-design.md.
+// allow.
 //
 // Checks the solver's odds in small battles; not made for speed. Unlike the solver it keeps choices that are never worth
 // making, so it works from the plain rules (assign.ts, dice.ts) and not from the solver's pruned trees.

@@ -1,6 +1,6 @@
 // The service worker: keeps a build's files on the device, so Halys opens and works without a connection.
 // scripts/service-worker.mjs writes it to dist/sw.js with a first line that sets self.BUILD, the build's
-// version and files. Design: docs/specs/2026-12-24-offline-support-design.md
+// version and files.
 const { version, files } = self.BUILD;
 const PREFIX = 'halys-', NAME = PREFIX + version;
 

@@ -47,8 +47,7 @@ simulated.
 Battles with millions of states can be too big for this. They are solved with one rule added: shots leave at
 most one or two damaged ships in a group when they can. That is very close to the best play, with far fewer
 states. Only battles too big even for that are estimated with Monte Carlo sampling. Odds that aren't exact are
-marked ≈, and the details say how close they are. It all runs in your browser, and the maths is in
-[`docs/specs/`](docs/specs/).
+marked ≈, and the details say how close they are. It all runs in your browser.
 
 ## Development
 
@@ -85,8 +84,7 @@ Every push to `main` is linted, tested and deployed to https://halys.app (see
 
 `npm run build` also writes `dist/sw.js`, a service worker that stores the whole build on the device. To try it,
 run `npm run preview` after a build; the development server doesn't have it. A new deploy downloads in the
-background, and the "Update" button switches to it. The details are in the
-[design](docs/specs/2026-12-24-offline-support-design.md).
+background, and the "Update" button switches to it.
 
 ### Blueprint scanner
 

@@ -1,6 +1,5 @@
 // The steps a battle goes through until its odds are good enough: exact if it fits, otherwise two solves with
 // ever milder limits on how shots are spread, and sampling only when even the first of those is too big.
-// See docs/specs/2026-12-24-focus-fire-design.md.
 import { solveHybrid } from './hybrid';
 import { hasRepair, REPAIR_STATE_LIMIT } from './repair';
 import { hasRift, RIFT_STATE_LIMIT } from './rift';

@@ -32,8 +32,8 @@ resources/reference/
 # brainstorming mockups
 .superbrainstorming/
 
-# TTS models copied next to the mockups for viewing (personal use only)
-docs/mockups/*.obj
+# design docs and mockups; keep them local only
+/docs/
 
 # TTS models and tile images the app used to load (personal use only); the build fails if they are there
 public/models/

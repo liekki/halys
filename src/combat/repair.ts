@@ -1,5 +1,4 @@
 // Exact solver for battles in which ships repair damage between engagement rounds (Morph Shield).
-// See docs/specs/2026-12-23-repair-design.md.
 //
 // The other solvers rely on damage only ever growing. With repair a battle can return to an earlier
 // position, but only as far as the damage on repairing ships goes: destroyed ships, damage on other

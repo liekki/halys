@@ -1,4 +1,4 @@
-// Exact battle solver. See docs/specs/2026-12-20-eclipse-combat-calculator-design.md §5.
+// Exact battle solver.
 //
 // The battle is a finite game of chance. A state is the damage on every living ship (plus Lyra
 // rerolls left). Damage only increases, so ordering each side's states by remaining HP makes
@@ -388,7 +388,7 @@ export function exactIsSlow(battle: Battle): boolean {
 
 /**
  * Solves the battle with one rule added: a player's shots leave at most `maxDamaged` damaged ships in each enemy
- * group. That is close to optimal play and has far fewer states. See docs/specs/2026-12-24-focus-fire-design.md.
+ * group. That is close to optimal play and has far fewer states.
  */
 export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, workLimit, ...opts }: FocusOptions = {}): BattleResult {
   const { states, complete } = focusedSize(battle, maxDamaged, onlySide);
@@ -463,7 +463,7 @@ function solveOrders(
   const shared = new TreeStore(groups, codecs, engines, [battle.attacker, battle.defender]);
   const { aOrders, dOrders } = ordersToTry(battle, groups);
 
-  // Defender commits to a tie order first; the attacker responds (spec §5.2).
+  // Defender commits to a tie order first; the attacker responds.
   const orderCache = new Map<string, BattleResult>();
   let best: BattleResult | null = null;
   for (const dOrder of dOrders) {
