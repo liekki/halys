@@ -1,0 +1,29 @@
+# Monthly pull requests for new versions of what Halys is built with. They go through the checks like any other, and are
+# merged by hand, as every push to main is deployed.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Follows the Node version in .nvmrc.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    ignore:
+      # Changed by hand, together with .nvmrc.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
