@@ -142,6 +142,51 @@ test('redoing a shared battle after going back does not offer to go back again',
   await expect(page.locator('.notice')).toHaveCount(0);
 });
 
+test('a sheet holds the focus, and gives it back when closed', async ({ page }) => {
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: 'Share, save and open battles' }), sheet = page.getByRole('dialog', { name: 'Battles' });
+  // The buttons are drawn anew once it's clear that there is no 3D scene.
+  await expect(page.locator('.flat-group').first()).toBeVisible();
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(sheet.locator('.sheet')).toBeFocused();
+  // Round the whole sheet and more: never on the page behind. (On the body, the focus is in the browser's own bars.)
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest('dialog'))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  // A tap outside closes it too, but one inside doesn't.
+  await opener.click();
+  await sheet.getByRole('heading', { name: 'Battles', exact: true }).click();
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(sheet).toHaveCount(0);
+});
+
+test('a part can be chosen with the keyboard alone', async ({ page }) => {
+  await page.goto('/');
+  const gun = slot(page, 'Ion Cannon').first(), picker = page.getByRole('dialog', { name: 'Choose a part' });
+  for (const key of ['Enter', 'Space']) {
+    await gun.focus();
+    await page.keyboard.press(key);
+    await expect(picker.getByRole('button', { name: 'ion cannon', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await expect(gun).toBeFocused();
+  }
+  const empty = await slot(page, 'empty').count();
+  await page.keyboard.press('Enter');
+  await picker.getByRole('button', { name: 'EMPTY SLOT' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(picker).toHaveCount(0);
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  await expect(page.locator('.slot:focus')).toHaveAttribute('aria-label', 'Slot: empty');
+});
+
 test('a damaged link leaves the battle alone', async ({ page }) => {
   await page.goto(LINK.slice(0, -5));
   await expect(page.locator('.notice')).toContainText('damaged or incomplete');
