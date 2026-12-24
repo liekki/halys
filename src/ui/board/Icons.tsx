@@ -166,6 +166,14 @@ export const TabEdge = () => (
   </svg>
 );
 
+/** Hangs from a name tab: the tab's fill and a fainter line, with its inner corner cut along the tab's point. */
+export const HangingEdge = () => (
+  <svg className="edge" viewBox="0 0 100 100" preserveAspectRatio="none">
+    <path d="M0 0 H99.3 V60 L93 99 H0 Z" fill="#262a30" />
+    <path d="M99.3 0 V60 L93 99 H0" fill="none" stroke="#e9f1fa80" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+  </svg>
+);
+
 export const CameraIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
     <path d="M3 7.5h4L8.8 5h6.4L17 7.5h4V19H3Z" />

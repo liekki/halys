@@ -58,7 +58,7 @@ const COLUMN = 460;
 /** The + buttons sit outside the hex's slanted sides: in the screen's corners on phones, beside the hex on wider windows. */
 const BTN = 36, BTN_EDGE = 12, BTN_GAP = 12;
 /** Room for the rerolls under a fleet's name (CSS .rerolls): height, and width from the window's side. */
-const REROLLS = 38, REROLLS_W = 156;
+const REROLLS = 26, REROLLS_W = 114;
 const ODDS_BAR = 76; // the header (odds and logo) over the top of the field, until it can be measured
 
 /** Left and right margin outside the app column. */

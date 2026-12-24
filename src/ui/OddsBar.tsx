@@ -5,7 +5,7 @@
 // each fleet's odds, which opens that fleet's settings (species, neutral or player), and under it the rerolls of a Lyra fleet.
 import type { BattleResult } from '../combat/types';
 import { MAX_REROLLS, type SideId } from '../state/battle';
-import { TabEdge } from './board/Icons';
+import { HangingEdge, TabEdge } from './board/Icons';
 import { Count } from './Count';
 import { Logo } from './Logo';
 import { pct } from './pct';
@@ -54,8 +54,10 @@ export function OddsBar({ status, last, colors, names, rerolls, onRerolls, onOpe
           {approx}
           {result ? pct(a) : '…'}
         </b>
-        <Who side="attacker" name={names.attacker} onSide={onSide} />
-        <Rerolls side="attacker" n={rerolls.attacker} onRerolls={onRerolls} />
+        <span className="flag">
+          <Who side="attacker" name={names.attacker} onSide={onSide} />
+          <Rerolls side="attacker" n={rerolls.attacker} onRerolls={onRerolls} />
+        </span>
       </span>
       <span className="odds-mid">
         <Logo />
@@ -80,8 +82,10 @@ export function OddsBar({ status, last, colors, names, rerolls, onRerolls, onOpe
           {approx}
           {result ? pct(d) : '…'}
         </b>
-        <Who side="defender" name={names.defender} onSide={onSide} />
-        <Rerolls side="defender" n={rerolls.defender} onRerolls={onRerolls} />
+        <span className="flag">
+          <Who side="defender" name={names.defender} onSide={onSide} />
+          <Rerolls side="defender" n={rerolls.defender} onRerolls={onRerolls} />
+        </span>
       </span>
     </div>
   );
@@ -99,14 +103,16 @@ function Who({ side, name, onSide }: { side: SideId; name: string; onSide: (side
   );
 }
 
-/** Lyra's unused Colony Ships. Hangs below the header, over the battlefield. */
+/** Lyra's unused Colony Ships. Hangs from the fleet's name tab, over the battlefield. */
 function Rerolls({ side, n, onRerolls }: { side: SideId; n: number | null; onRerolls: Props['onRerolls'] }) {
   if (n === null) return null;
   const fleet = side === 'attacker' ? 'Lower' : 'Upper';
   return (
     <span className="rerolls" role="group" aria-label={`${fleet} fleet: rerolls`}>
-      Rerolls
-      <Count n={n} min={0} max={MAX_REROLLS} onChange={(to) => onRerolls(side, to)} less="One reroll fewer" more="One reroll more" />
+      <HangingEdge />
+      <Count n={n} min={0} max={MAX_REROLLS} onChange={(to) => onRerolls(side, to)} less="One reroll fewer" more="One reroll more">
+        <span className="unit">{n === 1 ? 'Reroll' : 'Rerolls'}</span>
+      </Count>
     </span>
   );
 }

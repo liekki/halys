@@ -100,23 +100,40 @@ button, input, select { font: inherit; color: inherit; }
 .odds-side.d > b::before { left: auto; right: 0; border-right: 0; border-left: 1.5px solid #0b0f16; }
 /* Name tab: pointed towards the middle, its outer end running off the screen's edge through the bar's 16px padding. Its content
    lines up with the plate's outer ring, a 4px shadow outside the plate's box. */
-.who { position: relative; margin-left: -16px; pointer-events: auto; box-sizing: border-box; display: flex; align-items: center; gap: 5px; max-width: calc(100% + 12px); height: 21px; padding: 0 13px 0 12px; background: #0b0f16; border: 0; cursor: pointer; color: #fff;
+.flag { position: relative; display: flex; margin-left: -16px; max-width: calc(100% + 12px); } .odds-side.d .flag { margin: 0 -16px 0 0; }
+.who { position: relative; min-width: 0; pointer-events: auto; box-sizing: border-box; display: flex; align-items: center; gap: 5px; height: 21px; padding: 0 13px 0 12px; background: #0b0f16; border: 0; cursor: pointer; color: #fff;
   clip-path: polygon(0 0, 94% 0, 100% 50%, 94% 100%, 0 100%); font: 700 11.5px/1 'Rajdhani', system-ui; letter-spacing: .03em; text-transform: uppercase; }
-.odds-side.d .who { margin: 0 -16px 0 0; padding: 0 12px 0 13px; clip-path: polygon(100% 0, 6% 0, 0 50%, 6% 100%, 100% 100%); }
-.who .edge { position: absolute; inset: 0; width: 100%; height: 100%; } .odds-side.d .who .edge { transform: scaleX(-1); }
+.odds-side.d .who { padding: 0 12px 0 13px; clip-path: polygon(100% 0, 6% 0, 0 50%, 6% 100%, 100% 100%); }
+.flag .edge { position: absolute; inset: 0; width: 100%; height: 100%; } .odds-side.d .flag .edge { transform: scaleX(-1); }
 .who span { position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who .more { position: relative; flex: none; width: 8px; height: 5px; }
 .who:hover { background: #24507a; } .who:focus-visible { outline: none; background: #24507a; color: #ffd34d; }
-/* Lyra's rerolls: below the header without adding to its height, so the battlefield stays as it is. */
-.rerolls { position: absolute; top: calc(100% + 9px); left: 14px; pointer-events: auto; display: flex; align-items: center; gap: 9px; font: 700 11.5px/1 'Rajdhani', system-ui; letter-spacing: .03em; text-transform: uppercase; text-shadow: 0 0 4px #0b0f16, 0 0 4px #0b0f16; }
-.odds-side.d .rerolls { left: auto; right: 16px; }
-.rerolls .count b.zero { color: #fff; }
-.rerolls .count button { position: relative; } .rerolls .count button::after { content: ''; position: absolute; inset: -8px -6px; } /* bigger tap area */
-.rerolls .count button:focus-visible { outline: 2px dashed #ffd34d; }
-.field.flat:has(.rerolls) { padding-top: 150px; }
+/* Lyra's rerolls: hung from the name tab, whose lower line is their upper one, but smaller and fainter, as they are a detail of
+   the fleet. Below the header without adding to its height, so the battlefield stays as it is. The same width at any number. */
+.rerolls { position: absolute; top: 100%; left: 0; width: 100px; height: 20px; pointer-events: auto; }
+.odds-side.d .rerolls { left: auto; right: 0; }
+.rerolls .count { position: relative; height: 100%; margin: 0; }
+.rerolls .count button { position: relative; width: 26px; height: 100%; border: 0; background: none; box-shadow: none; color: #c9d3e2; }
+.rerolls .count button svg { position: relative; width: 9px; height: 9px; }
+.rerolls .count button::before { content: ''; position: absolute; inset: 0 0 1px; } /* fill when pointed at */
+.odds-side.a .rerolls button:last-child::before { right: 1px; clip-path: polygon(0 0, 100% 0, 100% 60%, calc(100% - 7px) 100%, 0 100%); }
+.odds-side.d .rerolls button:first-child::before { left: 1px; clip-path: polygon(0 0, 100% 0, 100% 100%, 7px 100%, 0 60%); }
+.rerolls .count button:not(:disabled):active::before { background: #24507a; }
+@media (hover: hover) { .rerolls .count button:not(:disabled):hover::before { background: #24507a; } } /* on touch screens it would stay after a tap */
+.rerolls .count button:disabled { opacity: 1; } .rerolls .count button:disabled svg { opacity: .35; }
+.rerolls .count button:focus-visible { outline: none; color: #ffd34d; } .rerolls .count button:focus-visible::before { background: #24507a; }
+.rerolls .count button::after { content: ''; position: absolute; inset: 0 0 -18px; } /* bigger tap area, but not over the name */
+.odds-side.a .rerolls button:last-child::after { right: -14px; } .odds-side.d .rerolls button:first-child::after { left: -14px; }
+.rerolls .count b { min-width: 0; margin-left: auto; font-size: 15px; } .rerolls .count b.zero { color: #fff; }
+.rerolls .unit { margin: 0 auto 0 3px; font: 700 9px/1 'Rajdhani', system-ui; letter-spacing: .03em; text-transform: uppercase; color: #c9d3e2; }
+/* A message under the logo leaves the tabs little room on phones. */
+@media (max-width: 389px) { .odds-bar:has(.rerolls) .odds-msg { max-width: 92px; } }
+.field.flat:has(.rerolls) { padding-top: 136px; }
 .odds-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 /* Nothing under the logo: long fleet names may use that room. */
-.odds-bar:not(:has(.install, .odds-msg)) .who { max-width: calc(50vw - 10px); }
+.odds-bar:not(:has(.install, .odds-msg)) .flag { max-width: calc(50vw - 10px); }
+/* The install button is narrower than the logo: Lyra's long name goes up to it. */
+.odds-bar:has(.install) .flag:has(.rerolls) { max-width: calc(50vw - 41px); }
 /* The name and the line under it are set like a ship's name and class (.bp-name, .bp-class), but the name is spaced out to end
    where the line under it does. The negative margin takes back the space after its last letter. */
 .logo { display: flex; align-items: center; gap: 7px; height: 38px; font: 700 21px/1 'Oxanium', system-ui; letter-spacing: .17em; color: #fff; }
