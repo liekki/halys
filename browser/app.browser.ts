@@ -107,6 +107,41 @@ test('resetting the battle can be undone, and Undo is disabled when there is not
   await expect(slot(page, 'empty')).toHaveCount(empty + 1);
 });
 
+test('an undone change can be redone, by button or keyboard, until another is made', async ({ page }) => {
+  await page.goto('/');
+  const undo = page.getByRole('button', { name: 'Undo the last change' }), redo = page.getByRole('button', { name: 'Redo the last undone change' });
+  await expect(redo).toBeDisabled();
+  const empty = await slot(page, 'empty').count();
+  await slot(page, 'Ion Cannon').first().click();
+  await page.getByRole('button', { name: 'EMPTY SLOT' }).click();
+  await undo.click();
+  await expect(slot(page, 'empty')).toHaveCount(empty);
+  await redo.click();
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  await expect(redo).toBeDisabled();
+
+  for (const keys of ['Control+Shift+Z', 'Control+Y']) {
+    await page.keyboard.press('Control+Z');
+    await expect(slot(page, 'empty')).toHaveCount(empty);
+    await page.keyboard.press(keys);
+    await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  }
+
+  await undo.click();
+  await page.getByRole('button', { name: 'One ship more' }).click();
+  await expect(redo).toBeDisabled();
+});
+
+test('redoing a shared battle after going back does not offer to go back again', async ({ page }) => {
+  await page.goto(LINK);
+  await expect(lowerFleet(page)).toContainText('Lyra');
+  await page.getByRole('button', { name: 'Undo the last change' }).click();
+  await expect(lowerFleet(page)).toContainText('Orion');
+  await page.getByRole('button', { name: 'Redo the last undone change' }).click();
+  await expect(lowerFleet(page)).toContainText('Lyra');
+  await expect(page.locator('.notice')).toHaveCount(0);
+});
+
 test('a damaged link leaves the battle alone', async ({ page }) => {
   await page.goto(LINK.slice(0, -5));
   await expect(page.locator('.notice')).toContainText('damaged or incomplete');

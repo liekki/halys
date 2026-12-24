@@ -57,10 +57,10 @@ button, input, select { font: inherit; color: inherit; }
 .battle-tools { position: absolute; z-index: 4; display: flex; } .battle-tools.flat { position: relative; }
 .battle-tools .fbtn { position: relative; }
 .battle-tools .fbtn-face { width: 32px; background: #0b0f16e0; box-shadow: none; border-color: #e9f1fa80; }
-.battle-tools .undo { justify-items: end; } .battle-tools .battles { justify-items: start; }
-.battle-tools .undo .fbtn-face { border-right-width: 0; } .battle-tools .battles .fbtn-face { border-left-width: 1px; }
+.battle-tools .undo { justify-items: end; } .battle-tools .redo { width: 32px; } .battle-tools .battles { justify-items: start; }
+.battle-tools .undo .fbtn-face { border-right-width: 0; } .battle-tools .redo .fbtn-face { border-width: 1.5px 0 1.5px 1px; } .battle-tools .battles .fbtn-face { border-left-width: 1px; }
 .battle-tools :is(.fbtn:hover, .fbtn:active):not(:disabled) .fbtn-face { background: #24507a; }
-.battle-tools .undo svg { width: 17px; height: 17px; } .battle-tools .battles svg { width: 15px; height: 15px; }
+.battle-tools :is(.undo, .redo) svg { width: 17px; height: 17px; } .battle-tools .battles svg { width: 15px; height: 15px; }
 .battle-tools .fbtn:disabled { cursor: default; } .battle-tools .fbtn:disabled svg { opacity: .35; }
 .battle-tools .fbtn::after { top: auto; bottom: calc(100% + 2px); right: 4px; transform: translateY(3px); }
 .battle-tools .fbtn:is(:hover, :focus-visible)::after { transform: none; } .battle-tools .fbtn:disabled::after { display: none; }
