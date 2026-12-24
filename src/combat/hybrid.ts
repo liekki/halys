@@ -26,9 +26,12 @@ import {
 
 const DEFAULT_MC_SAMPLES = 20_000;
 const ENDGAME_STATE_BUDGET = 400_000;
+const ENDGAME_REPAIR_BUDGET = 150_000;
+const ENDGAME_REPAIR_RIFT_BUDGET = 120_000;
+const ENDGAME_REPAIR_SMALLEST = 2_000;
 const ENDGAME_RIFT_BUDGET = 35_000;
 const ENDGAME_RIFT_SMALLEST = 500;
-/** The most work for one of these tables with Rift weapons (see Work): about half a second on an M1 Pro. */
+/** The most work for one of these tables with Rift weapons or repair (see Work): about half a second on an M1 Pro. */
 const ENDGAME_RIFT_WORK = 5e8;
 /** Battles with repair can go on for very long, or for ever: after this many rounds one counts for the defender. */
 const REPAIR_MAX_ROUNDS = 200;
@@ -54,7 +57,7 @@ function multisetCount(count: number, numDamages: number): number {
 }
 
 /** Choose per-group ship caps so the capped engagement table fits comfortably in `budget` states. */
-function chooseEndgameCaps(battle: Battle, budget: number, isRift: boolean): [number[], number[]] | null {
+function chooseEndgameCaps(battle: Battle, budget: number, isRift: boolean, countPositions = isRift): [number[], number[]] | null {
   const dmgTo0 = sideHitDamages(battle.defender, 'all');
   const dmgTo1 = sideHitDamages(battle.attacker, 'all');
   const can0 = sideHitDamages(battle.defender, 'cannons');
@@ -95,7 +98,7 @@ function chooseEndgameCaps(battle: Battle, budget: number, isRift: boolean): [nu
       if (hasCannon(battle.defender.groups[i].profile)) ne++;
     }
     if (ne === 0) return Infinity;
-    return isRift ? s0 * s1 : s0 * s1 * nR * ne;
+    return countPositions ? s0 * s1 : s0 * s1 * nR * ne;
   };
 
   // Greedily shrink whichever group contributes the largest multiset factor, keeping >= 1 per active group.
@@ -513,19 +516,27 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   // Step 1: Pre-solve capped exact endgame table for Rao-Blackwellization.
   let endgame: EndgameTable | null = null;
   let riftEndgame: RiftEndgameTable | null = null;
-  const budget = battleHasRift ? ENDGAME_RIFT_BUDGET : ENDGAME_STATE_BUDGET;
   if (battleHasRift) {
     // How long a table takes can't be told from its size: one that takes too much work makes way for a smaller one.
-    for (let size = budget; !riftEndgame && size >= ENDGAME_RIFT_SMALLEST; size /= 8) {
-      const caps = chooseEndgameCaps(battle, size, true);
+    // Rift+repair goes to the repair solver, which budgets activation-states (s0*s1*ne) rather than positions (s0*s1).
+    const start = battleRepairs ? ENDGAME_REPAIR_RIFT_BUDGET : ENDGAME_RIFT_BUDGET;
+    const smallest = battleRepairs ? ENDGAME_REPAIR_SMALLEST : ENDGAME_RIFT_SMALLEST;
+    for (let size = start; !riftEndgame && size >= smallest; size /= 8) {
+      const caps = chooseEndgameCaps(battle, size, true, !battleRepairs);
       if (!caps) break;
       riftEndgame = battleRepairs
         ? buildRepairEndgame(battle, caps, size, ENDGAME_RIFT_WORK).rift
         : buildRiftEndgameTable(battle, caps, size, ENDGAME_RIFT_WORK);
     }
+  } else if (battleRepairs) {
+    for (let size = ENDGAME_REPAIR_BUDGET; !endgame && size >= ENDGAME_REPAIR_SMALLEST; size /= 8) {
+      const caps = chooseEndgameCaps(battle, size, false, false);
+      if (!caps) break;
+      endgame = buildRepairEndgame(battle, caps, size, ENDGAME_RIFT_WORK).plain;
+    }
   } else {
-    const caps = chooseEndgameCaps(battle, budget, false);
-    if (caps) endgame = battleRepairs ? buildRepairEndgame(battle, caps, budget, Infinity).plain : buildEndgameTable(battle, caps, budget);
+    const caps = chooseEndgameCaps(battle, ENDGAME_STATE_BUDGET, false, false);
+    if (caps) endgame = buildEndgameTable(battle, caps, ENDGAME_STATE_BUDGET);
   }
   const exactStates = riftEndgame ? riftEndgame.states : endgame ? endgame.states : 0;
   if (opts.onProgress && exactStates > 0) opts.onProgress(exactStates);

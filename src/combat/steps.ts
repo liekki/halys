@@ -37,18 +37,21 @@ export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResu
   const exact = () => ifItFits(() => solveBattle(battle, solve));
   const sampled = () => solveHybrid(battle, solve);
 
+  const limits = focusLimits(battle);
+  const previewCap = focusLimit ?? limits.preview;
   // An exact solve that would take long, and may well fail, waits until there are odds to show.
+  // Previews also skip exact solves above their preview cap so they stay quick.
   const slow = exactIsSlow(battle);
-  const quick = slow ? null : exact();
+  const skipExact = slow || (!!preview && focusedSize(battle, Infinity).states > previewCap);
+  const quick = skipExact ? null : exact();
   if (quick) return quick;
 
-  const limits = focusLimits(battle);
   const focused = (maxDamaged: 1 | 2, stateLimit: number, work: number) => {
     if (focusedSize(battle, maxDamaged).states > stateLimit) return null;
     return ifItFits(() => solveFocused(battle, maxDamaged, { ...solve, stateLimit, workLimit: workLimit ?? work }));
   };
   const close = preview
-    ? focused(1, focusLimit ?? limits.preview, RIFT_WORK.preview)
+    ? focused(1, previewCap, RIFT_WORK.preview)
     : focused(1, focusLimit ?? limits.close, RIFT_WORK.close);
   if (!close) {
     const rough = sampled();
@@ -62,8 +65,8 @@ export function solveInSteps(battle: Battle, opts: StepOptions = {}): BattleResu
   const closerFits = focusedSize(battle, 2).states <= closerLimit;
   if (!closerFits && !slow) return close;
   onEstimate?.(close);
-  // Slow battles with Rift weapons mostly do get exact odds in the end; others that are slow mostly don't.
-  if (slow && (hasRift(battle) || !closerFits)) {
+  // Slow battles with Rift weapons or repair mostly do get exact odds in the end; others that are slow mostly don't.
+  if (slow && (hasRift(battle) || hasRepair(battle) || !closerFits)) {
     const result = exact();
     if (result) return result;
   }

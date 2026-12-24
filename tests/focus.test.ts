@@ -246,8 +246,8 @@ describe('the steps to good odds', () => {
     expect(run({ stateLimit: 100, focusLimit: 10 }, battle).result.approximate?.method).toBe('sampled');
   });
 
-  it('gives up on focused odds with Rift weapons after a fixed amount of work', () => {
-    for (const extra of [{ rift: 1 }, { rift: 1, repair: 1 }]) {
+  it('gives up on focused odds with Rift weapons or repair after a fixed amount of work', () => {
+    for (const extra of [{ rift: 1 }, { repair: 1 }, { rift: 1, repair: 1 }]) {
       const battle: Battle = { attacker: side([cruiser(extra), 3]), defender: side([cruiser({ initiative: 1 }), 3]) };
       expect(() => solveFocused(battle, 1, { workLimit: 1e5 })).toThrow(TooLargeError);
       expect(solveFocused(battle, 1, { workLimit: 1e12 })).toEqual(solveFocused(battle, 1));
@@ -276,5 +276,22 @@ describe('the steps to good odds', () => {
     expect(estimates).toEqual([close]);
     expect(result.approximate).toBeUndefined();
     expect(run({ oddsOnly: true, preview: true }, battle).result.approximate).toEqual(close);
+  }, 30_000);
+
+  it('shows close odds first for a large repair battle and keeps previews fast', () => {
+    const int = ship({ label: 'I', size: 2, hull: 0, initiative: 3, cannons: { yellow: 1 } });
+    const cru = ship({ label: 'C', size: 4, hull: 1, computer: 1, initiative: 2.5, cannons: { yellow: 1 } });
+    const dre = ship({ label: 'D', size: 5, hull: 2, computer: 1, initiative: 1, cannons: { yellow: 2 } });
+    const battle: Battle = {
+      attacker: side([int, 4], [cru, 3], [{ ...dre, shield: 1, initiative: 2, repair: 1 }, 2]),
+      defender: side([int, 4], [{ ...cru, initiative: 2 }, 3], [dre, 1]),
+    };
+    expect(exactIsSlow(battle)).toBe(true);
+    const preview = run({ oddsOnly: true, preview: true }, battle);
+    expect(preview.estimates).toEqual([]);
+    expect(preview.result.approximate).toEqual(close);
+    const { result, estimates } = run({ oddsOnly: true }, battle);
+    expect(estimates).toEqual([close]);
+    expect(result.approximate).toBeUndefined();
   }, 30_000);
 });

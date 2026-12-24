@@ -912,8 +912,8 @@ const canTakeHits = (codec: SideCodec, dmg: number) => codec.groups.every((g) =>
 // ---------- Core Rift Solver ----------
 
 class FastRiftSolver {
-  /** Whether there is a limit on damaged ships. */
-  private limited: boolean;
+  /** Whether each side (`[0, 1]`) has a limit on damaged ships (limiting shots aimed at that side). */
+  private limitedSide: [boolean, boolean];
   private groups: FlatGroup[];
   private codecs: [SideCodec, SideCodec];
   private selfTables: [SelfTable, SelfTable];
@@ -956,9 +956,9 @@ class FastRiftSolver {
     limit: number,
     oddsOnly = false,
     onProgress?: (states: number) => void,
-    limited = false,
+    limitedSide: [boolean, boolean] = [false, false],
   ) {
-    this.limited = limited;
+    this.limitedSide = limitedSide;
     this.groups = groups;
     this.codecs = codecs;
     this.selfTables = selfTables;
@@ -1076,10 +1076,10 @@ class FastRiftSolver {
 
     // Dynamically choose which side (if any) uses push-based multi-damage 1-hit incremental DP,
     // and whether opposing-side single-damage groups also qualify for compact 1-hit DP.
-    // They apply hits one by one, but a limit on damaged ships is for the whole roll, so then they can't be used.
-    const none = { plans: [], score: 0 };
-    const cand0 = this.limited ? none : this.buildSideOneHitPlans(0);
-    const cand1 = this.limited ? none : this.buildSideOneHitPlans(1);
+    // When a target side has a limit on damaged ships, multi-damage 1-hit DAGs are skipped for shots at that side
+    // (fixed damage order could miss an interleaved kill), while single-damage 1-hit DP stays exact.
+    const cand0 = this.buildSideOneHitPlans(0);
+    const cand1 = this.buildSideOneHitPlans(1);
     let ohSide: SideIdx | -1 = -1;
     let ohPlans: (RiftOneHitPlan | null)[] | null = null;
     let foePlans: (FoeOneHitPlan | null)[] | null = null;
@@ -1136,6 +1136,7 @@ class FastRiftSolver {
     if (this.selfTables[side].multi.length > 0) return { plans, score: 0 };
 
     const enemySide = (1 - side) as SideIdx;
+    const enemyLimited = this.limitedSide[enemySide];
     const enemyCodec = this.codecs[enemySide];
     const ownCodec = this.codecs[side];
     if (enemyCodec.nGroups === 0 || ownCodec.nGroups === 0) return { plans, score: 0 };
@@ -1156,6 +1157,13 @@ class FastRiftSolver {
       const grp = this.groups[this.engageOrder[j]];
       const cannons = grp.profile.cannons;
       const rDice = riftDice(grp.profile);
+      if (enemyLimited) {
+        // Under a damaged-ship limit on the target, only single-damage groups are exact in 1-hit DP.
+        if (rDice > 0) continue;
+        let nCols = 0;
+        for (const c of DIE_COLOURS) if (cannons[c] > 0) nCols++;
+        if (nCols !== 1) continue;
+      }
       let hf = 0;
       if (hasDice(cannons)) {
         const comp = grp.profile.computer;
@@ -1728,6 +1736,27 @@ class FastRiftSolver {
       }
     }
 
+    // Charge work for any groups that fell back to RiftArena inside solveDensePush, plus 1-hit DP work per row below.
+    const work = this.shared.work;
+    if (work) {
+      for (let j = 0; j < ne; j++) {
+        const rows = arenaRows[j];
+        if (!rows) continue;
+        const own = this.codecs[this.engageSide[j]];
+        const counts = new Array<number>(this.groups[this.engageOrder[j]].count + 1).fill(0);
+        for (let s = 1; s < own.size; s++) counts[own.aliveIn(s, this.engageLocal[j])]++;
+        rows.forEach((ids, alive) => ids?.forEach((id) => this.shared.countPlan(id, counts[alive])));
+      }
+    }
+    let oneHitRowWork = 0;
+    if (work) {
+      for (const j of ohActiveIndices) oneHitRowWork += s0Strides[j] * S_foe * 2;
+      for (const j of foeOHIndices) {
+        const fp = foePlans[j]!;
+        for (let h = 0; h < fp.maxHits; h++) oneHitRowWork += fp.lenByH[h] * 2;
+      }
+    }
+
     const arena = this.shared.arena;
     const arPStay = arena.pStay;
     const arFStart = arena.fStart;
@@ -1904,6 +1933,11 @@ class FastRiftSolver {
         }
 
         // Compute needed layers t = 1..maxT in topological order.
+        if (work) {
+          let activeNodes = 0;
+          for (let t = 1; t <= maxT; t++) if (nStamp[t] === st) activeNodes++;
+          work.add(activeNodes * S_foe * 2);
+        }
         for (let t = 1; t <= maxT; t++) {
           if (nStamp[t] !== st) continue;
           const pOff = parent[t] * S_foe;
@@ -1995,6 +2029,7 @@ class FastRiftSolver {
     pushFromOwn(0);
 
     for (let sOwn = 1; sOwn < S_own; sOwn++) {
+      if (work && oneHitRowWork > 0) work.add(oneHitRowWork);
       const hcOwn = hasCOwn[sOwn];
       const ownBase = sOwn * S_foe;
       const ownSelfOff = sOwn * selfOwnStr;
@@ -4120,7 +4155,8 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
       const damages = groupDamages(enemyDmg, g.profile);
       const group = buildFlatGroup(s as SideIdx, orig, g.profile, g.count, damages, 0, limits[s]);
       groups.push(group);
-      wide.push(g.count <= limits[s] ? group : buildFlatGroup(s as SideIdx, orig, g.profile, g.count, damages, 0, Infinity, false));
+      const rAll = damages.length === 0 ? 1 : reachableDamages(g.profile.hull, damages).length;
+      wide.push(rAll <= 1 || g.count <= limits[s] ? group : buildFlatGroup(s as SideIdx, orig, g.profile, g.count, damages, 0, Infinity, false));
     });
   });
 
@@ -4189,7 +4225,7 @@ export function solveRiftBattle(battle: Battle, opts: RiftSolveOptions = {}): Ba
           limit - totalStates,
           !!opts.oddsOnly,
           opts.onProgress,
-          wide.some((g, i) => g !== groups[i]),
+          [wide.some((g, i) => g.side === 0 && g !== groups[i]), wide.some((g, i) => g.side === 1 && g !== groups[i])],
         ).run();
         totalStates += r.states;
         orderCache.set(key, r);

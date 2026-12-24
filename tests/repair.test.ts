@@ -247,4 +247,14 @@ describe('the estimate with repair', () => {
     expect(r.attackerWin).toBe(0);
     expect(r.defenderWin).toBe(1);
   });
+
+  it('builds a Rao-Blackwellized endgame table for oversized Rift + repair battles', () => {
+    const rCru = { ...ship({ label: 'RC', cannons: { yellow: 2 }, computer: 1, initiative: 2, hull: 2, size: 4 }), rift: 1 };
+    const battle: Battle = {
+      attacker: side([[int, 8], [rCru, 4], [repairing(dre), 2]]),
+      defender: side([[int, 8], [cru, 4], [dre, 2]]),
+    };
+    const r = solveHybrid(battle, { mcSamples: 400, mcSeed: 1, oddsOnly: true });
+    expect(sampled(r).exactEndgameStates).toBeGreaterThan(0);
+  }, 30_000);
 });

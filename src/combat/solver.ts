@@ -367,15 +367,17 @@ const isArmed = (p: CombatProfile, kind: 'missiles' | 'cannons') => hasDice(p[ki
 
 /** Battles with Rift weapons have more to work out per state: from about here on they can take seconds. */
 const RIFT_SLOW_STATES = 10_000;
+/** Battles with repair (Morph Shield) take longer per state than plain battles: show a quick estimate first above this. */
+const REPAIR_SLOW_STATES = 250_000;
 
 /**
  * Whether an exact solve would take long, often only to find that the battle has too many states. Battles with Rift
- * weapons are slow by nature. Others are when their tables would be too big, so that states are looked up one by one.
+ * weapons or large repair battles are slow by nature. Others are when their tables would be too big, so that states are looked up one by one.
  */
 export function exactIsSlow(battle: Battle): boolean {
   const { states, orders } = focusedSize(battle, Infinity);
   if (hasRift(battle)) return states > RIFT_SLOW_STATES;
-  if (hasRepair(battle)) return false;
+  if (hasRepair(battle)) return states > REPAIR_SLOW_STATES;
   const missileOnly = ([battle.attacker, battle.defender] as const).some((side, s) => {
     const damages = sideHitDamages(side, 'all'), byCannon = sideHitDamages(side, 'cannons');
     const enemy = s === 0 ? battle.defender : battle.attacker;
@@ -415,8 +417,9 @@ export function solveFocused(battle: Battle, maxDamaged: 1 | 2, { onlySide, work
       if (g.count <= 0) return;
       const group = buildFlatGroup(s, i, g.profile, g.count, damages, 0, limits[s]);
       mine.push(group);
-      mineWide.push(g.count <= limits[s] ? group : buildFlatGroup(s, i, g.profile, g.count, damages, 0, Infinity, false));
-      if (damages.length > 0 && (byCannon.length === 0 || reachableDamages(g.profile.hull, damages).length !== reachableDamages(g.profile.hull, byCannon).length))
+      const rAll = damages.length === 0 ? 1 : reachableDamages(g.profile.hull, damages).length;
+      mineWide.push(rAll <= 1 || g.count <= limits[s] ? group : buildFlatGroup(s, i, g.profile, g.count, damages, 0, Infinity, false));
+      if (damages.length > 0 && (byCannon.length === 0 || rAll !== reachableDamages(g.profile.hull, byCannon).length))
         cannonGeneratesAll = false;
     });
     groups.push(...mine);
