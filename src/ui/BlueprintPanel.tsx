@@ -239,7 +239,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
           )}
           {isShortOfEnergy(stats) && (
             <span className="bp-unpowered" role="status">
-              No power: sits out the battle
+              Insufficient power
             </span>
           )}
           <div className="strip">

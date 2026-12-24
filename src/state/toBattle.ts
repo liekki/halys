@@ -97,11 +97,11 @@ function buildSide(s: BattleState, side: SideId): { side: Side; labels: string[]
   };
 }
 
-/** The solver input, or a message when there is nothing to solve. */
+/** The solver input, or a message (empty when the battlefield shows why) when there is nothing to solve. A side whose ships all lack power has no groups, and loses. */
 export function toBattle(s: BattleState): BuiltBattle | string {
   const a = buildSide(s, 'attacker');
   const d = buildSide(s, 'defender');
   if (!a.present || !d.present) return 'Add ships to both sides';
-  if (a.side.groups.length === 0 || d.side.groups.length === 0) return 'No powered ships';
+  if (a.side.groups.length === 0 && d.side.groups.length === 0) return '';
   return { battle: { attacker: a.side, defender: d.side }, attackerLabels: a.labels, defenderLabels: d.labels, attackerModels: a.models, defenderModels: d.models };
 }

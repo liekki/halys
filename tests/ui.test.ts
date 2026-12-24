@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { newBlueprint, toProfile, validate } from '../src/blueprint/stats';
+import { solveBattle } from '../src/combat/solver';
 import { TEMPLATES } from '../src/data/blueprints';
 import { layoutFor } from '../src/data/boardLayout';
 import { NEUTRALS } from '../src/data/neutrals';
@@ -331,11 +332,16 @@ describe('toBattle', () => {
     expect(toBattle(reduce(cut, { type: 'setPart', ref, slot: source, part: 'nuclear_source' }))).toEqual(toBattle(start));
   });
 
-  it('says so when a side has ships but none with power', () => {
+  it('gives the win to the other side when none of a side’s ships have power', () => {
     const s = defaultBattle();
     s.attacker.counts = { cruiser: 1 };
     s.attacker.blueprints.cruiser!.slots.fill('plasma_cannon');
-    expect(toBattle(s)).toBe('No powered ships');
+    const built = toBattle(s);
+    if (typeof built === 'string') throw new Error(built);
+    expect(built.battle.attacker.groups).toEqual([]);
+    expect(solveBattle(built.battle)).toMatchObject({ attackerWin: 0, defenderWin: 1 });
+    // Nobody can fight: no odds, and no message.
+    expect(toBattle({ ...s, defender: s.attacker })).toBe('');
     s.defender = { kind: 'neutral', groups: [] };
     expect(toBattle(s)).toBe('Add ships to both sides');
   });

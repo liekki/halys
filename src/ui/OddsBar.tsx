@@ -33,7 +33,7 @@ export function OddsBar({ status, last, colors, names, onOpen, onSide, onInstall
   const draw = result ? Math.max(0, 1 - a - d) : 0;
   const label = result
     ? `Win odds: lower fleet ${pct(a)}, upper fleet ${pct(d)}${draw > 0.0005 ? `, both destroyed ${pct(draw)}` : ''}. Show details`
-    : (message ?? 'Solving');
+    : (message ?? 'Solving') || 'No odds';
   return (
     <div
       className={'odds-bar' + (status.kind === 'running' ? ' solving' : '')}
