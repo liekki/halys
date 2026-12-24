@@ -77,6 +77,7 @@ It's built with React, TypeScript, three.js and Vite.
 | `src/ui/` | the rest of the interface |
 | `server/` | link previews for shared battles |
 | `ml/` | training the blueprint scanner's models |
+| `scripts/clips/` | recording the moving pictures above |
 | `bench/` | comparison with [Luminary](https://github.com/fivethirty/luminary), another Eclipse combat solver |
 
 Every push to `main` is linted, tested and deployed to https://halys.app (see

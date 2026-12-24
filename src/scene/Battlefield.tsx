@@ -32,6 +32,14 @@ interface Mark {
   d: string;
 }
 
+/** For recording clips (scripts/clips): the fleets wanted and last drawn, and where each group is. Not in the built site. */
+const report = import.meta.env.DEV
+  ? (field: { wanted?: string; drawn?: string; groups?: StageLayout['groups'] }) => {
+      const w = window as { __field?: object };
+      w.__field = { ...w.__field, ...field };
+    }
+  : null;
+
 const keyOf = (r: GroupRef) => `${r.side}:${r.key}`;
 /** How far the field runs on behind the blueprint panel, which fades in over it (CSS --under). */
 const UNDER = 90;
@@ -128,6 +136,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
   // Rebuild when the fleets change (a size change only re-fits, above); quick −/+ taps settle first.
   const sized = !!size && size.W >= 10 && size.H >= 10;
   useEffect(() => {
+    report?.({ wanted: sceneKey });
     const st = stage.current;
     if (!st || !sized) return;
     let live = true;
@@ -136,6 +145,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
       void st.build(specs.a, specs.d, viewOf(W, H)).then((l) => {
         if (!live || !l) return;
         built.current = true;
+        report?.({ drawn: sceneKey });
         // The field may have changed size while models were loading.
         const w = el.clientWidth, h = el.clientHeight;
         setLayout(w === W && h === H ? l : st.resize(viewOf(w, h)));
@@ -156,6 +166,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
   const selKey = selected ? keyOf(selected) : null;
   useEffect(() => {
     if (!stage.current || !layout) return;
+    report?.({ groups: layout.groups });
     const d = stage.current.paint(hover, selKey);
     setPaths({
       hover: hover && d.hover ? { key: hover, d: d.hover } : null,

@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:browser": "npm run build && playwright test",
     "share-art": "node scripts/share-art.mjs",
+    "clips": "node scripts/clips/index.mjs",
     "tiles": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/tile-features.mjs"
   },
   "dependencies": {
