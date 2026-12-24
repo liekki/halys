@@ -1,5 +1,5 @@
 // Fleet settings: who it is (a species or, for the upper fleet, neutral ships), Antimatter Splitter, Lyra rerolls; plus the
-// global expansion switches and a reset.
+// global expansion switches.
 import type { Dispatch } from 'react';
 import { SPECIES } from '../data/blueprints';
 import { sideOf, speciesAvailable, type Action, type BattleState, type SideId } from '../state/battle';
@@ -77,15 +77,6 @@ export function SideSheet({ state, side, dispatch, onUndo, onClose }: Props) {
           <span>{{ outcasts: 'Outcasts', seekers: 'Seekers', rift: 'Rift Cannon' }[id]}</span>
         </label>
       ))}
-      <button
-        className="link danger"
-        onClick={() => {
-          dispatch({ type: 'reset' });
-          onClose();
-        }}
-      >
-        Reset battle
-      </button>
     </Sheet>
   );
 }

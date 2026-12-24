@@ -27,6 +27,8 @@ function useOneLine() {
       }
       el.style.fontSize = '';
       el.classList.add('wrap');
+      // More lines than the row is high: smaller here too.
+      for (let size = full - 0.5; size >= full * MIN_SCALE && el.offsetHeight > row.clientHeight; size -= 0.5) el.style.fontSize = size + 'px';
     };
     fit();
     const ro = new ResizeObserver(fit);

@@ -46,16 +46,24 @@ button, input, select { font: inherit; color: inherit; }
   padding: 5px 9px; font: 600 10.5px/1 'Oxanium', system-ui; letter-spacing: .04em; color: #fff;
   background: #0b0f16f5; border: 1.5px solid #e9f1fab0; box-shadow: 0 4px 14px #000a;
   opacity: 0; transition: opacity .15s, transform .15s; }
-:is(.fbtn.attacker, .fbtn.battles)::after { left: calc(100% + 8px); transform: translate(-3px, -50%); }
-:is(.fbtn.defender, .fbtn.undo)::after { right: calc(100% + 8px); transform: translate(3px, -50%); }
+.fbtn.attacker::after { left: calc(100% + 8px); transform: translate(-3px, -50%); }
+.fbtn.defender::after { right: calc(100% + 8px); transform: translate(3px, -50%); }
 .fbtn:hover::after, .fbtn:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 @media (hover: none) { .fbtn::after { display: none; } }
-.fbtn.undo svg { width: 17px; height: 17px; }
-.app:has(.scan-review) :is(.fbtn.undo, .undo-here) { display: none; } /* undo could discard the scan */
+.app:has(.scan-review) :is(.battle-tools, .undo-here) { display: none; } /* undoing or opening a battle would discard the scan */
 .fbtn.flat { position: relative; } .fbtn.flat::after { display: none; }
 
-.fbtn.battles svg { width: 15px; height: 15px; }
-.app:has(.scan-review) .fbtn.battles { display: none; } /* opening a battle would discard the scan */
+/* Undo and Battles: one plate in two halves, dark where the + buttons are blue, as they add nothing to a fleet. */
+.battle-tools { position: absolute; z-index: 4; display: flex; } .battle-tools.flat { position: relative; }
+.battle-tools .fbtn { position: relative; }
+.battle-tools .fbtn-face { width: 32px; background: #0b0f16e0; box-shadow: none; border-color: #e9f1fa80; }
+.battle-tools .undo { justify-items: end; } .battle-tools .battles { justify-items: start; }
+.battle-tools .undo .fbtn-face { border-right-width: 0; } .battle-tools .battles .fbtn-face { border-left-width: 1px; }
+.battle-tools :is(.fbtn:hover, .fbtn:active):not(:disabled) .fbtn-face { background: #24507a; }
+.battle-tools .undo svg { width: 17px; height: 17px; } .battle-tools .battles svg { width: 15px; height: 15px; }
+.battle-tools .fbtn:disabled { cursor: default; } .battle-tools .fbtn:disabled svg { opacity: .35; }
+.battle-tools .fbtn::after { top: auto; bottom: calc(100% + 2px); right: 4px; transform: translateY(3px); }
+.battle-tools .fbtn:is(:hover, :focus-visible)::after { transform: none; } .battle-tools .fbtn:disabled::after { display: none; }
 
 /* No WebGL: the fleets as a list of pills */
 .field.flat { overflow: auto; padding: 116px 12px calc(var(--under) + 12px); box-sizing: border-box; }
@@ -128,16 +136,19 @@ button, input, select { font: inherit; color: inherit; }
 /* The room left for the board, which is sized to fit it (useSlotSize). */
 .bp-area { flex: 1; min-height: 0; display: grid; place-items: center; }
 /* Under the board, one row: the outside slot, then the totals. */
-.bp-foot { flex: none; position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; height: 48px; padding-right: 34px; /* for the reset button */ }
+.bp-foot { flex: none; position: relative; display: flex; align-items: center; justify-content: center; gap: 14px; height: 48px; padding: 0 36px; /* for scan and reset */ }
 .bp-head { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; color: #fff; }
 .bp-cost { flex: none; width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #b5603c, #6e2f17); border: 2px solid #e9d2c4; display: grid; place-items: center; font: 700 17px 'Saira Extra Condensed', system-ui; box-shadow: 0 0 0 2px #2a1208; }
 .bp-name { font: 700 19px/1 'Oxanium', system-ui; letter-spacing: .01em; white-space: nowrap; }
 .bp-class { font: 600 9.5px 'Oxanium', system-ui; letter-spacing: .03em; line-height: 1.25; opacity: .85; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.bp-reset { position: absolute; right: -6px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; padding: 0; border: 0; background: none; color: #e9f1fa; cursor: pointer; display: grid; place-items: center; }
-.bp-reset svg { width: 20px; height: 20px; }
-.bp-reset:disabled { opacity: .35; cursor: default; }
-.bp-reset:not(:disabled):hover { color: #fff; }
-.bp-reset:not(:disabled):active { background: #3a6d9c; }
+/* What replaces the whole blueprint: scan at the row's left end, reset at its right. */
+.bp-tool { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 44px; padding: 0; border: 0; background: none; color: #e9f1fa; cursor: pointer; display: grid; place-content: center; justify-items: center; gap: 4px; font: 600 8.5px/1 'Oxanium', system-ui; letter-spacing: .06em; }
+.bp-tool.scan { left: -6px; } .bp-tool.reset { right: -6px; }
+.bp-tool svg { width: 20px; height: 20px; }
+.bp-tool:disabled { opacity: .35; cursor: default; }
+.bp-tool:not(:disabled):hover { color: #fff; }
+.bp-tool:not(:disabled):active { background: #3a6d9c; }
+.bp-tool:focus-visible { outline: 2px dashed #ffd34d; }
 @media (max-width: 400px) { .bp-head { gap: 6px; } .bp-name { font-size: 16px; } }
 .count { margin-left: auto; display: flex; align-items: center; flex: none; }
 .count button { flex: none; width: 27px; height: 27px; padding: 0; border: 1.5px solid #e9f1fa; color: #fff; cursor: pointer; display: grid; place-items: center;
@@ -310,7 +321,7 @@ button, input, select { font: inherit; color: inherit; }
 .field-row.check { justify-content: flex-start; }
 .field-row select, .field-row input[type=number] { background: #151b27; border: 1px solid #2c3850; padding: 6px 8px; min-width: 140px; }
 .link { background: none; border: none; padding: 10px 0 0; cursor: pointer; font-size: 12px; text-decoration: underline; }
-.link.danger { color: #ff7a6b; }
+.link.danger { color: #ff7a6b; } .battle-reset { display: block; min-height: 40px; }
 .sheet-foot { margin-top: 16px; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid #e9f1fa20; }
 .sheet-foot a { display: flex; align-items: center; gap: 8px; width: fit-content; margin-bottom: -12px; padding: 14px 8px 14px 0; color: #9fb0c8; text-decoration: none; font: 600 12px/1 'Oxanium', system-ui; letter-spacing: .04em; }
 .sheet-foot a:hover { color: #fff; } .sheet-foot a:focus-visible { outline: 1px dashed #ffd34d; }
@@ -361,11 +372,7 @@ button, input, select { font: inherit; color: inherit; }
 .notice svg { display: block; width: 14px; height: 14px; margin: auto; color: #b9c3d6; }
 
 /* ---------- blueprint scanner ---------- */
-.scan-open { margin-left: auto; flex: none; width: 34px; height: 31px; padding: 0; display: grid; place-items: center; color: #fff; cursor: pointer; background: none; border: 1.5px solid #e9f1fa80; }
-.scan-open svg { width: 21px; height: 21px; }
-.scan-open:disabled { opacity: .35; cursor: default; }
-.scan-open:focus-visible, .scan-btn:focus-visible, .shutter:focus-visible { outline: 2px dashed #ffd34d; outline-offset: 2px; }
-.scan-open + .count { margin-left: 4px; }
+.scan-btn:focus-visible, .shutter:focus-visible { outline: 2px dashed #ffd34d; outline-offset: 2px; }
 .scan-full { position: fixed; inset: 0; z-index: 30; background: #05070d; color: #fff; display: flex; flex-direction: column; overscroll-behavior: none; }
 .scan-full > video, .scan-full > canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .scan-full.busy { align-items: center; justify-content: center; gap: 18px; font: 600 14px 'Oxanium', system-ui; }

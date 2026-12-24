@@ -1,4 +1,4 @@
-// Sharing the open battle as a link, saving it, and the battles saved on this device.
+// Sharing the open battle as a link, saving or resetting it, and the battles saved on this device.
 import { useMemo, useState, type FormEvent } from 'react';
 import type { BattleState } from '../state/battle';
 import { decodeBattle, encodeBattle } from '../state/battleCode';
@@ -24,13 +24,15 @@ interface Props {
   state: BattleState;
   /** Opens a saved battle, or with null a link's. */
   onOpen: (code: string, saved: Saved | null) => void;
+  /** Starts over with the starting battle. */
+  onReset: () => void;
   onClose: () => void;
 }
 
 type Status = { text: string; bad?: boolean; link?: string } | null;
 const NOT_SAVED: Status = { text: 'This browser has no room to save it, or doesn’t allow it.', bad: true };
 
-export function BattlesSheet({ state, onOpen, onClose }: Props) {
+export function BattlesSheet({ state, onOpen, onReset, onClose }: Props) {
   const store = useSaved();
   const [status, setStatus] = useState<Status>(null);
   /** Which name is being written: a new battle's, or a saved one's by id. */
@@ -96,6 +98,10 @@ export function BattlesSheet({ state, onOpen, onClose }: Props) {
         )}
       </div>
       {status?.link && <input className="battle-link" readOnly aria-label="Link" value={status.link} onFocus={(e) => e.currentTarget.select()} />}
+
+      <button className="link danger battle-reset" onClick={onReset}>
+        Reset battle
+      </button>
 
       <h4>Saved battles</h4>
       {list.length === 0 && <p className="muted">None yet. They are kept on this device only.</p>}

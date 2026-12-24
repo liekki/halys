@@ -200,8 +200,7 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
               </div>
             );
           })}
-          {onUndo && <UndoButton className="flat" onUndo={onUndo} />}
-          <BattlesButton className="flat" onOpen={onBattles} />
+          <BattleTools className="flat" onUndo={onUndo} onBattles={onBattles} />
         </div>
       </div>
     );
@@ -248,10 +247,8 @@ export function Battlefield({ attacker, defender, selected, onSelect, onAdd, onU
         <>
           <AddButton side="attacker" style={places.attacker} onAdd={onAdd} />
           <AddButton side="defender" style={places.defender} onAdd={onAdd} />
-          {/* Opposite the lower fleet's +. */}
-          {onUndo && <UndoButton style={{ right: places.attacker.left, top: places.attacker.top }} onUndo={onUndo} />}
-          {/* Opposite the upper fleet's +. */}
-          <BattlesButton style={{ left: places.defender.right, top: places.defender.top }} onOpen={onBattles} />
+          {/* Opposite the lower fleet's +, reaching outward from the hex where the window has room. */}
+          <BattleTools style={{ right: Math.max(Math.min(EDGE, places.attacker.left), places.attacker.left - TOOL_W), top: places.attacker.top }} onUndo={onUndo} onBattles={onBattles} />
         </>
       )}
       {children}
@@ -293,6 +290,9 @@ const LABEL_GAP = 8;
 /** From a group's ships to the middle of its no-power mark. */
 const MARK_GAP = 20;
 
+/** Width of one of the battle's tools, and how near the window's side they may come. */
+const TOOL_W = 36, EDGE = 12;
+
 /** The fleet's + button, behind it: lower left for the lower fleet, upper right for the upper. */
 function AddButton({ side, style, onAdd }: { side: SideId; style: React.CSSProperties; onAdd: (s: SideId) => void }) {
   return (
@@ -309,18 +309,18 @@ const AddFace = () => (
   </span>
 );
 
-const UndoButton = ({ className = '', style, onUndo }: { className?: string; style?: React.CSSProperties; onUndo: () => void }) => (
-  <button className={'fbtn undo ' + className} data-tip="Undo" style={style} aria-label="Undo the last change" onClick={onUndo}>
-    <span className="fbtn-face">
-      <Undo />
-    </span>
-  </button>
-);
-
-const BattlesButton = ({ className = '', style, onOpen }: { className?: string; style?: React.CSSProperties; onOpen: () => void }) => (
-  <button className={'fbtn battles ' + className} data-tip="Battles" style={style} aria-label="Share, save and open battles" onClick={onOpen}>
-    <span className="fbtn-face">
-      <Bookmark />
-    </span>
-  </button>
+/** What concerns the whole battle, joined on one dark plate. Undo stays when there is nothing to undo, so that nothing moves. */
+const BattleTools = ({ className = '', style, onUndo, onBattles }: { className?: string; style?: React.CSSProperties; onUndo: (() => void) | null; onBattles: () => void }) => (
+  <div className={'battle-tools ' + className} style={style} role="group" aria-label="Battle">
+    <button className="fbtn undo" data-tip="Undo" aria-label="Undo the last change" disabled={!onUndo} onClick={() => onUndo?.()}>
+      <span className="fbtn-face">
+        <Undo />
+      </span>
+    </button>
+    <button className="fbtn battles" data-tip="Battles" aria-label="Share, save and open battles" onClick={onBattles}>
+      <span className="fbtn-face">
+        <Bookmark />
+      </span>
+    </button>
+  </div>
 );

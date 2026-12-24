@@ -210,7 +210,17 @@ export default function App() {
       )}
       {sheet?.kind === 'install' && install && <InstallSheet way={install} onClose={() => setSheet(null)} />}
       {sheet?.kind === 'side' && <SideSheet state={state} side={sheet.side} dispatch={dispatch} onUndo={step && step.n > sheet.since ? undo : null} onClose={() => setSheet(null)} />}
-      {sheet?.kind === 'battles' && <BattlesSheet state={state} onOpen={open} onClose={() => setSheet(null)} />}
+      {sheet?.kind === 'battles' && (
+        <BattlesSheet
+          state={state}
+          onOpen={open}
+          onReset={() => {
+            dispatch({ type: 'reset' });
+            setSheet(null);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {notice?.on === state && (
         <Notice
           text={notice.text}

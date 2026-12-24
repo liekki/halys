@@ -73,6 +73,21 @@ for (const back of ['Go back', 'Undo the last change'])
     await expect(page.getByText('None yet.')).toBeVisible();
   });
 
+test('resetting the battle can be undone, and Undo is disabled when there is nothing to undo', async ({ page }) => {
+  await page.goto('/');
+  const undo = page.getByRole('button', { name: 'Undo the last change' });
+  await expect(undo).toBeDisabled();
+  const empty = await slot(page, 'empty').count();
+  await slot(page, 'Ion Cannon').first().click();
+  await page.getByRole('button', { name: 'EMPTY SLOT' }).click();
+  await page.getByRole('button', { name: 'Share, save and open battles' }).click();
+  await page.getByRole('button', { name: 'Reset battle' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(slot(page, 'empty')).toHaveCount(empty);
+  await undo.click();
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+});
+
 test('a damaged link leaves the battle alone', async ({ page }) => {
   await page.goto(LINK.slice(0, -5));
   await expect(page.locator('.notice')).toContainText('damaged or incomplete');

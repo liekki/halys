@@ -144,11 +144,6 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
         {label && <span className="bp-cost">{label.cost}</span>}
         <span className="bp-name">{SHIP_TYPE_NAMES[bp.shipType].toUpperCase()}</span>
         {label?.cls && <span className="bp-class">{label.cls.toUpperCase()} CLASS</span>}
-        {scan.available && (
-          <button className="scan-open" disabled={!!draft} onClick={() => (setSel(null), scan.start())} aria-label={`Scan the ${name} blueprint with the camera`}>
-            <CameraIcon />
-          </button>
-        )}
         <Stepper state={state} refG={refG} dispatch={dispatch} />
       </div>
       {scan.stage &&
@@ -233,9 +228,15 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
           }}
         />
       )}
-      {/* The totals, outside part and reset belong to the saved blueprint: hidden while a draft shows. */}
+      {/* The totals, outside part, scan and reset belong to the saved blueprint: hidden while a draft shows. */}
       {!draft && (
         <div className="bp-foot">
+          {scan.available && (
+            <button className="bp-tool scan" onClick={() => (setSel(null), scan.start())} title="Scan the blueprint with the camera" aria-label={`Scan the ${name} blueprint with the camera`}>
+              <CameraIcon />
+              SCAN
+            </button>
+          )}
           {isShortOfEnergy(stats) && (
             <span className="bp-unpowered" role="status">
               No power: sits out the battle
@@ -256,7 +257,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
           </div>
           <Tally s={stats} noDrive={template.requiresDrive && !partsOf(bp, template).some((p) => p.isDrive)} />
           <button
-            className="bp-reset"
+            className="bp-tool reset"
             disabled={isDefaultBlueprint(bp)}
             onClick={() => {
               dispatch({ type: 'resetBlueprint', ref: refG });
@@ -266,6 +267,7 @@ export function BlueprintPanel({ state: battle, refG, bp: saved, dispatch }: { s
             aria-label="Reset to default blueprint"
           >
             <Reset />
+            RESET
           </button>
         </div>
       )}
