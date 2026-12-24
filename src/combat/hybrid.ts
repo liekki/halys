@@ -10,7 +10,7 @@
 //    exact optimal win probability V(s0, s1, r0, r1, j) as soon as fleets shrink within table caps.
 
 import { categoryProbabilities, compositions } from './dice';
-import { buildRepairEndgame, hasRepair } from './repair';
+import { buildRepairEndgame, hasRepair, needsRepairSolver } from './repair';
 import { buildRiftEndgameTable, hasCannon, hasRift, riftDice, type RiftEndgameTable } from './rift';
 import { buildEndgameTable, type EndgameTable, type SolveOptions } from './solver';
 import { hasDice, reachableDamages, sideHitDamages, type SideIdx } from './state';
@@ -489,6 +489,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
 
   const battleHasRift = hasRift(battle);
   const battleRepairs = hasRepair(battle);
+  const repairSolver = needsRepairSolver(battle);
   const maxRounds = battleRepairs ? REPAIR_MAX_ROUNDS : 10_000;
   const repairing = battleRepairs ? allGroups.filter((g) => (g.profile.repair ?? 0) > 0) : [];
   let cutOff = 0;
@@ -519,12 +520,12 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   if (battleHasRift) {
     // How long a table takes can't be told from its size: one that takes too much work makes way for a smaller one.
     // Rift+repair goes to the repair solver, which budgets activation-states (s0*s1*ne) rather than positions (s0*s1).
-    const start = battleRepairs ? ENDGAME_REPAIR_RIFT_BUDGET : ENDGAME_RIFT_BUDGET;
-    const smallest = battleRepairs ? ENDGAME_REPAIR_SMALLEST : ENDGAME_RIFT_SMALLEST;
+    const start = repairSolver ? ENDGAME_REPAIR_RIFT_BUDGET : ENDGAME_RIFT_BUDGET;
+    const smallest = repairSolver ? ENDGAME_REPAIR_SMALLEST : ENDGAME_RIFT_SMALLEST;
     for (let size = start; !riftEndgame && size >= smallest; size /= 8) {
-      const caps = chooseEndgameCaps(battle, size, true, !battleRepairs);
+      const caps = chooseEndgameCaps(battle, size, true, !repairSolver);
       if (!caps) break;
-      riftEndgame = battleRepairs
+      riftEndgame = repairSolver
         ? buildRepairEndgame(battle, caps, size, ENDGAME_RIFT_WORK).rift
         : buildRiftEndgameTable(battle, caps, size, ENDGAME_RIFT_WORK);
     }
@@ -572,7 +573,11 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
   const hitDmg = new Int32Array(maxSingleHits);
   const hitShield = new Int32Array(maxSingleHits);
   const hitUsed = new Uint8Array(maxSingleHits);
-  const missedBuf = new Int32Array(maxSingleHits);
+  // Dice that did nothing, by kind, for rerolls: the colours, then Rift dice that missed and that only misfired.
+  const RIFT_MISS = DIE_COLOURS.length;
+  const RIFT_MISFIRE = RIFT_MISS + 1;
+  const missed = new Int32Array(RIFT_MISFIRE + 1);
+  const rerollGain = new Float64Array(RIFT_MISFIRE + 1);
 
   const targetSamples = Math.max(400, opts.mcSamples ?? DEFAULT_MC_SAMPLES);
   const totalPairs = Math.max(200, Math.floor(targetSamples / 2));
@@ -684,82 +689,53 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
       const dice: DiceCounts = g.profile[kind];
       const comp = g.profile.computer;
       const hasReroll = rerollsLeft[shooter] > 0;
-      let missedLen = 0;
+      if (hasReroll) missed.fill(0);
 
-      // Roll largest damage colours first so Lyra rerolls prioritize higher-damage misses.
-      for (let ci = DIE_COLOURS.length - 1; ci >= 0; ci--) {
-        const col = DIE_COLOURS[ci];
-        const n = alive * dice[col];
-        if (n === 0) continue;
-        const d = DIE_DAMAGE[col];
-        const isSplitRed = col === 'red' && splitter;
-        for (let i = 0; i < n; i++) {
-          const face = nextFace(anti);
-          if (face === 1) {
-            if (hasReroll) missedBuf[missedLen++] = ci;
-            continue;
-          }
-          const maxShield = face === 6 ? maxEnShield : face + comp - 6;
-          if (maxShield < minEnShield) {
-            if (hasReroll) missedBuf[missedLen++] = ci;
-            continue;
-          }
-          if (isSplitRed) {
-            for (let q = 0; q < DIE_DAMAGE.red; q++) {
-              hitDmg[hitLen] = 1;
-              hitShield[hitLen] = maxShield;
-              hitLen++;
-            }
-          } else {
-            hitDmg[hitLen] = d;
-            hitShield[hitLen] = maxShield;
-            hitLen++;
-          }
-        }
-      }
-
-      if (hasReroll && missedLen > 0) {
-        const toReroll = Math.min(rerollsLeft[shooter], missedLen);
-        rerollsLeft[shooter] -= toReroll;
-        for (let i = 0; i < toReroll; i++) {
-          const col = DIE_COLOURS[missedBuf[i]];
-          const face = nextFace(anti);
-          if (face === 1) continue;
-          const maxShield = face === 6 ? maxEnShield : face + comp - 6;
-          if (maxShield < minEnShield) continue;
-          if (col === 'red' && splitter) {
-            for (let q = 0; q < DIE_DAMAGE.red; q++) {
-              hitDmg[hitLen] = 1;
-              hitShield[hitLen] = maxShield;
-              hitLen++;
-            }
-          } else {
-            hitDmg[hitLen] = DIE_DAMAGE[col];
-            hitShield[hitLen] = maxShield;
-            hitLen++;
-          }
-        }
-      }
-
-      // Roll Rift dice (if firing cannons): face 1 = self 1; 2-3 = miss; 4 = dmg 1; 5 = dmg 2; 6 = dmg 3 + self 1.
-      const nRift = kind === 'cannons' ? alive * riftDice(g.profile) : 0;
-      for (let i = 0; i < nRift; i++) {
+      /** Rolls one die of colour `ci`, or a Rift die. */
+      const rollDie = (kindOfDie: number) => {
         const face = nextFace(anti);
-        if (face === 1) {
-          selfDmg++;
-        } else if (face === 4) {
-          hitDmg[hitLen] = 1;
-          hitShield[hitLen] = maxEnShield;
+        if (kindOfDie >= RIFT_MISS) {
+          // Face 1 = self 1; 2-3 = miss; 4 = dmg 1; 5 = dmg 2; 6 = dmg 3 + self 1.
+          if (face === 1 || face === 6) selfDmg++;
+          if (face >= 4) {
+            hitDmg[hitLen] = face - 3;
+            hitShield[hitLen] = maxEnShield;
+            hitLen++;
+          } else if (hasReroll) missed[face === 1 ? RIFT_MISFIRE : RIFT_MISS]++;
+          return;
+        }
+        const maxShield = face === 6 ? maxEnShield : face + comp - 6;
+        if (face === 1 || maxShield < minEnShield) {
+          if (hasReroll) missed[kindOfDie]++;
+          return;
+        }
+        const col = DIE_COLOURS[kindOfDie];
+        const isSplitRed = col === 'red' && splitter;
+        const d = isSplitRed ? 1 : DIE_DAMAGE[col];
+        for (let q = isSplitRed ? DIE_DAMAGE.red : 1; q > 0; q--) {
+          hitDmg[hitLen] = d;
+          hitShield[hitLen] = maxShield;
           hitLen++;
-        } else if (face === 5) {
-          hitDmg[hitLen] = 2;
-          hitShield[hitLen] = maxEnShield;
-          hitLen++;
-        } else if (face === 6) {
-          hitDmg[hitLen] = 3;
-          hitShield[hitLen] = maxEnShield;
-          hitLen++;
-          selfDmg++;
+        }
+      };
+
+      for (let ci = DIE_COLOURS.length - 1; ci >= 0; ci--) for (let n = alive * dice[DIE_COLOURS[ci]]; n > 0; n--) rollDie(ci);
+      if (kind === 'cannons') for (let n = alive * riftDice(g.profile); n > 0; n--) rollDie(RIFT_MISS);
+
+      if (hasReroll) {
+        // Rule of thumb: reroll one die after another while any did nothing, first the one that does the most damage on average.
+        const hitChance = Math.min(5, Math.max(1, 1 + comp - minEnShield)) / 6;
+        for (let ci = 0; ci < RIFT_MISS; ci++) rerollGain[ci] = DIE_DAMAGE[DIE_COLOURS[ci]] * hitChance;
+        rerollGain[RIFT_MISS] = 1;
+        rerollGain[RIFT_MISFIRE] = 1.5; // and takes back the damage to the shooter's own ship
+        while (rerollsLeft[shooter] > 0) {
+          let best = -1;
+          for (let k = 0; k <= RIFT_MISFIRE; k++) if (missed[k] > 0 && (best < 0 || rerollGain[k] > rerollGain[best])) best = k;
+          if (best < 0) break;
+          rerollsLeft[shooter]--;
+          missed[best]--;
+          if (best === RIFT_MISFIRE) selfDmg--;
+          rollDie(best);
         }
       }
     }
@@ -949,7 +925,7 @@ export function solveHybrid(battle: Battle, opts: SolveOptions = {}): BattleResu
               }
             }
           } else if (riftEndgame !== null) {
-            const exact = riftEndgame.lookup(dmg0, dmg1, j);
+            const exact = riftEndgame.lookup(dmg0, dmg1, j, rerolls[0], rerolls[1]);
             if (exact !== null) {
               hasRb = true;
               rbAtt = exact[0];

@@ -3966,8 +3966,8 @@ export function groupDamages(enemyDmg: number[], profile: CombatProfile): number
 export interface RiftEndgameTable {
   caps: [number[], number[]];
   states: number;
-  /** Exact [attackerWin, defenderWin] if state fits in table, else null. */
-  lookup(dmg0: number[][], dmg1: number[][], engageStep: number): [number, number] | null;
+  /** Exact [attackerWin, defenderWin] if state fits in table, else null. r0 and r1: rerolls left. */
+  lookup(dmg0: number[][], dmg1: number[][], engageStep: number, r0: number, r1: number): [number, number] | null;
 }
 
 /** Pre-solves a capped dense Rift exact engagement table for Rao-Blackwellized hybrid MC. */
@@ -3977,7 +3977,7 @@ export function buildRiftEndgameTable(
   stateBudget: number,
   workLimit: number,
 ): RiftEndgameTable | null {
-  if ((battle.attacker.rerolls ?? 0) > 0 || (battle.defender.rerolls ?? 0) > 0) return null;
+  if (battle.attacker.rerolls || battle.defender.rerolls) throw new Error('Rerolls (Enlightened of Lyra) are not supported in battles with Rift weapons yet');
   const capped: Battle = {
     attacker: {
       ...battle.attacker,

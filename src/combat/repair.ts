@@ -13,6 +13,7 @@
 // count as a win for the defender.
 import { damagedLimits, limitedMultisetCount, Work, type FocusRule } from './focus';
 import { partSide, repairGroups, type SideParts } from './repairSides';
+import { RerollOdds, RerollTrees, type RerollPlace, type RerollTree } from './rerolls';
 import { hasCannon, hasRift, RiftTreeStore, riftDice, SelfTable, type RiftEndgameTable } from './rift';
 import { firingOrder, tieOrders, TreeStore, type EndgameTable } from './solver';
 import {
@@ -25,7 +26,6 @@ import {
   sideHitDamages,
   type FlatGroup,
   type GroupRankTrie,
-  type RerollChance,
   type SideIdx,
 } from './state';
 import { TooLargeError, type Battle, type BattleResult, type CombatProfile, type Side, type SurvivorOutcome } from './types';
@@ -49,6 +49,9 @@ const repairOf = (p: CombatProfile) => (p.hull > 0 ? (p.repair ?? 0) : 0);
 /** Whether repair can matter: a ship without hull is destroyed by any hit. */
 export const hasRepair = (battle: Battle) =>
   [battle.attacker, battle.defender].some((s) => s.groups.some((g) => g.count > 0 && repairOf(g.profile) > 0));
+
+/** Whether this solver takes the battle: the main solver can't handle repair. */
+export const needsRepairSolver = hasRepair;
 
 export interface RepairSolveOptions extends FocusRule {
   stateLimit?: number;
@@ -109,6 +112,13 @@ interface Span {
    */
   openFrom: number;
   openTo: number;
+  /** For an activation with rerolls: its gambles that open rolls may take, in Rolls.chances. */
+  chanceFrom: number;
+  chanceTo: number;
+  /** For such a gamble: its number in the tree, or -1. Its chances are known, and it has no rolls. */
+  gamble: number;
+  /** How often it is taken, in the forward pass. */
+  mass: number;
 }
 const span = (from: number, to: number, a = 0, d = 0, leaves = 0, openFrom = 0, openTo = 0): Span => ({
   from,
@@ -118,6 +128,10 @@ const span = (from: number, to: number, a = 0, d = 0, leaves = 0, openFrom = 0, 
   leaves,
   openFrom,
   openTo,
+  chanceFrom: 0,
+  chanceTo: 0,
+  gamble: -1,
+  mass: 0,
 });
 
 interface Setup {
@@ -131,6 +145,7 @@ interface Setup {
   trees: TreeStore | null;
   riftTrees: RiftTreeStore | null;
   selfTables: [SelfTable, SelfTable] | null;
+  rerolls: RerollTrees;
   work: Work | null;
 }
 
@@ -198,15 +213,19 @@ function setUp(
     trees: rift ? null : new TreeStore(groups, codecs, engines, sides),
     riftTrees: rift ? new RiftTreeStore(groups, codecs, engines, sides, work) : null,
     selfTables: rift ? [new SelfTable(codecs[0], maxSelf(codecs[0])), new SelfTable(codecs[1], maxSelf(codecs[1]))] : null,
+    rerolls: new RerollTrees(groups, codecs, engines, sides, work ? (size) => work.add(size * WORK_PER_TREE) : undefined),
     work,
   };
 }
 
-/** Units of work (see Work), fitted to measured times: an option listed, one compared, and a number of the linear system. */
+/** Units of work (see Work), fitted to measured times: a part of a reroll tree built, an option listed, one compared, and a number of the linear system. */
+const WORK_PER_TREE = 600;
 const WORK_PER_LISTED = 15;
 const WORK_PER_OPEN = 30;
 const WORK_PER_CELL = 1;
 const WORK_PER_DIRECT = 5;
+/** An option compared in a tree of rerolls. */
+const WORK_PER_COMPARED = 8;
 
 class RepairSolver {
   private work: Work | null;
@@ -322,24 +341,6 @@ class RepairSolver {
   }
 
   // ---------- Activations ----------
-
-  /** Appends all rolls of a FastTree / RerollChance directly to `this.rolls` (no closure). */
-  private appendChanceRolls(t: RerollChance, at: number, step: number) {
-    const out = this.rolls;
-    const fp = t.forcedProb;
-    const fe = t.forcedEnemy;
-    for (let i = 0; i < fp.length; i++) {
-      out.option(at + fe[i] * step);
-      out.roll(fp[i]);
-    }
-    const cp = t.choiceProb;
-    const co = t.choiceOffsets;
-    const ce = t.choiceEnemies;
-    for (let i = 0; i < cp.length; i++) {
-      for (let k = co[i]; k < co[i + 1]; k++) out.option(at + ce[k] * step);
-      out.roll(cp[i]);
-    }
-  }
 
   /**
    * Fused arena compilation for a non-Rift, 0-reroll engagement activation:
@@ -720,7 +721,7 @@ class RepairSolver {
     return span(from, out.rolls, tA, tD, tLeaves, -1, 0);
   }
 
-  /** Adds all rolls of group `g` firing (used for missiles and for Lyra rerolls > 0). */
+  /** Adds all rolls of group `g` firing missiles. */
   private addAllRolls(g: number, kind: 'cannons' | 'missiles', s0: number, s1: number, rl: number): Span {
     const out = this.rolls;
     const { trees, riftTrees, codecs } = this.setup;
@@ -735,64 +736,145 @@ class RepairSolver {
       out.roll(1);
       return span(from, out.rolls);
     }
+    const rerolls = side === 0 ? rl % this.R0 : Math.floor(rl / this.R0);
+    if (rerolls > 0) return this.addRerolls(this.setup.rerolls.get(g, kind, alive, foe, rerolls), side, own, foe, here, rerolls);
     if (riftTrees) return this.addAllRiftRolls(riftTrees.getPlanId(g, kind, alive, foe), side, own, foe, here);
 
     const step = side === 0 ? 1 : this.S1;
     const base = here - foe * step;
-    const rerolls = side === 0 ? rl % this.R0 : Math.floor(rl / this.R0);
-    if (rerolls === 0) {
-      const from = out.rolls;
-      const id = trees!.getArenaId(g, kind, alive, foe);
-      const arena = trees!.arena;
-      if (arena.pStay[id] > 0) {
-        out.option(here);
-        out.roll(arena.pStay[id]);
-      }
-      for (let i = arena.fStart[id], end = arena.fEnd[id]; i < end; i++) {
-        out.option(base + arena.forcedEnemy[i] * step);
-        out.roll(arena.forcedProb[i]);
-      }
-      for (let i = arena.cStart[id], end = arena.cEnd[id]; i < end; i++) {
-        for (let k = arena.choiceOff[i], ke = arena.choiceOff[i + 1]; k < ke; k++) out.option(base + arena.choiceEnemy[k] * step);
-        out.roll(arena.choiceProb[i]);
-      }
-      return span(from, out.rolls);
+    const from = out.rolls;
+    const id = trees!.getArenaId(g, kind, alive, foe);
+    const arena = trees!.arena;
+    if (arena.pStay[id] > 0) {
+      out.option(here);
+      out.roll(arena.pStay[id]);
     }
+    for (let i = arena.fStart[id], end = arena.fEnd[id]; i < end; i++) {
+      out.option(base + arena.forcedEnemy[i] * step);
+      out.roll(arena.forcedProb[i]);
+    }
+    for (let i = arena.cStart[id], end = arena.cEnd[id]; i < end; i++) {
+      for (let k = arena.choiceOff[i], ke = arena.choiceOff[i + 1]; k < ke; k++) out.option(base + arena.choiceEnemy[k] * step);
+      out.roll(arena.choiceProb[i]);
+    }
+    return span(from, out.rolls);
+  }
 
-    const t = trees!.getReroll(g, kind, alive, foe, rerolls);
-    const spent = this.layer * (side === 0 ? 1 : this.R0);
-    const ids = new Map<RerollChance, number>();
-    for (let i = 0; i < t.missRerollOptions.length; i++) {
-      const c = t.missRerollOptions[i];
-      if (ids.has(c)) continue;
-      const from = out.rolls;
-      this.appendChanceRolls(c, base - (rerolls - c.rerollsAfter) * spent, step);
-      ids.set(c, out.chances.length);
-      out.chances.push(span(from, out.rolls));
+  private rerollOdds = new RerollOdds();
+
+  private rerollPlace(side: SideIdx, own: number, foe: number, here: number, rerolls: number): RerollPlace {
+    const ownStep = side === 0 ? this.S1 : 1;
+    const enemyStep = side === 0 ? 1 : this.S1;
+    return {
+      base: here - own * ownStep - foe * enemyStep,
+      own,
+      ownStep,
+      enemyStep,
+      spent: this.layer * (side === 0 ? 1 : this.R0),
+      rerolls,
+      self: this.setup.selfTables?.[side] ?? null,
+    };
+  }
+
+  /**
+   * The cannons of group `g` with rerolls left. A spent reroll never comes back, so every gamble leaves the block and its
+   * chances are known. Lists only the first rolls that may stay in the block, with their best gamble as one option.
+   */
+  private compileRerolls(
+    g: number,
+    alive: number,
+    side: SideIdx,
+    own: number,
+    foe: number,
+    here: number,
+    rerolls: number,
+    A: Float64Array,
+    D: Float64Array | null,
+  ): Span {
+    const out = this.rolls;
+    const t = this.setup.rerolls.get(g, 'cannons', alive, foe, rerolls);
+    const at = this.rerollPlace(side, own, foe, here, rerolls);
+    const odds = this.rerollOdds;
+    odds.evaluate(t, side, A, D, at, this.memberOf);
+    this.work?.add(odds.compared * WORK_PER_COMPARED);
+
+    const result = span(out.rolls, 0, 0, 0, 0, this.open.length);
+    result.chanceFrom = out.chances.length;
+    const gamble = (best: number) => {
+      if (best < 0) return;
+      const c = span(0, 0, odds.gambleA[best], odds.gambleD[best], 1);
+      c.gamble = best;
+      out.option(~out.chances.length);
+      out.chances.push(c);
+    };
+    if (t.pMiss > 0) {
+      out.option(here);
+      gamble(odds.best(t.missGambles, 0, t.missGambles.length, side));
+      out.roll(t.pMiss);
     }
-    for (let bi = 0; bi < t.hitBranches.length; bi++) {
-      const opts = t.hitBranches[bi].rerollOptions;
-      for (let i = 0; i < opts.length; i++) {
-        const c = opts[i];
-        if (ids.has(c)) continue;
-        const from = out.rolls;
-        this.appendChanceRolls(c, base - (rerolls - c.rerollsAfter) * spent, step);
-        ids.set(c, out.chances.length);
-        out.chances.push(span(from, out.rolls));
+    for (let i = 0; i < t.rollNode.length; i++) {
+      const node = t.rollNode[i];
+      const slot = t.nodeSlot[node];
+      if (odds.slotStays[slot] === 0) {
+        result.a += t.rollProb[i] * odds.nodeA[node];
+        result.d += t.rollProb[i] * odds.nodeD[node];
+        result.leaves += t.rollProb[i];
+        continue;
       }
+      this.keepOptions(t, slot, at);
+      gamble(odds.best(t.nodeGambles, t.nodeOff[node], t.nodeOff[node + 1], side));
+      out.roll(t.rollProb[i]);
+    }
+    result.to = out.rolls;
+    for (let i = result.from; i < result.to; i++) this.open.push(i);
+    result.openTo = this.open.length;
+    result.chanceTo = out.chances.length;
+    return result;
+  }
+
+  /** Lists the positions a kept roll may end in. */
+  private keepOptions(t: RerollTree, slot: number, at: RerollPlace) {
+    const base = at.base - (at.rerolls - t.slotAfter[slot]) * at.spent;
+    const self = t.slotSelf[slot];
+    const enc = self === 0 ? at.own : at.self!.single[at.own * at.self!.stride + self];
+    for (const own of enc >= 0 ? [enc] : at.self!.multi[-enc - 1])
+      for (let k = t.slotOff[slot]; k < t.slotOff[slot + 1]; k++) this.rolls.option(base + own * at.ownStep + t.slotEnemies[k] * at.enemyStep);
+  }
+
+  /** Forward pass: the first rolls of compileRerolls that weren't listed, `q` times, and the gambles taken after those that were. */
+  private pushRerolls(sp: Span, t: RerollTree, side: SideIdx, at: RerollPlace, q: number, A: Float64Array, D: Float64Array | null, add: (code: number, q: number) => void) {
+    const odds = this.rerollOdds;
+    odds.evaluate(t, side, A, D, at, this.memberOf);
+    odds.clearMass(t);
+    for (let i = 0; i < t.rollNode.length; i++)
+      if (odds.slotStays[t.nodeSlot[t.rollNode[i]]] === 0) odds.nodeMass[t.rollNode[i]] += q * t.rollProb[i];
+    for (let c = sp.chanceFrom; c < sp.chanceTo; c++) odds.gambleMass[this.rolls.chances[c].gamble] += this.rolls.chances[c].mass;
+    odds.play(t, add);
+  }
+
+  /** The rolls of a tree fired as missiles, with every gamble in it as a chance. */
+  private addRerolls(t: RerollTree, side: SideIdx, own: number, foe: number, here: number, rerolls: number): Span {
+    const out = this.rolls;
+    const at = this.rerollPlace(side, own, foe, here, rerolls);
+    const first = out.chances.length;
+    const decide = (node: number, p: number) => {
+      this.keepOptions(t, t.nodeSlot[node], at);
+      for (let k = t.nodeOff[node]; k < t.nodeOff[node + 1]; k++) out.option(~(first + t.nodeGambles[k]));
+      out.roll(p);
+    };
+    // A gamble comes after those it leads to.
+    for (let g = 0; g < t.gambleNodes.length; g++) {
+      const from = out.rolls;
+      for (let k = t.gambleOff[g]; k < t.gambleOff[g + 1]; k++) decide(t.gambleNode[k], t.gambleProb[k]);
+      out.chances.push(span(from, out.rolls));
     }
     const from = out.rolls;
     if (t.pMiss > 0) {
       out.option(here);
-      for (let i = 0; i < t.missRerollOptions.length; i++) out.option(~ids.get(t.missRerollOptions[i])!);
+      for (const g of t.missGambles) out.option(~(first + g));
       out.roll(t.pMiss);
     }
-    for (let bi = 0; bi < t.hitBranches.length; bi++) {
-      const b = t.hitBranches[bi];
-      for (let i = 0; i < b.keepEnemies.length; i++) out.option(base + b.keepEnemies[i] * step);
-      for (let i = 0; i < b.rerollOptions.length; i++) out.option(~ids.get(b.rerollOptions[i])!);
-      out.roll(b.p);
-    }
+    for (let i = 0; i < t.rollNode.length; i++) decide(t.rollNode[i], t.rollProb[i]);
     return span(from, out.rolls);
   }
 
@@ -904,11 +986,9 @@ class RepairSolver {
       const A = this.att[j + 1];
       const D = this.def ? this.def[j + 1] : null;
       const rerolls = side === 0 ? r0 : r1;
-      const chanceStart = this.rolls.chances.length;
 
-      const spanStart = this.spans.length;
       const rollStart = this.rolls.rolls;
-      if (this.rift) {
+      if (this.rift && rerolls === 0) {
         for (let m = 0; m < this.n; m++) {
           const here = this.members[m];
           const s = here - rOff;
@@ -944,9 +1024,13 @@ class RepairSolver {
         this.choice.fill(0, rollStart, this.rolls.rolls);
       } else {
         for (let m = 0; m < this.n; m++) {
-          const s = this.members[m] - rOff;
+          const here = this.members[m];
+          const s = here - rOff;
           const s0 = Math.floor(s / this.S1);
-          this.spans.push(this.addAllRolls(g, 'cannons', s0, s - s0 * this.S1, this.rl));
+          const s1 = s - s0 * this.S1;
+          const own = side === 0 ? s0 : s1;
+          const foe = side === 0 ? s1 : s0;
+          this.spans.push(this.compileRerolls(g, codecs[side].aliveIn(own, loc), side, own, foe, here, rerolls, A, D));
         }
         if (this.choice.length < this.rolls.rolls) {
           const next = new Uint16Array(this.rolls.p.length);
@@ -954,8 +1038,6 @@ class RepairSolver {
           this.choice = next;
         }
         this.choice.fill(0, rollStart, this.rolls.rolls);
-        for (let c = chanceStart; c < this.rolls.chances.length; c++) this.settle(this.rolls.chances[c], side, A, D, this.choice);
-        for (let m = 0; m < this.n; m++) this.settle(this.spans[spanStart + m], side, A, D, this.choice);
       }
     }
 
@@ -976,25 +1058,6 @@ class RepairSolver {
       }
       this.openOptions = opts;
     }
-  }
-
-  /** Adds up the rolls that must leave the block, choosing the best for each; the rest stay open. */
-  private settle(t: Span, shooter: SideIdx, A: Float64Array, D: Float64Array | null, choice: Uint16Array) {
-    const { p, optStart, opts } = this.rolls;
-    t.openFrom = this.open.length;
-    for (let i = t.from; i < t.to; i++) {
-      let stays = false;
-      for (let k = optStart[i]; k < optStart[i + 1] && !stays; k++) stays = opts[k] < 0 || this.memberOf[opts[k]] > 0;
-      if (stays) {
-        this.open.push(i);
-        continue;
-      }
-      this.pick(i, shooter, A, D, choice, true);
-      t.a += p[i] * this.pickA;
-      t.d += p[i] * this.pickD;
-      t.leaves += p[i];
-    }
-    t.openTo = this.open.length;
   }
 
   private chanceA = new Float64Array(64);
@@ -2000,6 +2063,7 @@ class RepairSolver {
     for (let i = t.from; i < t.to; i++) {
       const o = opts[optStart[i] + choice[i]];
       if (o >= 0) add(o, q * p[i]);
+      else if (chances[~o].gamble >= 0) chances[~o].mass += q * p[i]; // played by pushRerolls
       else this.push(chances[~o], q * p[i], choice, add);
     }
   }
@@ -2390,7 +2454,12 @@ class RepairSolver {
                 const own = side === 0 ? s0 : s1;
                 const foe = side === 0 ? s1 : s0;
                 const alive = codecs[side].aliveIn(own, loc);
-                this.pushArenaDirect(g, alive, side, own, foe, here, qm, j + 1, A, D, true, arrive);
+                const rerolls = side === 0 ? rl % this.R0 : Math.floor(rl / this.R0);
+                if (rerolls > 0) {
+                  const t = this.setup.rerolls.get(g, 'cannons', alive, foe, rerolls);
+                  const at = this.rerollPlace(side, own, foe, here, rerolls);
+                  this.pushRerolls(this.spans[spanBase + m], t, side, at, qm, A, D, (c, dq) => arrive(c, j + 1, dq));
+                } else this.pushArenaDirect(g, alive, side, own, foe, here, qm, j + 1, A, D, true, arrive);
               }
             }
           };
@@ -2419,8 +2488,8 @@ class RepairSolver {
                   if (k >= 0) next[k] += dq;
                   else arrive(c, j + 1, dq);
                 });
-                // Defer arena leaving rolls until after all rounds/visits so each (l, m) scans the arena only ONCE.
-                if (sp.openFrom < 0) exitQ[spanBase + m] += qm;
+                // Defer leaving rolls that aren't listed until after all rounds/visits so each (l, m) goes through them only ONCE.
+                exitQ[spanBase + m] += qm;
               }
               const tmp = cur;
               cur = next;
@@ -2650,6 +2719,6 @@ export function buildRepairEndgame(
   };
   const { states } = solver;
   return hasRift(battle)
-    ? { plain: null, rift: { caps, states, lookup: (d0, d1, j) => lookup(d0, d1, 0, j) } }
+    ? { plain: null, rift: { caps, states, lookup: (d0, d1, j, r0, r1) => lookup(d0, d1, r1 * (R0 + 1) + r0, j) } }
     : { plain: { caps, R0, R1, states, lookup: (d0, d1, r0, r1, j) => (r0 > R0 || r1 > R1 ? null : (lookup(d0, d1, r1 * (R0 + 1) + r0, j)?.[0] ?? null)) }, rift: null };
 }

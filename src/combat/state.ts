@@ -1,5 +1,5 @@
 // Precomputed side encodings, integer hit-transition tables, incremental hit trie,
-// and compact flat activation trees (FastTree for no-reroll, RerollTree for Lyra).
+// and compact flat activation trees (FastTree; those with rerolls are in rerolls.ts).
 
 import { applyDamage, type GroupDamage } from './assign';
 import { categoryProbabilities, compositions } from './dice';
@@ -31,121 +31,6 @@ export interface FastTree {
   choiceProb: Float64Array;
   choiceOffsets: Int32Array;
   choiceEnemies: Int32Array;
-}
-
-/** Chance node inside a Lyra reroll tree, at a strictly smaller rerollsAfter < rerolls. */
-export interface RerollChance {
-  rerollsAfter: number;
-  forcedProb: Float64Array;
-  forcedEnemy: Int32Array;
-  choiceProb: Float64Array;
-  choiceOffsets: Int32Array;
-  choiceEnemies: Int32Array;
-}
-
-/** One >= 1-hit initial roll outcome when rerolls > 0. Every leaf strictly changes state. */
-export interface RerollBranch {
-  p: number;
-  keepEnemies: Int32Array;
-  rerollOptions: RerollChance[];
-}
-
-/** Compact activation tree when rerolls > 0. */
-export interface RerollTree {
-  pMiss: number;
-  missRerollOptions: RerollChance[];
-  hitBranches: RerollBranch[];
-}
-
-/**
- * A RerollTree with its repeats removed, for evaluating the whole tree at once. Many rolls lead to the
- * same gamble (same dice kept, same dice rerolled), and many gambles to the same enemy choices, so each
- * distinct choice set ("slot") and gamble is evaluated once per state.
- */
-export interface FlatRerollTree {
-  pMiss: number;
-  /** Slot i: the best of slotEnemies[slotOff[i]..slotOff[i + 1]] with slotAfter[i] rerolls left. */
-  slotAfter: Int32Array;
-  slotOff: Int32Array;
-  slotEnemies: Int32Array;
-  /** Gamble i: the sum over chanceOff[i]..chanceOff[i + 1] of chanceProb * slot value. */
-  chanceOff: Int32Array;
-  chanceSlot: Int32Array;
-  chanceProb: Float64Array;
-  /** Gambles open after a roll without hits. */
-  missChances: Int32Array;
-  /** Hitting roll i: keep branchKeep[i] (a slot), or take a gamble in branchChances[branchOff[i]..]. */
-  branchProb: Float64Array;
-  branchKeep: Int32Array;
-  branchOff: Int32Array;
-  branchChances: Int32Array;
-}
-
-/** `rerolls`: rerolls the shooter has before this roll. */
-export function flattenRerollTree(tree: RerollTree, rerolls: number): FlatRerollTree {
-  const slotIds = new Map<string, number>();
-  const slotAfter: number[] = [];
-  const slotOff: number[] = [0];
-  const slotEnemies: number[] = [];
-  const slotOf = (after: number, enemies: Int32Array): number => {
-    const key = after + ':' + enemies.join(',');
-    let id = slotIds.get(key);
-    if (id === undefined) {
-      id = slotAfter.length;
-      slotIds.set(key, id);
-      slotAfter.push(after);
-      for (let i = 0; i < enemies.length; i++) slotEnemies.push(enemies[i]);
-      slotOff.push(slotEnemies.length);
-    }
-    return id;
-  };
-
-  // buildRerollTree shares one RerollChance object between all rolls that offer the same gamble.
-  const chanceIds = new Map<RerollChance, number>();
-  const chanceOff: number[] = [0];
-  const chanceSlot: number[] = [];
-  const chanceProb: number[] = [];
-  const chanceOf = (c: RerollChance): number => {
-    let id = chanceIds.get(c);
-    if (id === undefined) {
-      id = chanceIds.size;
-      chanceIds.set(c, id);
-      for (let i = 0; i < c.forcedProb.length; i++) {
-        chanceSlot.push(slotOf(c.rerollsAfter, c.forcedEnemy.subarray(i, i + 1)));
-        chanceProb.push(c.forcedProb[i]);
-      }
-      for (let i = 0; i < c.choiceProb.length; i++) {
-        chanceSlot.push(slotOf(c.rerollsAfter, c.choiceEnemies.subarray(c.choiceOffsets[i], c.choiceOffsets[i + 1])));
-        chanceProb.push(c.choiceProb[i]);
-      }
-      chanceOff.push(chanceSlot.length);
-    }
-    return id;
-  };
-
-  const missChances = tree.missRerollOptions.map(chanceOf);
-  const branchKeep: number[] = [];
-  const branchOff: number[] = [0];
-  const branchChances: number[] = [];
-  for (const br of tree.hitBranches) {
-    branchKeep.push(slotOf(rerolls, br.keepEnemies));
-    for (const c of br.rerollOptions) branchChances.push(chanceOf(c));
-    branchOff.push(branchChances.length);
-  }
-  return {
-    pMiss: tree.pMiss,
-    slotAfter: Int32Array.from(slotAfter),
-    slotOff: Int32Array.from(slotOff),
-    slotEnemies: Int32Array.from(slotEnemies),
-    chanceOff: Int32Array.from(chanceOff),
-    chanceSlot: Int32Array.from(chanceSlot),
-    chanceProb: Float64Array.from(chanceProb),
-    missChances: Int32Array.from(missChances),
-    branchProb: Float64Array.from(tree.hitBranches, (b) => b.p),
-    branchKeep: Int32Array.from(branchKeep),
-    branchOff: Int32Array.from(branchOff),
-    branchChances: Int32Array.from(branchChances),
-  };
 }
 
 const EMPTY_F64 = new Float64Array(0);
@@ -387,11 +272,6 @@ export function binomialHitProbs(n: number, hitFaces: number): Float64Array {
   return arr;
 }
 
-export const UNCHANGED_REROLL_TREE: RerollTree = {
-  pMiss: 1,
-  missRerollOptions: [],
-  hitBranches: [],
-};
 
 export const hasDice = (d: DiceCounts): boolean =>
   d.yellow > 0 || d.orange > 0 || d.blue > 0 || d.red > 0;
@@ -855,7 +735,7 @@ export interface HitType {
 /**
  * Shared hit-assignment engine for one enemy side.
  * Caches an incremental trie of hit steps per enemyIdx, shared across all shooting groups,
- * alive counts, weapon kinds (cannons/missiles), and reroll branches.
+ * alive counts, weapon kinds (cannons/missiles), and rerolls.
  */
 export class HitEngine {
   private codec: SideCodec;
@@ -1412,182 +1292,6 @@ export class HitEngine {
     }
 
     return packFastTree(pStay, forcedMap, choiceByKey);
-  }
-
-  /** Build a compact RerollTree (rerolls > 0) for Lyra. */
-  buildRerollTree(
-    group: FlatGroup,
-    kind: 'cannons' | 'missiles',
-    alive: number,
-    enemyIdx: number,
-    rerolls: number,
-    splitter: boolean,
-  ): RerollTree {
-    if (alive === 0 || enemyIdx === 0) return UNCHANGED_REROLL_TREE;
-    const thresholds = this.codec.livingThresholds(enemyIdx);
-    if (thresholds.length === 0) return UNCHANGED_REROLL_TREE;
-
-    const dice = group.profile[kind];
-    const colours = DIE_COLOURS.filter((c) => dice[c] > 0);
-    const probs = categoryProbabilities(group.profile.computer, thresholds);
-    const { hitTypes, mapType, mapMult, nCats } = this.prepareRollMapping(colours, thresholds, splitter);
-    const hitCounts = new Int32Array(hitTypes.length);
-    const nCol = colours.length;
-    const top = probs.length - 1; // category that beats every shield: never worth rerolling
-
-    const resolveCounts = (counts: number[][]): Int32Array => {
-      hitCounts.fill(0);
-      let totalHits = 0;
-      for (let c = 0; c < nCol; c++) {
-        const row = counts[c];
-        const base = c * nCats;
-        for (let k = 0; k < nCats; k++) {
-          const cnt = row[k + 1];
-          if (cnt > 0) {
-            const h = cnt * mapMult[base + k];
-            hitCounts[mapType[base + k]] += h;
-            totalHits += h;
-          }
-        }
-      }
-      if (totalHits === 0) return Int32Array.of(enemyIdx);
-      return this.resolveHitCounts(enemyIdx, hitTypes, hitCounts);
-    };
-
-    const compsByDice: { counts: number[]; p: number }[][] = [];
-    const rollsOf = (n: number) => (compsByDice[n] ??= this.cachedCompositions(n, probs));
-
-    // Gambles by (dice kept, dice rerolled), shared by every roll that offers them.
-    const chances = new Map<string, RerollChance>();
-    const buildRerollOptions = (counts: number[][]): RerollChance[] => {
-      const options: RerollChance[] = [];
-      const slots: { c: number; k: number; max: number }[] = [];
-      for (let c = 0; c < nCol; c++) {
-        for (let k = 0; k < top; k++) {
-          if (counts[c][k] > 0) slots.push({ c, k, max: counts[c][k] });
-        }
-      }
-      const pick = new Int32Array(slots.length);
-      const rec = (i: number, used: number) => {
-        if (i === slots.length) {
-          if (used === 0) return;
-          const kept = counts.map((row) => row.slice());
-          const rerolled = new Int32Array(nCol);
-          for (let j = 0; j < slots.length; j++) {
-            const pj = pick[j];
-            if (pj > 0) {
-              kept[slots[j].c][slots[j].k] -= pj;
-              rerolled[slots[j].c] += pj;
-            }
-          }
-          const chanceKey = kept.join(';') + '|' + rerolled.join(',');
-          const known = chances.get(chanceKey);
-          if (known) {
-            options.push(known);
-            return;
-          }
-          const subLists = new Array<{ counts: number[]; p: number }[]>(nCol);
-          for (let c = 0; c < nCol; c++) subLists[c] = rollsOf(rerolled[c]);
-
-          const forcedMap = new Map<number, number>();
-          const choiceByRef = new Map<Int32Array, number>();
-          const combined = kept.map((row) => row.slice());
-
-          const walkSub = (ci: number, pAcc: number) => {
-            const list = subLists[ci];
-            const kRow = kept[ci];
-            const cRow = combined[ci];
-            for (let idx = 0; idx < list.length; idx++) {
-              const part = list[idx];
-              const pCounts = part.counts;
-              for (let k = 0; k <= nCats; k++) cRow[k] = kRow[k] + pCounts[k];
-              if (ci === nCol - 1) {
-                const p = pAcc * part.p;
-                const res = resolveCounts(combined);
-                if (res.length === 1) {
-                  const e = res[0];
-                  forcedMap.set(e, (forcedMap.get(e) ?? 0) + p);
-                } else {
-                  choiceByRef.set(res, (choiceByRef.get(res) ?? 0) + p);
-                }
-              } else {
-                walkSub(ci + 1, pAcc * part.p);
-              }
-            }
-          };
-          walkSub(0, 1);
-
-          const choiceByKey = new Map<string, { opts: Int32Array; p: number }>();
-          for (const [opts, p] of choiceByRef) {
-            const key = opts.join(',');
-            const cur = choiceByKey.get(key);
-            if (cur) cur.p += p;
-            else choiceByKey.set(key, { opts, p });
-          }
-          const packed = packFastTree(0, forcedMap, choiceByKey);
-          const chance: RerollChance = {
-            rerollsAfter: rerolls - used,
-            forcedProb: packed.forcedProb,
-            forcedEnemy: packed.forcedEnemy,
-            choiceProb: packed.choiceProb,
-            choiceOffsets: packed.choiceOffsets,
-            choiceEnemies: packed.choiceEnemies,
-          };
-          chances.set(chanceKey, chance);
-          options.push(chance);
-          return;
-        }
-        const maxN = Math.min(slots[i].max, rerolls - used);
-        for (let n = 0; n <= maxN; n++) {
-          pick[i] = n;
-          rec(i + 1, used + n);
-        }
-        pick[i] = 0;
-      };
-      rec(0, 0);
-      return options;
-    };
-
-    let pMiss = 0;
-    let missRerollOptions: RerollChance[] = [];
-    const hitBranches: RerollBranch[] = [];
-
-    const lists = colours.map((c) => this.cachedCompositions(alive * dice[c], probs));
-    const chosen: number[][] = new Array(nCol);
-
-    const walkTop = (ci: number, pAcc: number) => {
-      const list = lists[ci];
-      for (let i = 0; i < list.length; i++) {
-        chosen[ci] = list[i].counts;
-        if (ci === nCol - 1) {
-          const p = pAcc * list[i].p;
-          let hasHit = false;
-          for (let c = 0; c < nCol && !hasHit; c++) {
-            for (let k = 1; k <= nCats; k++) {
-              if (chosen[c][k] > 0) {
-                hasHit = true;
-                break;
-              }
-            }
-          }
-          if (!hasHit) {
-            pMiss += p;
-            missRerollOptions = buildRerollOptions(chosen);
-          } else {
-            hitBranches.push({
-              p,
-              keepEnemies: resolveCounts(chosen),
-              rerollOptions: buildRerollOptions(chosen),
-            });
-          }
-        } else {
-          walkTop(ci + 1, pAcc * list[i].p);
-        }
-      }
-    };
-    walkTop(0, 1);
-
-    return { pMiss, missRerollOptions, hitBranches };
   }
 }
 
