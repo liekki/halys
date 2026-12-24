@@ -1,0 +1,134 @@
+<!doctype html>
+<!-- Draws the art for share pictures; scripts/share-art.mjs opens it. The ships are posed and lit as in src/scene/stage.ts. -->
+<html lang="en">
+  <body>
+    <script type="module">
+      import * as THREE from 'three';
+      import { HOVER } from '/src/scene/fit.ts';
+      import { addRig, aimRig, glowTex, plumeGeo, plumeMaterial } from '/src/scene/lighting.ts';
+      import { loadModel, PLUME } from '/src/scene/models.ts';
+      import { Stage } from '/src/scene/stage.ts';
+      import { ELEVATION } from '/src/scene/tile.ts';
+      import { MAX_SCALE, VIEW } from '/server/view.ts';
+
+      /** Room for the largest ship and its shadow, in px. */
+      const N = 1000;
+      /** Camera distance in scene units: about what it is for a middling battle. */
+      const DIST = 14;
+      const COLD = new THREE.Color('#3b3d42'), COLDNESS = 0.8;
+
+      let studio;
+      function getStudio() {
+        if (studio) return studio;
+        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+        renderer.setSize(N, N, false);
+        renderer.setClearColor(0x000000, 0);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
+        renderer.shadowMap.enabled = true;
+        const camera = new THREE.PerspectiveCamera(THREE.MathUtils.radToDeg(2 * Math.atan(N / 2 / (MAX_SCALE * DIST))), 1, 0.1, 100);
+        camera.position.set(0, Math.sin(ELEVATION) * DIST, Math.cos(ELEVATION) * DIST);
+        camera.lookAt(0, 0, 0);
+        const flat = document.createElement('canvas');
+        flat.width = flat.height = N;
+        return (studio = { renderer, camera, g: flat.getContext('2d', { willReadFrequently: true }) });
+      }
+
+      /** What was drawn, cut to its edges. Shadows are soft, so they are kept at half size. */
+      function cut({ renderer, g }, half) {
+        g.clearRect(0, 0, N, N);
+        g.drawImage(renderer.domElement, 0, 0);
+        const { data } = g.getImageData(0, 0, N, N);
+        let x0 = N, x1 = 0, y0 = N, y1 = 0;
+        for (let y = 0; y < N; y++)
+          for (let x = 0; x < N; x++)
+            if (data[(y * N + x) * 4 + 3] > 3) {
+              x0 = Math.min(x0, x);
+              x1 = Math.max(x1, x + 1);
+              y0 = Math.min(y0, y);
+              y1 = Math.max(y1, y + 1);
+            }
+        if (x0 < 1 || y0 < 1 || x1 > N - 1 || y1 > N - 1) throw new Error('Nothing drawn, or it runs off the canvas');
+        const w = x1 - x0, h = y1 - y0, k = half ? 0.5 : 1, out = document.createElement('canvas');
+        out.width = Math.ceil(w * k);
+        out.height = Math.ceil(h * k);
+        out.getContext('2d').drawImage(g.canvas, x0, y0, w, h, 0, 0, out.width, out.height);
+        return { cut: { x: x0 - N / 2, y: y0 - N / 2, w, h }, url: out.toDataURL('image/webp', half ? 0.7 : 0.88) };
+      }
+
+      window.drawShip = async ({ model, side, look, adrift }) => {
+        const st = getStudio(), proto = await loadModel(model), { len, still } = proto.meta;
+        const scene = new THREE.Scene();
+        aimRig(addRig(scene), new THREE.Vector3(), 3);
+        const mat = new THREE.MeshStandardMaterial({ color: look.color, roughness: 0.5, metalness: 0.35, side: THREE.DoubleSide });
+        const ship = proto.holder.clone(true);
+        ship.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return;
+          o.material = mat;
+          o.castShadow = true;
+        });
+        ship.quaternion.copy(proto.turn);
+        ship.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(ship);
+        const shape = {
+          len, still: !!still, reach: proto.reach, min: box.min.toArray(), max: box.max.toArray(),
+          // As far along as src/scene/camera.ts asks for.
+          plumes: proto.nozzles.map((n) => [n.x - 0.8 * len * PLUME, n.y, n.z]),
+        };
+        const posed = new THREE.Group(), glows = new THREE.Group();
+        posed.add(ship, glows);
+        if (adrift !== null) {
+          mat.color.lerp(COLD, COLDNESS);
+          mat.roughness = 0.95;
+          mat.metalness = 0;
+          const way = adrift ? -1 : 1, k = still ? 0.35 : 1;
+          ship.rotateY(-way * k * 0.275);
+          ship.rotateX(way * k * 0.525);
+        } else
+          for (const n of proto.nozzles) {
+            const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: look.glow, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.7 }));
+            core.position.copy(n);
+            core.scale.setScalar(len * 0.09);
+            const flame = plumeMaterial(look.glow);
+            // Its light is faint where it is thin. Its cover must be too, on a clear background, or it would darken what is behind it.
+            Object.assign(flame, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.SrcAlphaFactor, blendDstAlpha: THREE.OneFactor });
+            const plume = new THREE.Mesh(plumeGeo, flame);
+            plume.position.copy(n);
+            plume.scale.set(len * PLUME, len * 0.045, len * 0.045);
+            glows.add(core, plume);
+          }
+        posed.rotation.y = ((side === 'attacker' ? 1 : -1) * Math.PI) / 2;
+        scene.add(posed);
+        posed.updateMatrixWorld(true);
+        posed.position.y = HOVER - new THREE.Box3().setFromObject(ship).min.y;
+        st.renderer.render(scene, st.camera);
+        const hull = cut(st, false);
+        // The shadow alone.
+        const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ color: 0x01040a, opacity: 0.55 }));
+        ground.receiveShadow = true;
+        scene.add(ground);
+        glows.visible = false;
+        mat.colorWrite = mat.depthWrite = false;
+        st.renderer.render(scene, st.camera);
+        const shadow = cut(st, true);
+        mat.dispose();
+        return { shape, hull, shadow };
+      };
+
+      /** The skies that share a planet: starting a scene takes longer than drawing one. */
+      window.drawSkies = async (skies, seed) => {
+        Math.random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+        const canvas = document.createElement('canvas'), stage = new Stage(canvas), urls = [];
+        for (const { attacker, defender } of skies) {
+          await stage.build({ look: attacker, groups: [] }, { look: defender, groups: [] }, VIEW);
+          stage.paint(null, null);
+          urls.push(canvas.toDataURL('image/webp', 0.88));
+        }
+        stage.dispose();
+        stage.renderer.forceContextLoss();
+        return urls;
+      };
+      window.ready = true;
+    </script>
+  </body>
+</html>

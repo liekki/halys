@@ -5,7 +5,7 @@ import type { SideId } from '../state/battle';
 import type { BuiltBattle } from '../state/toBattle';
 import { plural } from '../state/toBattle';
 import { GitHub } from './board/Icons';
-import { pct } from './OddsBar';
+import { pct } from './pct';
 import { Sheet } from './Sheet';
 import { ShipIcon } from './ShipPicture';
 import { useShipPictures } from './shipPictures';

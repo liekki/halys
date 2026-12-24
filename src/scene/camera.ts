@@ -2,25 +2,10 @@
 // from one fixed angle, on a sector hex that lies on the battle plane (y = 0). The hex is always as large on
 // screen as the field allows; its size in the scene, and with it the camera's distance, follows the fleets.
 import * as THREE from 'three';
-import { ELEVATION, FOV, SQRT3, sectorTile, type View } from './tile';
+import { fitHex, GAP, HOVER } from './fit';
+import { ELEVATION, FOV, sectorTile, type View } from './tile';
 
 export const shipsOf = (sq: THREE.Object3D) => sq.children.filter((c) => !c.userData.glow);
-
-/** Space between the two front rows, in scene units. */
-const GAP = 0.4;
-/** Largest scale, in CSS px per scene unit, so a lone ship doesn't fill the screen. */
-const MAX_SCALE = 72;
-/** How far the hex's centre goes from the middle of all the ships (0) to where the fleets meet (1): halfway, a deeper fleet doesn't crowd its edge. */
-const MEET = 0.5;
-/** Most the hex may grow, and the ships shrink, to have its centre there. */
-const SHRINK = 1.1;
-/** Space kept between the ships and the field's sides, in CSS px, where the hex runs past them. */
-const EDGE = 6;
-/** Share of the hex's radius kept clear between its outline and the ships. */
-const MARGIN = 0.12;
-
-/** Height of each group's lowest hull above the hex, in scene units: the ships hover, their shadows fall beside them. */
-const HOVER = 0.4;
 
 /** Places the fleets and the camera; returns the hex: its centre, which the camera looks at, and its radius in scene units. */
 export function frame(A: THREE.Object3D, D: THREE.Object3D, camera: THREE.PerspectiveCamera, view: View): { centre: THREE.Vector3; radius: number } {
@@ -60,49 +45,8 @@ export function frame(A: THREE.Object3D, D: THREE.Object3D, camera: THREE.Perspe
   }
 
   const tile = sectorTile(view);
-  /** The smallest radius allowed by MAX_SCALE. */
-  const least = tile.f / MAX_SCALE / tile.dist;
-  const centre = new THREE.Vector3();
-  const eye = new THREE.Vector3(0, Math.sin(ELEVATION), Math.cos(ELEVATION)).multiplyScalar(1e6);
-  let radius = least;
-  // A hex around every point as seen against the battle plane. That depends on where the camera is, and the
-  // camera on the hex: a few rounds, starting from far away, settle both.
-  for (let round = 0; round < 8 && pts.length; round++) {
-    const seen = pts.map((p) => {
-      const t = eye.y / (eye.y - p.y);
-      return [Math.abs(p.x) * t, eye.z + (p.z - eye.z) * t];
-    });
-    /** Radius of the smallest hex centred at z that holds them all. */
-    const around = (cz: number) => {
-      let r = least;
-      for (const [x, z] of seen) {
-        const dz = Math.abs(z - cz) / SQRT3;
-        r = Math.max(r, Math.max(2 * dz, x + dz) / (1 - MARGIN));
-        // On screen too, x px across: only the hex's empty corners may run off the field.
-        r = Math.max(r, ((x * tile.f) / (W / 2 - EDGE) + (z - cz) * Math.cos(ELEVATION)) / tile.dist);
-      }
-      return r;
-    };
-    const zs = seen.map((p) => p[1]), zsA = zs.slice(0, ofA), zsD = zs.slice(ofA);
-    const block = (Math.min(...zs) + Math.max(...zs)) / 2;
-    // The fleets meet near the hex's centre. When one is much deeper than the other that would leave the ships
-    // small, so then the centre goes less of the way there from the middle of both.
-    const meet = zsA.length && zsD.length ? block + ((Math.min(...zsA) + Math.max(...zsD)) / 2 - block) * MEET : block;
-    const most = around(block) * SHRINK;
-    let part = 1;
-    if (around(meet) > most) {
-      let hi = 1;
-      part = 0;
-      for (let i = 0; i < 12; i++) {
-        const mid = (part + hi) / 2;
-        if (around(block + (meet - block) * mid) <= most) part = mid;
-        else hi = mid;
-      }
-    }
-    centre.z = block + (meet - block) * part;
-    radius = around(centre.z);
-    eye.set(0, Math.sin(ELEVATION), Math.cos(ELEVATION)).multiplyScalar(tile.dist * radius).add(centre);
-  }
+  const { z, radius } = fitHex(pts.slice(0, ofA), pts.slice(ofA), view);
+  const centre = new THREE.Vector3(0, 0, z);
   const dist = tile.dist * radius;
   camera.fov = FOV;
   camera.aspect = W / H;

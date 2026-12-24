@@ -88,6 +88,8 @@ describe('the service worker', () => {
     expect(await sw.get('/')).toBe('page 1');
     expect(await sw.get('/?from=home')).toBe('page 1');
     expect(await sw.get('/assets/a1.js')).toBe('code 1');
+    expect(await sw.get('/b/1-7-por00.i2-n.an2-k3')).toBe('page 1');
+    await expect(sw.get('/b/1-7-por00.i2-n.an2-k3.jpg')).rejects.toThrow('offline');
     await expect(sw.get('/scan/tiles.json')).rejects.toThrow('offline');
   });
   it('leaves other sites and other methods alone', async () => {
