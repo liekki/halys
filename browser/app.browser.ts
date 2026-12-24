@@ -70,7 +70,7 @@ for (const back of ['Go back', 'Undo the last change'])
     await expect(slot(page, 'empty')).toHaveCount(empty);
     await expect(page.locator('.notice')).toHaveCount(0);
     await page.getByRole('button', { name: 'Share, save and open battles' }).click();
-    await expect(page.getByText('None yet.')).toBeVisible();
+    await expect(page.getByText('Saved on this device only')).toBeVisible();
   });
 
 test('Share gives a link that opens the battle, and its address is out of sight at once', async ({ page, context }) => {
