@@ -3,10 +3,18 @@ import { expect, test, type Page } from '@playwright/test';
 
 const SAVE = 'eclipse-calc/v2';
 
+/** What the security headers stopped, by page. They are the ones nginx sends (see vite.config.ts). */
+const blocked = new WeakMap<Page, string[]>();
+
 test.beforeEach(async ({ page, baseURL }) => {
+  const found: string[] = [];
+  blocked.set(page, found);
+  page.on('console', (m) => /Content Security Policy|Permissions policy/i.test(m.text()) && found.push(m.text()));
   // Fonts and analytics come from other hosts, which the tests must neither wait for nor report to.
   await page.route((url) => url.origin !== baseURL, (route) => route.abort());
 });
+
+test.afterEach(({ page }) => expect(blocked.get(page)).toEqual([]));
 
 /** The header once it shows odds for the battle as it is now. */
 const odds = (page: Page) => page.locator('.odds-bar:not(.solving) .odds-open[aria-label^="Win odds"]');
@@ -185,6 +193,19 @@ test('a part can be chosen with the keyboard alone', async ({ page }) => {
   await expect(picker).toHaveCount(0);
   await expect(slot(page, 'empty')).toHaveCount(empty + 1);
   await expect(page.locator('.slot:focus')).toHaveAttribute('aria-label', 'Slot: empty');
+});
+
+test('the security headers are sent, and stop scripts from elsewhere', async ({ page }) => {
+  const res = await page.goto('/');
+  expect(res!.headers()['content-security-policy']).toContain("default-src 'self'");
+  expect(res!.headers()['x-content-type-options']).toBe('nosniff');
+  await page.evaluate(() => {
+    const s = document.createElement('script');
+    s.src = 'https://example.com/x.js';
+    document.head.append(s);
+  });
+  await expect.poll(() => blocked.get(page)!.length).toBeGreaterThan(0);
+  blocked.get(page)!.length = 0;
 });
 
 test('a damaged link leaves the battle alone', async ({ page }) => {
