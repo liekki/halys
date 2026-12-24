@@ -36,9 +36,7 @@ export function SideSheet({ state, side, dispatch, onUndo, onClose }: Props) {
         ))}
       </div>
       <div className="side-note">
-        <p className="muted small">
-          {sd.kind === 'player' ? "Changing species resets this fleet's blueprints." : 'Neutral ships always defend and use their printed tiles. Add them with +.'}
-        </p>
+        {sd.kind === 'player' && <p className="muted small">Resets blueprints</p>}
         {onUndo && (
           <button className="undo-here" onClick={onUndo}>
             <Undo />

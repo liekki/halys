@@ -315,7 +315,7 @@ button, input, select { font: inherit; color: inherit; }
 .who-list button[aria-checked=true]::before { border: 4.5px solid #8fd0ff; }
 .who-list button:focus-visible { outline: 1px dashed #ffd34d; }
 .side-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; } .side-note p { margin: 0; }
-.undo-here { flex: none; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; background: none; border: 0; color: #ffcf8a; cursor: pointer; font: 600 13px/1 'Oxanium', system-ui; }
+.undo-here { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; background: none; border: 0; color: #ffcf8a; cursor: pointer; font: 600 13px/1 'Oxanium', system-ui; }
 .undo-here svg { width: 15px; height: 15px; } .undo-here:hover { color: #fff3d6; } .undo-here:focus-visible { outline: 1px dashed currentColor; }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
 .field-row.check { justify-content: flex-start; }

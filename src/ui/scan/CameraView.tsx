@@ -227,7 +227,7 @@ export function CameraView({ board, name, motion, look, caught, onPhoto, onClose
       <canvas ref={canvas} hidden={!ready} />
       <div ref={top} className="scan-bar top">
         <span>{error || (caught ? `${board.slots.length} of ${board.slots.length} read` : low ? 'Raise the phone' : wrong ? (
-            'beside' in wrong ? `The outline is beside the ship. Fit the ${name} to it` : 'species' in wrong ? `This is ${aBlueprintOf(wrong.species)}. Choose that species first` : `This looks like ${wrong.ship === 'bigger' ? 'a bigger ship' : `the ${SHIP_TYPE_NAMES[wrong.ship]}`}. Point at the ${name}`
+            'beside' in wrong ? `Line up the ${name}` : 'species' in wrong ? `This is ${aBlueprintOf(wrong.species)}. Choose that species first` : `Looks like ${wrong.ship === 'bigger' ? 'a bigger ship' : `the ${SHIP_TYPE_NAMES[wrong.ship]}`}`
           ) : count ? `${count} of ${board.slots.length} read` : `Fit the ${name} to the outline`)}</span>
         <button className="scan-btn" onClick={onClose}>
           Close

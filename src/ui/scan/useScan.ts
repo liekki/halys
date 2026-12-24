@@ -27,8 +27,6 @@ export interface Draft {
   read: { slots: (string | null)[]; unsure: number[]; runnerUp: (string | null)[]; others: string[]; marks: Marks; placed: Point[]; by: 'model' | 'matching'; live: LiveInfo };
   /** The slots lie as on `species`' own board, so they can't be taken for another's. */
   fixed: boolean;
-  /** The species was looked for in full, so if it isn't known now it won't be. */
-  checked: boolean;
   /** The outline seems to lie on another ship's blueprint. */
   larger: boolean;
 }
@@ -53,6 +51,8 @@ export type Stage =
   | { at: 'reading' }
   | { at: 'corners'; photo: Rgba; corners: Point[]; note: string; snap?: boolean }
   | { at: 'review'; photo: Rgba; corners: Point[]; draft: Draft };
+
+const DRAG_CORNERS = 'Drag the corners to the slot edges';
 
 /** Where to start the corners on a photo taken without the outline. */
 function middleOf(photo: Rgba, b: Board): Point[] {
@@ -119,17 +119,17 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
   const logTiming = (info: LiveInfo, since: number) => import.meta.env.DEV && saveTiming({ shipType, ...info, review: Math.round(performance.now() - since), each: live.current?.timing });
 
   /** Shows what was read, or asks for better corners. */
-  const show = (r: PhotoReading, photo: Rgba, placed: Point[], first: boolean, settled: SlotReading[], info: LiveInfo, checked = true) => {
+  const show = (r: PhotoReading, photo: Rgba, placed: Point[], first: boolean, settled: SlotReading[], info: LiveInfo) => {
     const { corners, marks, larger } = r, { readings, others, fixed } = judge(withSettled(r.readings, settled), marks);
     const unsure = readings.filter((x) => !x.sure).map((x) => x.slot);
     // Mostly guesses usually means the outline was off: fix that before checking parts.
-    if (first && unsure.length > readings.length / 2 && !others.length) return setStage({ at: 'corners', photo, corners, note: 'Hard to read. Drag the corners so the lines sit on the slot edges.' });
+    if (first && unsure.length > readings.length / 2 && !others.length) return setStage({ at: 'corners', photo, corners, note: DRAG_CORNERS });
     const slots: (string | null)[] = [], runnerUp: (string | null)[] = [];
     for (const x of readings) {
       slots[x.slot] = x.part;
       runnerUp[x.slot] = x.runnerUp;
     }
-    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, fixed, checked: checked && !!data.species, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info } } });
+    setStage({ at: 'review', photo, corners, draft: { slots, unsure, runnerUp, others, fixed, larger, species: others.length === 1 ? others[0] : null, read: { slots, unsure, runnerUp, others, marks, placed, by: data.model ? 'model' : 'matching', live: info } } });
   };
 
   const read = async (photo: Rgba, corners: Point[], first: boolean, snap: boolean) => {
@@ -185,7 +185,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
     logTiming(info, since);
     // The checks below begin meanwhile; what they find waits for the review to be there.
     const shown = new Promise((r) => setTimeout(r, CAUGHT)).then(() => {
-      if (leaving === turn.current) show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info, false);
+      if (leaving === turn.current) show({ readings: settled, corners, marks: none, larger: false }, photo, placed, true, settled, info);
     });
     // What takes longer than anyone should wait for is added to the review when it is there: the marks,
     // which can show it's another species' board, then the outline lined up and a closer look all round.
@@ -200,7 +200,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
       c.ask('checker', 'marks', { photo, board, outlines: [corners, placed], shipType }).then((marks) => shown.then(() => add({ marks }))),
       c.ask('aligner', 'finish', { photo, board, corners, held: placed, bigger, shipType }),
     ])
-      .then(([, m]) => shown.then(() => add({ marks: m.marks, larger: m.larger, checked: !!data.species }, m.corners)))
+      .then(([, m]) => shown.then(() => add({ marks: m.marks, larger: m.larger }, m.corners)))
       .catch(() => {});
     return null;
   };
@@ -239,7 +239,7 @@ export function useScan(chosen: string, shipType: ShipType, planFor: (species: s
     close,
     /** `corners` is null when the photo was taken without the outline. */
     photo: (photo: Rgba, corners: Point[] | null) =>
-      corners ? void read(photo, corners, true, true) : setStage({ at: 'corners', photo, corners: middleOf(photo, plan.current!.board), snap: true, note: 'Drag the corners so the lines sit on the slot edges.' }),
+      corners ? void read(photo, corners, true, true) : setStage({ at: 'corners', photo, corners: middleOf(photo, plan.current!.board), snap: true, note: DRAG_CORNERS }),
     confirmCorners: (photo: Rgba, corners: Point[], snap = false) => void read(photo, corners, false, snap),
     seen: (slot: number) => inDraft((d) => ({ ...d, unsure: d.unsure.filter((x) => x !== slot) })),
     setSpecies: (species: string | null) => inDraft((d) => ({ ...d, species })),

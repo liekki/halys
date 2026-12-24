@@ -84,7 +84,7 @@ export default function App() {
       const done = opened as Opened | null;
       if (!ok && (!done || done.kept)) {
         setSheet(null);
-        setNotice({ text: 'This browser has no room to keep your battle, so the other one wasn’t opened. Delete a saved battle and try again.', on: state });
+        setNotice({ text: 'No room to save your battle. Delete a saved one first.', on: state });
         return;
       }
       const what = saved ? `Opened “${saved.name}”.` : 'Opened a shared battle.';

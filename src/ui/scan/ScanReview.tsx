@@ -1,7 +1,7 @@
 // In place of the ship's totals while a scan is being checked: one quiet line, and whether to take it.
 import { SPECIES } from '../../data/blueprints';
 import { SHIP_TYPE_NAMES, type ShipType } from '../../data/types';
-import { aBlueprintOf, article, capital, shortName } from './names';
+import { aBlueprintOf, capital, shortName } from './names';
 import type { Draft } from './useScan';
 
 interface Props {
@@ -19,7 +19,7 @@ interface Props {
 const nameOf = (id: string) => SPECIES.find((s) => s.id === id)?.name ?? id;
 
 export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccept, onCancel }: Props) {
-  const n = draft.unsure.length, named = draft.read.marks.named, toCheck = n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check.` : '';
+  const n = draft.unsure.length, named = draft.read.marks.named, toCheck = n ? `${n} ${n === 1 ? 'slot' : 'slots'} to check` : '';
   const list = (ships: ShipType[]) => ships.map((t) => SHIP_TYPE_NAMES[t]).join(' and ');
   /** Words of the sentence that open the list of species: the real one lies over them, unseen. */
   const choice = (text: string) => (
@@ -40,9 +40,9 @@ export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccep
       <p role="status">
         {draft.species ? (
           <>
-            {capital(article(shortName(draft.species)))} {draft.fixed ? shortName(draft.species) : choice(shortName(draft.species))} blueprint was scanned. Accepting will convert the whole fleet
-            {gone.length > 0 && `${restarted.length ? ',' : ' and'} remove the ${list(gone)}`}
-            {restarted.length > 0 && ` and reset the ${list(restarted)}`}.
+            {draft.fixed ? shortName(draft.species) : choice(shortName(draft.species))} blueprint. Converts the fleet
+            {gone.length > 0 && `, removes the ${list(gone)}`}
+            {restarted.length > 0 && `, resets the ${list(restarted)}`}.
           </>
         ) : draft.others.length ? (
           <>
@@ -53,8 +53,6 @@ export function ScanReview({ draft, species, gone, restarted, onSpecies, onAccep
           `${capital(aBlueprintOf(named))} was scanned. Choose that species, then scan again.`
         ) : draft.larger ? (
           'This looks like another ship’s blueprint.'
-        ) : draft.checked && !named ? (
-          `${toCheck} Couldn’t tell the species. Keeping ${nameOf(species)}.`
         ) : (
           toCheck
         )}

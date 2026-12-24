@@ -94,7 +94,7 @@ export function BattlesSheet({ state, onOpen, onReset, onClose }: Props) {
         {status ? (
           <p className={'battle-status' + (status.bad ? ' bad' : '')}>{status.text}</p>
         ) : (
-          same && <p className="battle-status">The open battle is saved as “{same.name}”.</p>
+          same && <p className="battle-status">Saved as “{same.name}”</p>
         )}
       </div>
       {status?.link && <input className="battle-link" readOnly aria-label="Link" value={status.link} onFocus={(e) => e.currentTarget.select()} />}
@@ -104,7 +104,7 @@ export function BattlesSheet({ state, onOpen, onReset, onClose }: Props) {
       </button>
 
       <h4>Saved battles</h4>
-      {list.length === 0 && <p className="muted">None yet. They are kept on this device only.</p>}
+      {list.length === 0 && <p className="muted">Saved on this device only</p>}
       <ul className="battle-list">
         {list.map(({ saved, battle }) => (
           <li key={saved.id}>
@@ -148,7 +148,7 @@ export function BattlesSheet({ state, onOpen, onReset, onClose }: Props) {
           </li>
         ))}
       </ul>
-      {list.some((x) => x.saved.auto) && <p className="muted small">Halys keeps the last five automatic copies. Rename one to keep it for good.</p>}
+      {list.some((x) => x.saved.auto) && <p className="muted small">Last five automatic copies are kept. Rename to keep.</p>}
 
       <h4>Open a link</h4>
       <form

@@ -9,7 +9,7 @@ export function InstallSheet({ way, onClose }: { way: Exclude<InstallWay, null>;
   };
   return (
     <Sheet title="Install Halys" onClose={no}>
-      <p className="install-why">Get the whole screen for the battle, and open Halys from your home screen.</p>
+      <p className="install-why">Full screen, on your home screen, works offline</p>
       {way === 'ios' && (
         <ol className="install-steps">
           <li>
