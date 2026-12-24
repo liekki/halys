@@ -3,10 +3,18 @@ import { expect, test, type Page } from '@playwright/test';
 
 const SAVE = 'eclipse-calc/v2';
 
+/** What the security headers stopped, by page. They are the ones nginx sends (see vite.config.ts). */
+const blocked = new WeakMap<Page, string[]>();
+
 test.beforeEach(async ({ page, baseURL }) => {
+  const found: string[] = [];
+  blocked.set(page, found);
+  page.on('console', (m) => /Content Security Policy|Permissions policy/i.test(m.text()) && found.push(m.text()));
   // Fonts and analytics come from other hosts, which the tests must neither wait for nor report to.
   await page.route((url) => url.origin !== baseURL, (route) => route.abort());
 });
+
+test.afterEach(({ page }) => expect(blocked.get(page)).toEqual([]));
 
 /** The header once it shows odds for the battle as it is now. */
 const odds = (page: Page) => page.locator('.odds-bar:not(.solving) .odds-open[aria-label^="Win odds"]');
@@ -124,6 +132,99 @@ test('a Lyra fleet has its rerolls under its name, and they change the odds', as
   await expect(odds(page)).not.toHaveAttribute('aria-label', before!);
   await page.reload();
   await expect(rerolls).toContainText('1');
+});
+
+test('an undone change can be redone, by button or keyboard, until another is made', async ({ page }) => {
+  await page.goto('/');
+  const undo = page.getByRole('button', { name: 'Undo the last change' }), redo = page.getByRole('button', { name: 'Redo the last undone change' });
+  await expect(redo).toBeDisabled();
+  const empty = await slot(page, 'empty').count();
+  await slot(page, 'Ion Cannon').first().click();
+  await page.getByRole('button', { name: 'EMPTY SLOT' }).click();
+  await undo.click();
+  await expect(slot(page, 'empty')).toHaveCount(empty);
+  await redo.click();
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  await expect(redo).toBeDisabled();
+
+  for (const keys of ['Control+Shift+Z', 'Control+Y']) {
+    await page.keyboard.press('Control+Z');
+    await expect(slot(page, 'empty')).toHaveCount(empty);
+    await page.keyboard.press(keys);
+    await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  }
+
+  await undo.click();
+  await page.getByRole('button', { name: 'One ship more' }).click();
+  await expect(redo).toBeDisabled();
+});
+
+test('redoing a shared battle after going back does not offer to go back again', async ({ page }) => {
+  await page.goto(LINK);
+  await expect(lowerFleet(page)).toContainText('Lyra');
+  await page.getByRole('button', { name: 'Undo the last change' }).click();
+  await expect(lowerFleet(page)).toContainText('Orion');
+  await page.getByRole('button', { name: 'Redo the last undone change' }).click();
+  await expect(lowerFleet(page)).toContainText('Lyra');
+  await expect(page.locator('.notice')).toHaveCount(0);
+});
+
+test('a sheet holds the focus, and gives it back when closed', async ({ page }) => {
+  await page.goto('/');
+  const opener = page.getByRole('button', { name: 'Share, save and open battles' }), sheet = page.getByRole('dialog', { name: 'Battles' });
+  // The buttons are drawn anew once it's clear that there is no 3D scene.
+  await expect(page.locator('.flat-group').first()).toBeVisible();
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(sheet.locator('.sheet')).toBeFocused();
+  // Round the whole sheet and more: never on the page behind. (On the body, the focus is in the browser's own bars.)
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest('dialog'))).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  // A tap outside closes it too, but one inside doesn't.
+  await opener.click();
+  await sheet.getByRole('heading', { name: 'Battles', exact: true }).click();
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(sheet).toHaveCount(0);
+});
+
+test('a part can be chosen with the keyboard alone', async ({ page }) => {
+  await page.goto('/');
+  const gun = slot(page, 'Ion Cannon').first(), picker = page.getByRole('dialog', { name: 'Choose a part' });
+  for (const key of ['Enter', 'Space']) {
+    await gun.focus();
+    await page.keyboard.press(key);
+    await expect(picker.getByRole('button', { name: 'ion cannon', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await expect(gun).toBeFocused();
+  }
+  const empty = await slot(page, 'empty').count();
+  await page.keyboard.press('Enter');
+  await picker.getByRole('button', { name: 'EMPTY SLOT' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(picker).toHaveCount(0);
+  await expect(slot(page, 'empty')).toHaveCount(empty + 1);
+  await expect(page.locator('.slot:focus')).toHaveAttribute('aria-label', 'Slot: empty');
+});
+
+test('the security headers are sent, and stop scripts from elsewhere', async ({ page }) => {
+  const res = await page.goto('/');
+  expect(res!.headers()['content-security-policy']).toContain("default-src 'self'");
+  expect(res!.headers()['x-content-type-options']).toBe('nosniff');
+  await page.evaluate(() => {
+    const s = document.createElement('script');
+    s.src = 'https://example.com/x.js';
+    document.head.append(s);
+  });
+  await expect.poll(() => blocked.get(page)!.length).toBeGreaterThan(0);
+  blocked.get(page)!.length = 0;
 });
 
 test('a damaged link leaves the battle alone', async ({ page }) => {

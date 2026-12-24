@@ -52,7 +52,7 @@ marked ≈, and the details say how close they are. It all runs in your browser.
 
 ## Development
 
-Needs Node 22.12 or newer.
+Needs Node 24 or newer (`nvm install` picks it up from `.nvmrc`).
 
 ```sh
 npm install

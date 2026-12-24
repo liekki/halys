@@ -12,6 +12,8 @@ interface Props {
   /** The selected slot and the panel the picker is positioned in. */
   anchor: HTMLElement;
   container: HTMLElement;
+  /** Opened from the keyboard: the focus moves into it. */
+  focus: boolean;
   onPick: (id: string | null) => void;
   onClose: () => void;
   /** The battle with the slot as it is (baseline), and with a given part in it; whose odds to show. */
@@ -44,7 +46,7 @@ const watchPhones = (f: () => void) => {
 /** Between tiles, as in index.css; and the least room left above the picker, for its ×. */
 const GAP = 6, TOP = 16;
 
-export function PartPicker({ options, current, anchor, container, onPick, onClose, baseline, withPart, lacksEnergy, usedOn, side }: Props) {
+export function PartPicker({ options, current, anchor, container, focus, onPick, onClose, baseline, withPart, lacksEnergy, usedOn, side }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const phone = useSyncExternalStore(watchPhones, () => phones.matches);
@@ -70,6 +72,15 @@ export function PartPicker({ options, current, anchor, container, onPick, onClos
     pk.style.top = sr.top - er.top - pk.offsetHeight - 10 + 'px';
     pk.style.setProperty('--px', Math.max(16, Math.min(pk.offsetWidth - 16, sr.left + sr.width / 2 - pk.getBoundingClientRect().left)) + 'px');
   });
+
+  // On closing, the focus goes back to the slot if it was in here.
+  useLayoutEffect(() => {
+    const pk = el.current!;
+    if (focus) (pk.querySelector<HTMLElement>('.mini.cur') ?? pk.querySelector<HTMLElement>('.mini:not(:disabled)'))?.focus({ preventScroll: true });
+    return () => {
+      if (pk.contains(document.activeElement)) anchor.focus({ preventScroll: true });
+    };
+  }, [anchor, focus]);
 
   useEffect(() => {
     const down = (e: PointerEvent) => {

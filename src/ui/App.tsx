@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Battlefield } from '../scene/Battlefield';
 import { fleetLooks } from '../scene/looks';
-import { lastStep, newHistory, reduceHistory } from '../state/history';
+import { lastStep, newHistory, nextStep, reduceHistory } from '../state/history';
 import { countOf, defaultBattle, loadBattle, openGroup, sameRef, STORAGE_KEY, type BattleState, type GroupRef, type PlayerShip, type SideId } from '../state/battle';
 import { decodeBattle, encodeBattle } from '../state/battleCode';
 import { goBack, openOver, type Opened, type Saved } from '../state/savedBattles';
@@ -38,7 +38,7 @@ const ASK_AFTER = 1000;
 
 export default function App() {
   const [history, dispatch] = useReducer(reduceHistory, null, () => newHistory(loadBattle(localStorage.getItem(STORAGE_KEY))));
-  const state = history.battle, step = lastStep(history);
+  const state = history.battle, step = lastStep(history), next = nextStep(history);
   const [selected, setSelected] = useState<GroupRef | null>(null);
   const install = useInstallWay();
   const offer = installOffer(install, useInstallDeclined());
@@ -70,6 +70,7 @@ export default function App() {
     (code: string, saved: Saved | null) => {
       const read = decodeBattle(code);
       if ('problem' in read) {
+        setSheet(null);
         setNotice({ text: `${PROBLEM[read.problem]} Your battle hasn’t been changed.`, on: state });
         return;
       }
@@ -146,23 +147,35 @@ export default function App() {
     if (notice?.back && notice.on === state) {
       const { back } = notice;
       changeSaved((s) => goBack(s, back));
+      setNotice(null); // redo brings back the battle, but not what this says of the saved ones
       setOpenings((n) => n + 1);
     }
     dispatch({ type: 'undo', open: sel });
     setSelected(step.ref ?? sel);
   }, [step, sel, notice, state]);
 
+  /** Makes the last undone change again, likewise. */
+  const redo = useCallback(() => {
+    if (!next || document.querySelector('.scan-full, .scan-review')) return;
+    dispatch({ type: 'redo', open: sel });
+    setSelected(next.ref ?? sel);
+  }, [next, sel]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'z' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const again = (k === 'z' && e.shiftKey) || (k === 'y' && e.ctrlKey && !e.shiftKey);
+      if (!again && (k !== 'z' || e.shiftKey)) return;
       // Text fields have an undo of their own.
       if (e.target instanceof Element && e.target.closest('input:not([type=checkbox]), textarea, select, [contenteditable]')) return;
       e.preventDefault();
-      undo();
+      if (again) redo();
+      else undo();
     };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [undo]);
+  }, [undo, redo]);
 
   const looks = fleetLooks(state.attacker.species, state.defender.kind === 'neutral' ? null : state.defender.species);
   const colors = { attacker: looks.attacker.glow, defender: looks.defender.glow };
@@ -185,6 +198,7 @@ export default function App() {
         onSelect={select}
         onAdd={(s) => setSheet({ kind: 'add', side: s })}
         onUndo={step ? undo : null}
+        onRedo={next ? redo : null}
         onBattles={() => setSheet({ kind: 'battles' })}
       >
         <OddsBar status={status} last={last?.result ?? null} colors={colors} names={names} rerolls={rerolls} onRerolls={(s, value) => dispatch({ type: 'setSideOption', side: s, option: 'rerolls', value })} onOpen={() => setSheet({ kind: 'odds' })} onSide={(s) => setSheet({ kind: 'side', side: s, since: history.made })}

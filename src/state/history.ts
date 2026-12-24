@@ -1,4 +1,4 @@
-// Undo: the battle, and the battles before it that the player can go back to. Wraps `reduce`, whose actions
+// Undo and redo: the battle, the battles before it that the player can go back to, and those undone. Wraps `reduce`, whose actions
 // pass through unchanged. Kept in memory only; just the battle itself is saved.
 import { countOf, reduce, type Action, type BattleState, type GroupRef } from './battle';
 
@@ -13,10 +13,18 @@ export interface Step {
   n: number;
 }
 
+/** A step taken back, and the battle it had led to. */
+export interface Undone {
+  step: Step;
+  after: BattleState;
+}
+
 export interface History {
   battle: BattleState;
   /** Oldest first. */
   past: Step[];
+  /** Steps taken back, the last one undone at the end. Any new change clears them. */
+  undone: Undone[];
   /** Steps made so far, including those undone or dropped. */
   made: number;
 }
@@ -25,15 +33,23 @@ export type HistoryAction =
   | Action
   /** Takes back the last step. `open` is the group whose blueprint is open. */
   | { type: 'undo'; open: GroupRef | null }
+  /** Makes the last undone step again. `open` as for undo. */
+  | { type: 'redo'; open: GroupRef | null }
   /** Another battle altogether, as one step. */
   | { type: 'replace'; battle: BattleState };
 
 export const MAX_STEPS = 100;
 
-export const newHistory = (battle: BattleState): History => ({ battle, past: [], made: 0 });
+export const newHistory = (battle: BattleState): History => ({ battle, past: [], undone: [], made: 0 });
 
 /** The step undo would take back. */
 export const lastStep = (h: History): Step | undefined => h.past[h.past.length - 1];
+
+/** The step redo would make again. */
+export const nextStep = (h: History): Step | undefined => h.undone[h.undone.length - 1]?.step;
+
+/** A battle to go back to. A group at 0 ships is kept only while its blueprint is open. */
+const reopened = (battle: BattleState, open: GroupRef | null) => (open && countOf(battle, open) === 0 ? battle : reduce(battle, { type: 'prune' }));
 
 /** Whether two values hold the same data. The order of keys doesn't matter, nor that of a neutral fleet's groups, nor blueprint ids, which are random. */
 function same(a: unknown, b: unknown): boolean {
@@ -55,10 +71,13 @@ export function reduceHistory(h: History, a: HistoryAction): History {
   const last = lastStep(h);
   if (a.type === 'undo') {
     if (!last) return h;
-    // A group at 0 ships is kept only while its blueprint is open.
-    const open = last.ref ?? a.open;
-    const battle = open && countOf(last.before, open) === 0 ? last.before : reduce(last.before, { type: 'prune' });
-    return { ...h, battle, past: h.past.slice(0, -1) };
+    return { ...h, battle: reopened(last.before, last.ref ?? a.open), past: h.past.slice(0, -1), undone: [...h.undone, { step: last, after: h.battle }] };
+  }
+  if (a.type === 'redo') {
+    const next = h.undone[h.undone.length - 1];
+    if (!next) return h;
+    const made = h.made + 1;
+    return { battle: reopened(next.after, next.step.ref ?? a.open), past: [...h.past, { ...next.step, n: made }], undone: h.undone.slice(0, -1), made };
   }
   const battle = a.type === 'replace' ? a.battle : reduce(h.battle, a);
   if (same(battle, h.battle)) return h;
@@ -66,8 +85,8 @@ export function reduceHistory(h: History, a: HistoryAction): History {
   const count = countIn(a), ref = 'ref' in a ? a.ref : null;
   if (count && last?.count === count) {
     // Back at the count it started from: nothing left to undo.
-    return { ...h, battle, past: same(battle, last.before) ? h.past.slice(0, -1) : h.past };
+    return { ...h, battle, past: same(battle, last.before) ? h.past.slice(0, -1) : h.past, undone: [] };
   }
   const made = h.made + 1;
-  return { battle, past: [...h.past, { before: h.battle, ref, count, n: made }].slice(-MAX_STEPS), made };
+  return { battle, past: [...h.past, { before: h.battle, ref, count, n: made }].slice(-MAX_STEPS), undone: [], made };
 }

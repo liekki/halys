@@ -77,6 +77,13 @@ export const Undo = () => (
   </svg>
 );
 
+export const Redo = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M15.5 4L20 8.5 15.5 13" />
+    <path d="M20 8.5H10a5.75 5.75 0 0 0 0 11.5h6" />
+  </svg>
+);
+
 /** Saved battles: a bookmark. */
 export const Bookmark = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" aria-hidden>

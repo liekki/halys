@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { countOf, defaultBattle, playerSide, reduce, type BattleState, type GroupRef, type SideId } from '../src/state/battle';
-import { lastStep, MAX_STEPS, newHistory, reduceHistory, type History, type HistoryAction } from '../src/state/history';
+import { lastStep, MAX_STEPS, newHistory, nextStep, reduceHistory, type History, type HistoryAction } from '../src/state/history';
 
 const INT: GroupRef = { side: 'attacker', key: 'interceptor' };
 const CRU: GroupRef = { side: 'attacker', key: 'cruiser' };
 const start = (): BattleState => ({ ...defaultBattle(), attacker: playerSide('terran', { interceptor: 2, cruiser: 1 }) });
 const run = (h: History, ...actions: HistoryAction[]) => actions.reduce(reduceHistory, h);
 const undo = (open: GroupRef | null = null): HistoryAction => ({ type: 'undo', open });
+const redo = (open: GroupRef | null = null): HistoryAction => ({ type: 'redo', open });
 const part = (slot: number, id: string | null, ref = INT): HistoryAction => ({ type: 'setPart', ref, slot, part: id });
 const count = (n: number, ref = INT): HistoryAction => ({ type: 'setCount', ref, count: n });
 
@@ -117,5 +118,45 @@ describe('undo', () => {
     for (let i = 0; i < MAX_STEPS + 5; i++) h = run(h, { type: 'setExpansion', id: 'rift', on: !h.battle.expansions.rift });
     expect(h.past).toHaveLength(MAX_STEPS);
     expect(lastStep(h)!.n).toBe(MAX_STEPS + 5);
+  });
+});
+
+describe('redo', () => {
+  it('makes undone changes again, in the order they were made', () => {
+    const h0 = newHistory(start());
+    const h1 = run(h0, part(0, null)), h2 = run(h1, part(2, null, CRU));
+    const back = run(h2, undo(), undo());
+    expect(nextStep(back)?.ref).toEqual(INT);
+    expect(run(back, redo()).battle).toEqual(h1.battle);
+    expect(run(back, redo(), redo()).battle).toEqual(h2.battle);
+    expect(run(back, redo(), redo(), undo(), undo()).battle).toEqual(h0.battle);
+  });
+
+  it('does nothing when nothing was undone', () => {
+    const h = run(newHistory(start()), part(0, null));
+    expect(run(h, redo())).toBe(h);
+  });
+
+  it('is cleared by a new change, but not by one that changes nothing', () => {
+    const h = run(newHistory(start()), count(3), part(0, null), undo());
+    expect(run(h, count(3)).undone).toHaveLength(1);
+    expect(run(h, { type: 'prune' }).undone).toHaveLength(1);
+    expect(run(h, part(2, null)).undone).toHaveLength(0);
+    // Joining the step before, or cancelling it out, is a change too.
+    expect(run(h, count(4)).undone).toHaveLength(0);
+    expect(run(h, count(2)).undone).toHaveLength(0);
+  });
+
+  it('keeps a group at 0 ships only if its blueprint will be open', () => {
+    const h = run(newHistory(start()), count(0, CRU), undo());
+    expect(countOf(run(h, redo(INT)).battle, CRU)).toBe(0);
+    const later = run(newHistory(start()), count(0, CRU), { type: 'setSideOption', side: 'attacker', option: 'antimatterSplitter', value: true }, undo(CRU));
+    expect(countOf(run(later, redo(CRU)).battle, CRU)).toBe(0);
+    expect(countOf(run(later, redo(INT)).battle, CRU)).toBeUndefined();
+  });
+
+  it('numbers a step made again as a new one', () => {
+    const h = run(newHistory(start()), part(0, null), part(2, null));
+    expect(lastStep(run(h, undo(), redo()))!.n).toBeGreaterThan(lastStep(h)!.n);
   });
 });
