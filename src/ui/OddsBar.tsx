@@ -34,13 +34,15 @@ export function OddsBar({ status, last, colors, names, rerolls, onRerolls, onOpe
   const message = status.kind === 'idle' || status.kind === 'error' ? status.message : null;
   const approx = result?.approximate ? '≈' : '';
   const a = result?.attackerWin ?? 0, d = result?.defenderWin ?? 0;
+  // Four digits: smaller on phones, to stay clear of the logo.
+  const long = !!result && Math.max(pct(a).length, pct(d).length) > 5;
   const draw = result ? Math.max(0, 1 - a - d) : 0;
   const label = result
     ? `Win odds: lower fleet ${pct(a)}, upper fleet ${pct(d)}${draw > 0.0005 ? `, both destroyed ${pct(draw)}` : ''}. Show details`
     : (message ?? 'Solving') || 'No odds';
   return (
     <div
-      className={'odds-bar' + (status.kind === 'running' ? ' solving' : '')}
+      className={'odds-bar' + (status.kind === 'running' ? ' solving' : '') + (long ? ' long' : '')}
       style={{ '--a': colors.attacker, '--d': colors.defender } as React.CSSProperties}
     >
       <button className="odds-open" onClick={onOpen} disabled={!result} aria-label={label} />

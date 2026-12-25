@@ -204,7 +204,7 @@ export function Battlefield({ attacker, defender, upperRerolls, selected, onSele
       <div className="field flat">
         {children}
         <div className="flat-list">
-          {(['attacker', 'defender'] as const).map((side) => {
+          {(['defender', 'attacker'] as const).map((side) => {
             const f = side === 'attacker' ? attacker : defender;
             return (
               <div key={side} className="flat-side" style={{ '--c': f.look.glow } as React.CSSProperties}>

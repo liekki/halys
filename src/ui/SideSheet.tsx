@@ -35,15 +35,17 @@ export function SideSheet({ state, side, dispatch, onUndo, onClose }: Props) {
           </button>
         ))}
       </div>
-      <div className="side-note">
-        {sd.kind === 'player' && <p className="muted small">Resets blueprints</p>}
-        {onUndo && (
-          <button className="undo-here" onClick={onUndo}>
-            <Undo />
-            Undo
-          </button>
-        )}
-      </div>
+      {(sd.kind === 'player' || onUndo) && (
+        <div className="side-note">
+          {sd.kind === 'player' && <p className="muted small">Resets blueprints</p>}
+          {onUndo && (
+            <button className="undo-here" onClick={onUndo}>
+              <Undo />
+              Undo
+            </button>
+          )}
+        </div>
+      )}
       {who === 'lyra' && <p className="muted small">Each unused Colony Ship rerolls one die, and the same die can be rerolled again. Set the number of rerolls under the fleet’s name.</p>}
       {sd.kind === 'player' && (
         <>

@@ -12,10 +12,12 @@ export function PartTile({ id, part }: { id?: string | null; part?: ShipPart }) 
   const kind = kindOf(p);
   const dice = diceOf(p);
   const source = isSource(p);
+  // Two dice, or a die and hull, would reach the energy in the corner.
+  const wide = !!dice && p.energy !== 0 && (dice.n > 1 || p.hull > 0);
   const word = Math.max(...p.name.split(' ').map((w) => w.length));
   let icon;
   if (dice) {
-    const cls = 'die' + (dice.n > 2 ? ' small' : '');
+    const cls = 'die' + (dice.n > 2 || p.hull > 0 ? ' small' : '');
     const row = Array.from({ length: dice.n }, (_, i) => <Die key={i} className={cls} color={dice.color} dmg={dice.dmg} />);
     icon = dice.missile ? (
       <div className="mis">
@@ -76,7 +78,7 @@ export function PartTile({ id, part }: { id?: string | null; part?: ShipPart }) 
           </span>
         )}
       </div>
-      <div className="ico">{icon}</div>
+      <div className={'ico' + (wide ? ' wide' : '')}>{icon}</div>
       {p.energy < 0 && (
         <div className="cost">
           <i />

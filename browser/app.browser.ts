@@ -238,7 +238,7 @@ test('works without the 3D scene', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.flat-group')).toHaveCount(3);
   await expect(odds(page)).toBeVisible();
-  await page.locator('.flat-group').nth(1).click();
+  await page.locator('.flat-group').nth(2).click();
   await expect(page.locator('.bp-name')).toHaveText('CRUISER');
   await page.getByRole('button', { name: 'Add ships' }).first().click();
   await expect(page.getByRole('dialog', { name: 'Add ships' }).locator('.choice').first()).toBeVisible();

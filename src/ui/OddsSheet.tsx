@@ -24,6 +24,8 @@ export function OddsSheet({ result, refining, built, looks, onClose }: Props) {
   // None so rare that they'd read 0.00%.
   const top = result.outcomes.filter((o) => o.probability >= 0.00005).slice(0, 12);
   const draw = Math.max(0, 1 - result.attackerWin - result.defenderWin);
+  /** Marks a side's total as in the header. */
+  const total = result.approximate ? '≈' : '';
   const rarer = result.outcomes.length - top.length;
   const sides = [
     { winner: 'attacker', title: 'Lower fleet wins', p: result.attackerWin, look: looks.attacker, labels: built.attackerLabels, models: built.attackerModels },
@@ -39,39 +41,43 @@ export function OddsSheet({ result, refining, built, looks, onClose }: Props) {
         <section key={sd.winner} className={sd.labels.length > 4 ? 'left many' : 'left'} style={{ '--c': sd.look.glow, '--n': sd.labels.length, ...grid } as React.CSSProperties}>
           <h5>
             <span>{sd.title}</span>
-            <Chance p={sd.p} />
+            <Chance p={sd.p} total={total} />
           </h5>
-          <div className="names" aria-hidden>
-            <div className="cells">
-              {sd.labels.map((l, g) => (
-                <span key={g}>{l}</span>
-              ))}
-            </div>
-          </div>
-          <ul>
-            {top.map((o, i) =>
-              o.winner === sd.winner ? (
-                <li key={i}>
-                  <span className="survivors cells" role="img" aria-label={o.survivors.flatMap((n, g) => (n > 0 ? [`${n} ${plural(sd.labels[g], n)}`] : [])).join(', ')}>
-                    {o.survivors.map((n, g) => (
-                      <span key={g} className={n > 0 ? undefined : 'lost'}>
-                        {pictures && <ShipIcon model={sd.models[g]} look={sd.look} />}
-                        <b>{n}</b>
+          {top.some((o) => o.winner === sd.winner) && (
+            <>
+              <div className="names" aria-hidden>
+                <div className="cells">
+                  {sd.labels.map((l, g) => (
+                    <span key={g}>{l}</span>
+                  ))}
+                </div>
+              </div>
+              <ul>
+                {top.map((o, i) =>
+                  o.winner === sd.winner ? (
+                    <li key={i}>
+                      <span className="survivors cells" role="img" aria-label={o.survivors.flatMap((n, g) => (n > 0 ? [`${n} ${plural(sd.labels[g], n)}`] : [])).join(', ')}>
+                        {o.survivors.map((n, g) => (
+                          <span key={g} className={n > 0 ? undefined : 'lost'}>
+                            {pictures && <ShipIcon model={sd.models[g]} look={sd.look} />}
+                            <b>{n}</b>
+                          </span>
+                        ))}
                       </span>
-                    ))}
-                  </span>
-                  <Chance p={o.probability} />
-                </li>
-              ) : null,
-            )}
-          </ul>
+                      <Chance p={o.probability} />
+                    </li>
+                  ) : null,
+                )}
+              </ul>
+            </>
+          )}
         </section>
       ))}
       {draw > 0.0005 && (
         <section className="left" style={grid as React.CSSProperties}>
           <h5>
             <span>Both fleets destroyed</span>
-            <Chance p={draw} />
+            <Chance p={draw} total={total} />
           </h5>
         </section>
       )}
@@ -116,12 +122,17 @@ function accuracy(a: ApproximateMeta, refining: boolean): string {
 /** 1st, 2nd, 3rd, 4th… */
 const ordinal = (n: number) => n + ((n % 100 > 10 && n % 100 < 14 ? '' : ['', 'st', 'nd', 'rd'][n % 10]) || 'th');
 
-/** A chance as a meter from 0 to 100%, and in figures. */
-const Chance = ({ p }: { p: number }) => (
-  <>
-    <span className="meter" aria-hidden>
-      <i style={{ width: `${p * 100}%` }} />
-    </span>
-    <b className="chance">{pct(p)}</b>
-  </>
-);
+/** A chance as a meter from 0 to 100%, and in figures. A side's `total` is larger, as far as its column has room, with a mark before it if it's an estimate. */
+function Chance({ p, total }: { p: number; total?: string }) {
+  const text = (total ?? '') + pct(p);
+  return (
+    <>
+      <span className="meter" aria-hidden>
+        <i style={{ width: `${p * 100}%` }} />
+      </span>
+      <b className="chance" style={total === undefined ? undefined : { fontSize: Math.min(22, 120 / text.length) }}>
+        {text}
+      </b>
+    </>
+  );
+}

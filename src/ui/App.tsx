@@ -29,12 +29,19 @@ interface NoticeState {
   on: BattleState;
   /** What opening it did to the saved battles, for undoing that. */
   back?: Opened;
+  /** Only good news, which needn't stay: it hides by itself. */
+  brief?: boolean;
+  /** Has hidden. Undo still uses `back`. */
+  hidden?: boolean;
 }
 
 const STARTING = encodeBattle(defaultBattle());
 
 /** Pause before offering to install, so the battle is seen first. */
 const ASK_AFTER = 1000;
+
+/** How long a brief notice shows: it covers the ship's totals on phones. */
+const NOTICE_FOR = 8000;
 
 export default function App() {
   const [history, dispatch] = useReducer(reduceHistory, null, () => newHistory(loadBattle(localStorage.getItem(STORAGE_KEY))));
@@ -56,6 +63,8 @@ export default function App() {
       // No room: the battle stays open, but isn't there next time.
     }
   }, [state]);
+
+  const hideNotice = useCallback(() => setNotice((n) => n && { ...n, hidden: true }), []);
 
   /** Puts another battle in place of the open one, with its blueprints as if just opened. */
   const replace = useCallback((battle: BattleState) => {
@@ -93,6 +102,7 @@ export default function App() {
         text: done?.kept ? `${what} Yours is saved as “${done.kept.name}”.` : what,
         on: current === next ? state : read.battle,
         back: done && current !== next ? done : undefined,
+        brief: true,
       });
       if (current === next) setSheet(null);
       else replace(read.battle);
@@ -238,9 +248,12 @@ export default function App() {
           onClose={() => setSheet(null)}
         />
       )}
-      {notice?.on === state && (
+      {notice?.on === state && !notice.hidden && (
         <Notice
+          key={notice.text}
           text={notice.text}
+          hideAfter={notice.brief ? NOTICE_FOR : null}
+          onHide={hideNotice}
           onBack={notice.back ? undo : null}
           onClose={() => setNotice(null)}
         />

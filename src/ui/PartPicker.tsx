@@ -50,8 +50,10 @@ export function PartPicker({ options, current, anchor, container, focus, onPick,
   const el = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const phone = useSyncExternalStore(watchPhones, () => phones.matches);
-  const cols = phone ? 3 : 4, rows = phone ? 3 : 2;
-  const perPage = cols * rows;
+  const cols = phone ? 3 : 4, most = phone ? 3 : 2;
+  const perPage = cols * most;
+  // Every page is as tall, but a single one only as tall as it needs.
+  const rows = Math.min(most, Math.ceil(options.length / cols));
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(options.length / perPage));
   const pg = Math.min(page, pages - 1);
@@ -118,28 +120,34 @@ export function PartPicker({ options, current, anchor, container, focus, onPick,
             </button>
           );
         })}
-        {Array.from({ length: perPage - items.length }, (_, i) => (
+        {Array.from({ length: cols * rows - items.length }, (_, i) => (
           <div key={'b' + i} className="mini blank" />
         ))}
       </div>
-      <div className="bar">
-        <button disabled={pg === 0} onClick={() => setPage(pg - 1)} aria-label="Previous page">
-          ‹
-        </button>
-        <span className="dots">
-          {Array.from({ length: pages }, (_, i) => (
-            <i key={i} className={i === pg ? 'on' : ''} />
-          ))}
-        </span>
-        <button disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} aria-label="Next page">
-          ›
-        </button>
-        {current && (
-          <button className="clear" onClick={() => onPick(null)}>
-            EMPTY SLOT
-          </button>
-        )}
-      </div>
+      {(pages > 1 || current) && (
+        <div className="bar">
+          {pages > 1 && (
+            <>
+              <button disabled={pg === 0} onClick={() => setPage(pg - 1)} aria-label="Previous page">
+                ‹
+              </button>
+              <span className="dots">
+                {Array.from({ length: pages }, (_, i) => (
+                  <i key={i} className={i === pg ? 'on' : ''} />
+                ))}
+              </span>
+              <button disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} aria-label="Next page">
+                ›
+              </button>
+            </>
+          )}
+          {current && (
+            <button className="clear" onClick={() => onPick(null)}>
+              EMPTY SLOT
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

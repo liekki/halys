@@ -132,8 +132,8 @@ button, input, select { font: inherit; color: inherit; }
 .odds-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 /* Nothing under the logo: long fleet names may use that room. */
 .odds-bar:not(:has(.install, .odds-msg)) .flag { max-width: calc(50vw - 10px); }
-/* The install button is narrower than the logo: Lyra's long name goes up to it. */
-.odds-bar:has(.install) .flag:has(.rerolls) { max-width: calc(50vw - 41px); }
+/* The install button is narrower than the logo: long names go up to it. */
+.odds-bar:has(.install) .flag { max-width: calc(50vw - 41px); }
 /* The name and the line under it are set like a ship's name and class (.bp-name, .bp-class), but the name is spaced out to end
    where the line under it does. The negative margin takes back the space after its last letter. */
 .logo { display: flex; align-items: center; gap: 7px; height: 38px; font: 700 21px/1 'Oxanium', system-ui; letter-spacing: .17em; color: #fff; }
@@ -141,7 +141,8 @@ button, input, select { font: inherit; color: inherit; }
 .logo svg { flex: none; width: 34px; height: 34px; }
 .logo small { display: block; margin-top: 3px; font-weight: 600; font-size: 8.6px; line-height: 1; letter-spacing: .024em; white-space: nowrap; color: #c9d3e2; }
 /* Room for 100.00% beside the logo on narrow phones. */
-@media (max-width: 359px) { .odds-side > b { font-size: 25px; min-width: 54px; padding: 0 6px 0 12px; } .odds-side.d > b { padding: 0 12px 0 6px; } }
+@media (max-width: 480px) { .odds-bar.long .odds-side > b { font-size: 25px; } }
+@media (max-width: 359px) { .odds-bar.long .odds-side > b { font-size: 21px; } .odds-side > b { font-size: 25px; min-width: 54px; padding: 0 6px 0 12px; } .odds-side.d > b { padding: 0 12px 0 6px; } }
 @media (max-width: 389px) { .logo { gap: 5px; font-size: 17px; letter-spacing: .175em; } .logo svg { width: 26px; height: 26px; } .logo small { font-size: 7px; } }
 .install { position: relative; pointer-events: auto; display: flex; align-items: center; gap: 5px; padding: 4px 0; border: 0; background: none; color: #ffcf8a; cursor: pointer; font: 600 10px/1.2 'Oxanium', system-ui; letter-spacing: .04em; white-space: nowrap; }
 .install svg { flex: none; width: 10px; height: 10px; }
@@ -174,6 +175,7 @@ button, input, select { font: inherit; color: inherit; }
 .bp-tool:not(:disabled):active { background: #3a6d9c; }
 .bp-tool:focus-visible { outline: 2px dashed #ffd34d; }
 @media (max-width: 400px) { .bp-head { gap: 6px; } .bp-name { font-size: 16px; } }
+@media (max-width: 359px) { .bp-name { font-size: 14px; } .bp-class { white-space: normal; font-size: 8.5px; } } /* the class on two lines */
 .count { margin-left: auto; display: flex; align-items: center; flex: none; }
 .count button { flex: none; width: 27px; height: 27px; padding: 0; border: 1.5px solid #e9f1fa; color: #fff; cursor: pointer; display: grid; place-items: center;
   background: radial-gradient(ellipse at 50% 40%, #3a6d9c, #24507a 70%); box-shadow: 0 0 0 1px #0b0f16, 0 0 0 2.5px #e9f1fa66; }
@@ -208,6 +210,8 @@ button, input, select { font: inherit; color: inherit; }
 .tab .chev svg { width: calc(var(--u) * .14); height: auto; display: block; }
 .ico { position: absolute; left: 0; right: 0; top: calc(var(--u) * .4); bottom: calc(var(--u) * .08); display: flex; align-items: center; justify-content: center; gap: calc(var(--u) * .06);
   font: 700 calc(var(--u) * .42)/1 'Saira Extra Condensed', system-ui; color: #fff; transform: scale(.9); }
+/* A wide icon beside the energy in the corner */
+.ico.wide { right: calc(var(--u) * .16); transform: scale(.82); }
 .ico svg { height: .78em; width: auto; display: block; }
 .die { flex: none; width: calc(var(--u) * .36); height: calc(var(--u) * .36); border-radius: calc(var(--u) * .07); box-shadow: inset 0 0 0 1px #0003; }
 .die svg { display: block; width: 100%; height: 100%; }
@@ -264,7 +268,7 @@ button, input, select { font: inherit; color: inherit; }
 .picker { position: absolute; left: 8px; right: 8px; z-index: 6; padding: 8px 8px 9px; box-sizing: border-box;
   background: #0b0f16f5; border: 1.5px solid #e9f1fab0; box-shadow: 0 10px 30px #000c, 0 0 0 1px #000; backdrop-filter: blur(6px); }
 .picker::after { content: ''; position: absolute; left: var(--px); bottom: -8px; width: 14px; height: 14px; margin-left: -7px; background: #0b0f16; border: 1.5px solid #e9f1fab0; border-top: none; border-left: none; transform: rotate(45deg); }
-/* Centred on the top right corner, over the tiles but under their odds pills. Easier to tap than it looks. */
+/* Centred on the top right corner, over the tiles. Easier to tap than it looks. */
 .picker .close { position: absolute; z-index: 1; top: -13px; right: -13px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; box-sizing: border-box; border: 1.5px solid #e9f1fab0; background: #0b0f16; color: #fff; cursor: pointer; }
 .picker .close::before { content: ''; position: absolute; inset: -10px -8px 0 -10px; }
 .picker .close svg { width: 12px; height: 12px; }
@@ -302,7 +306,7 @@ button, input, select { font: inherit; color: inherit; }
 .muted { color: #7d8fb0; font-size: 12px; } .small { font-size: 11px; }
 /* Ships left after combat: a table per winner with a column per ship type, a meter and the chance */
 .left { margin-bottom: 18px; color: var(--c, #b9c3d6); }
-.left h5, .left .names, .left li { display: grid; grid-template-columns: minmax(0, var(--ships)) minmax(28px, 1fr) 36px; column-gap: 6px; align-items: center; }
+.left h5, .left .names, .left li { display: grid; grid-template-columns: minmax(0, var(--ships)) minmax(28px, 1fr) 50px; column-gap: 6px; align-items: center; }
 .left h5 { margin: 0 0 6px; font: 600 13px/1.2 'Oxanium', system-ui; }
 .left .cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 76px)); align-items: end; }
 .left .names { margin-bottom: 2px; font: 600 13px/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #9fb0c8; }
@@ -313,11 +317,12 @@ button, input, select { font: inherit; color: inherit; }
 .left .survivors b:first-child { position: static; } /* no pictures without WebGL */
 .left .survivors .lost { opacity: .22; filter: grayscale(1); } .left .survivors .lost b { display: none; }
 .left.many .names { font-size: 11px; letter-spacing: 0; } .left.many .ship-icon { width: 30px; height: 30px; } .left.many .survivors > span { width: 30px; }
-@media (max-width: 350px) { .left h5, .left .names, .left li { grid-template-columns: minmax(0, 1fr) 36px; } .left .meter { display: none; } } /* no room for both */
+@media (max-width: 389px) { .left.many .names { font-size: 9.5px; } }
+@media (max-width: 350px) { .left h5, .left .names, .left li { grid-template-columns: minmax(0, 1fr) 50px; } .left .meter { display: none; } } /* no room for both */
 .meter { height: 8px; background: #e9f1fa1c; }
 .meter i { display: block; height: 100%; min-width: 1px; background: var(--c, #b9c3d6); }
 .chance { text-align: right; font: 700 16px/1 'Saira Extra Condensed', system-ui; }
-.left h5 .chance { font-size: 22px; } .left h5 .meter { height: 12px; }
+.left h5 .meter { height: 12px; }
 /* Initiative: each ship's icon and name, in order, on a grid */
 .initiative { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 6px; list-style: none; margin: 0 0 14px; padding: 0; font-size: 12px; line-height: 1.15; }
 .initiative li { display: flex; align-items: center; gap: 5px; }
@@ -343,7 +348,8 @@ button, input, select { font: inherit; color: inherit; }
 .undo-here { flex: none; margin-left: auto; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px; background: none; border: 0; color: #ffcf8a; cursor: pointer; font: 600 13px/1 'Oxanium', system-ui; }
 .undo-here svg { width: 15px; height: 15px; } .undo-here:hover { color: #fff3d6; } .undo-here:focus-visible { outline: 1px dashed currentColor; }
 .field-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 13px; }
-.field-row.check { justify-content: flex-start; }
+.field-row.check { justify-content: flex-start; gap: 8px; font: 600 12.5px/1.2 'Oxanium', system-ui; color: #b9c3d6; } .field-row.check:has(:checked) { color: #fff; }
+.field-row.check input { flex: none; width: 14px; height: 14px; margin: 0; }
 .field-row select { background: #151b27; border: 1px solid #2c3850; padding: 6px 8px; min-width: 140px; }
 .link { background: none; border: none; padding: 10px 0 0; cursor: pointer; font-size: 12px; text-decoration: underline; }
 .link.danger { color: #ff7a6b; } .battle-reset { display: block; min-height: 40px; }
@@ -353,7 +359,10 @@ button, input, select { font: inherit; color: inherit; }
 .sheet-foot svg { flex: none; width: 16px; height: 16px; }
 .nodrive-mark { position: absolute; width: 24px; pointer-events: none; }
 .nodrive-mark svg { display: block; width: 100%; height: auto; }
-.picker .delta { position: absolute; top: -7px; right: -5px; z-index: 2; padding: 2px 5px 1px; border-radius: 999px; font: 700 calc(var(--u) * .17)/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 3px #000a; pointer-events: none; }
+/* On the lower edge, between the rare mark and the energy: clear of the name, the initiative and the icon. */
+.picker .delta { position: absolute; bottom: -7px; left: 50%; transform: translateX(-50%); z-index: 2; white-space: nowrap; padding: 2px 5px 1px; border-radius: 999px; font: 700 calc(var(--u) * .17)/1 'Saira Extra Condensed', system-ui; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 3px #000a; pointer-events: none; }
+/* Missiles are taller: up a little, off the pill. */
+.picker .ico:has(.mis) { bottom: calc(var(--u) * .17); }
 .picker .delta.up { background: #1f9d55; }
 .picker .delta.down { background: #d23f3f; }
 
@@ -391,6 +400,8 @@ button, input, select { font: inherit; color: inherit; }
 /* What happened on opening a battle: at the bottom of the screen, clear of the battlefield */
 .notice { position: fixed; z-index: 10; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 10px); transform: translateX(-50%); box-sizing: border-box; width: calc(100% - 20px); max-width: 440px; display: flex; align-items: center; gap: 4px; padding: 4px 0 4px 12px;
   background: #0b0f16; border: 1.5px solid #e9f1fab0; box-shadow: 0 4px 20px #000c; animation: fade .2s; }
+/* Wide windows have room beside the blueprint. */
+@media (min-width: 1100px) { .notice { left: 20px; transform: none; width: auto; max-width: calc(50vw - 270px); } }
 .notice p { flex: 1; margin: 0; padding: 6px 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.35; color: #dbe6f7; }
 .notice button { flex: none; min-width: 44px; min-height: 44px; padding: 0 8px; background: none; border: 0; cursor: pointer; white-space: nowrap; font: 600 13px 'Oxanium', system-ui; color: #ffcf8a; }
 .notice button:focus-visible { outline: 1px dashed currentColor; outline-offset: -4px; }
