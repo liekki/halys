@@ -66,7 +66,7 @@ button, input, select { font: inherit; color: inherit; }
 .battle-tools .fbtn:is(:hover, :focus-visible)::after { transform: none; } .battle-tools .fbtn:disabled::after { display: none; }
 
 /* No WebGL: the fleets as a list of pills */
-.field.flat { overflow: auto; padding: 116px 12px calc(var(--under) + 12px); box-sizing: border-box; }
+.field.flat { overflow: auto; padding: 114px 12px calc(var(--under) + 12px); box-sizing: border-box; }
 .flat-list { display: flex; flex-direction: column; gap: 14px; position: relative; z-index: 2; }
 .flat-side { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .flat-group { display: flex; align-items: center; gap: 5px; cursor: pointer; padding: 6px 12px 6px 6px; border-radius: 999px; font: 600 13px/1 'Oxanium', system-ui; letter-spacing: .04em; color: #eef3fb;
@@ -76,7 +76,7 @@ button, input, select { font: inherit; color: inherit; }
 .flat-group.sel { outline: 2px solid #ffd34d; outline-offset: 3px; }
 
 /* ---------- odds bar ---------- */
-/* Header: each fleet's odds on a framed plate in its top corner, its name on a tab below; logo between; the
+/* Header: each fleet's odds on a framed plate at its edge of the screen, its name on a tab below; logo between; the
    split as a flat bar on the top edge. */
 .odds-bar { position: absolute; z-index: 5; left: 0; right: 0; top: 0; display: grid; grid-template-columns: 1fr auto 1fr; align-items: start; gap: 8px;
   padding: calc(env(safe-area-inset-top) + 20px) 16px 0; color: #fff; --line: #e9f1fa; }
@@ -89,17 +89,18 @@ button, input, select { font: inherit; color: inherit; }
   background: #0b0f16; border-bottom: 1.5px solid var(--line); }
 .odds-split-bar i { display: block; box-sizing: border-box; height: 100%; transition: width .3s; }
 .odds-split-bar .fill-a { background: var(--a); border-right: 1px solid #0b0f16; } .odds-split-bar .fill-d { background: var(--d); border-left: 1px solid #0b0f16; }
-.odds-side { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; } .odds-side.d { align-items: flex-end; }
-/* Plate: the blueprint column's frame and fill, with the fleet's colour (--c) as a strip along its outer side. */
+.odds-side { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; } .odds-side.d { align-items: flex-end; }
+/* Plate: the blueprint column's frame and fill, running off the screen's edge through the bar's 16px padding like the name tab, with
+   the fleet's colour (--c) as a strip along that edge. The frame's outer line is a 4px shadow, which takes up half of the gap to the name tab. */
 .odds-side.a { --c: var(--a); } .odds-side.d { --c: var(--d); }
-.odds-side > b { position: relative; box-sizing: border-box; height: 38px; min-width: 62px; padding: 0 9px 0 15px; display: grid; place-items: center; font: 700 30px/1 'Saira Extra Condensed', system-ui; color: #fff;
-  border: 2px solid var(--line); box-shadow: 0 0 0 2.5px #0b0f16, 0 0 0 4px #e9f1fab0;
+.odds-side > b { position: relative; box-sizing: border-box; height: 38px; min-width: 62px; margin-left: -16px; padding: 0 9px 0 12px; display: grid; place-items: center start; font: 700 30px/1 'Saira Extra Condensed', system-ui; color: #fff;
+  border: 2px solid var(--line); border-left: 0; box-shadow: 0 0 0 2.5px #0b0f16, 0 0 0 4px #e9f1fab0;
   background: repeating-linear-gradient(0deg, #ffffff07 0 1px, transparent 1px 14px), repeating-linear-gradient(90deg, #ffffff07 0 1px, transparent 1px 14px), radial-gradient(ellipse at 50% 40%, #3a6d9c, #24507a 60%, #1c4268); }
-.odds-side.d > b { padding: 0 15px 0 9px; }
+.odds-side.d > b { margin: 0 -16px 0 0; padding: 0 12px 0 9px; justify-items: end; border-left: 2px solid var(--line); border-right: 0; }
 .odds-side > b::before { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 6px; background: var(--c); border-right: 1.5px solid #0b0f16; }
 .odds-side.d > b::before { left: auto; right: 0; border-right: 0; border-left: 1.5px solid #0b0f16; }
 /* Name tab: pointed towards the middle, its outer end running off the screen's edge through the bar's 16px padding. Its content
-   lines up with the plate's outer ring, a 4px shadow outside the plate's box. */
+   lines up with the plate's digits. */
 .flag { position: relative; display: flex; margin-left: -16px; max-width: calc(100% + 12px); } .odds-side.d .flag { margin: 0 -16px 0 0; }
 .who { position: relative; min-width: 0; pointer-events: auto; box-sizing: border-box; display: flex; align-items: center; gap: 5px; height: 21px; padding: 0 13px 0 12px; background: #0b0f16; border: 0; cursor: pointer; color: #fff;
   clip-path: polygon(0 0, 94% 0, 100% 50%, 94% 100%, 0 100%); font: 700 11.5px/1 'Rajdhani', system-ui; letter-spacing: .03em; text-transform: uppercase; }
@@ -128,7 +129,7 @@ button, input, select { font: inherit; color: inherit; }
 .rerolls .unit { margin: 0 auto 0 3px; font: 700 9px/1 'Rajdhani', system-ui; letter-spacing: .03em; text-transform: uppercase; color: #c9d3e2; }
 /* A message under the logo leaves the tabs little room on phones. */
 @media (max-width: 389px) { .odds-bar:has(.rerolls) .odds-msg { max-width: 92px; } }
-.field.flat:has(.rerolls) { padding-top: 136px; }
+.field.flat:has(.rerolls) { padding-top: 134px; }
 .odds-mid { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 /* Nothing under the logo: long fleet names may use that room. */
 .odds-bar:not(:has(.install, .odds-msg)) .flag { max-width: calc(50vw - 10px); }
@@ -142,7 +143,7 @@ button, input, select { font: inherit; color: inherit; }
 .logo small { display: block; margin-top: 3px; font-weight: 600; font-size: 8.6px; line-height: 1; letter-spacing: .024em; white-space: nowrap; color: #c9d3e2; }
 /* Room for 100.00% beside the logo on narrow phones. */
 @media (max-width: 480px) { .odds-bar.long .odds-side > b { font-size: 25px; } }
-@media (max-width: 359px) { .odds-bar.long .odds-side > b { font-size: 21px; } .odds-side > b { font-size: 25px; min-width: 54px; padding: 0 6px 0 12px; } .odds-side.d > b { padding: 0 12px 0 6px; } }
+@media (max-width: 359px) { .odds-bar.long .odds-side > b { font-size: 21px; } .odds-side > b { font-size: 25px; min-width: 54px; padding-right: 6px; } .odds-side.d > b { padding: 0 12px 0 6px; } }
 @media (max-width: 389px) { .logo { gap: 5px; font-size: 17px; letter-spacing: .175em; } .logo svg { width: 26px; height: 26px; } .logo small { font-size: 7px; } }
 .install { position: relative; pointer-events: auto; display: flex; align-items: center; gap: 5px; padding: 4px 0; border: 0; background: none; color: #ffcf8a; cursor: pointer; font: 600 10px/1.2 'Oxanium', system-ui; letter-spacing: .04em; white-space: nowrap; }
 .install svg { flex: none; width: 10px; height: 10px; }
