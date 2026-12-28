@@ -19,5 +19,8 @@ it.each([
 });
 
 it('shows odds a hair below zero as zero', () => {
-  expect(pct(-1e-17)).toBe('0.00%');
+  expect(pct(-1e-17)).toBe('0%');
+  expect(pct(1 - 1e-15)).toBe('100%');
+  expect(pct(0.00001)).toBe('0.00%');
+  expect(pct(0.99999)).toBe('100.00%');
 });
