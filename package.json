@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@fontsource/oxanium": "^5.3.1",
-    "@fontsource/rajdhani": "^5.3.1",
+    "@fontsource/rajdhani": "^6.0.0",
     "@fontsource/saira-extra-condensed": "^5.3.1",
     "@napi-rs/canvas": "^1.2.1",
     "react": "^19.3.1",
